@@ -691,6 +691,7 @@ const okResult = { type: 'object', required: ['ok'], properties: { ok: { const: 
 Object.assign(LOCAL_RESPONSES, {
   'POST /projects/:projectId/notebooks/:notebookId/interrupt': okResult,
   'POST /projects/:projectId/notebooks/:notebookId/shutdown': okResult,
+  'POST /projects/:projectId/threads/tidy': okResult,
   'POST /projects/:projectId/library/bibtex': { type: 'string', contentMediaType: 'text/x-bibtex' },
   'POST /projects/:projectId/docs/:docId/ai': {
     type: 'string',
@@ -1006,6 +1007,8 @@ Object.assign(SHARED_RESPONSES, {
 for (const operation of [
   'POST /projects/:projectId/messages/:messageId/steer',
   'POST /projects/:projectId/messages/:messageId/withdraw',
+  // 成员点「整理」：不带请求体
+  'POST /projects/:projectId/threads/tidy',
 ])
   LOCAL_INPUT_SCHEMAS[operation] = { ...LOCAL_INPUT_SCHEMAS[operation], body: noBody };
 Object.assign(SHARED_INPUT_SCHEMAS, {

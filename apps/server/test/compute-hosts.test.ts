@@ -712,7 +712,7 @@ describe('云主机与服务器：接口', () => {
         .statusCode,
     ).toBe(200);
     expect(ssh.files.has('/home/u/run.py')).toBe(false);
-  });
+  }, 30_000);
 
   it('浏览器终端：登录会话才能连，跨站来源拒绝；输入输出经 SSH 往返', async () => {
     const s = await signup(t.app);

@@ -16,6 +16,7 @@ import { BILLING_INTERACTIVE_ROUTES } from './catalog-billing-interactive';
 import { HYBRID_INTERACTIVE_ROUTES } from './catalog-hybrid-interactive';
 import { RESULTS_INTERACTIVE_ROUTES } from './catalog-results-interactive';
 import { COMPUTE_INTERACTIVE_ROUTES } from './catalog-compute-interactive';
+import { PAGES_INTERACTIVE_ROUTES } from './catalog-pages-interactive';
 import { NO_CONTENT_ROUTES } from './catalog-no-content';
 import { NO_QUERY_ROUTES } from './catalog-no-query';
 
@@ -78,6 +79,7 @@ const registeredRoutes = new Set<string>([
   ...HYBRID_INTERACTIVE_ROUTES,
   ...RESULTS_INTERACTIVE_ROUTES,
   ...COMPUTE_INTERACTIVE_ROUTES,
+  ...PAGES_INTERACTIVE_ROUTES,
 ]);
 const prefix = '/api/v1';
 const safeMethod = (method: string) => method === 'GET' || method === 'HEAD';
@@ -91,6 +93,7 @@ function interactive(method: string, path: string): boolean {
   if (HYBRID_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (RESULTS_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (COMPUTE_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
+  if (PAGES_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (path === '/mcp') return true;
   if (/^\/auth(?:\/|$)/u.test(path) && !/^\/auth\/me(?:\/pins(?:\/|$)|$)/u.test(path)) return true;
   if (/^\/auth\/me\/tokens(?:\/|$)/u.test(path)) return true;
