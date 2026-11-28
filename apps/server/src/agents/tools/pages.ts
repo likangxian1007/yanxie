@@ -187,7 +187,12 @@ export const pageTools = [
         title: detail.title,
         total: detail.submissionCount,
         share_url: detail.shareToken ? shareUrl(tc.ctx, detail.shareToken) : null,
-        items: items.map((i) => ({ at: i.createdAt, source: i.source, version: i.version, data: i.data })),
+        items: items.map((i) => ({
+          at: i.createdAt,
+          source: i.source,
+          version: i.version,
+          data: i.data,
+        })),
       };
     },
   }),

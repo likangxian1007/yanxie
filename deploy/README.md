@@ -2,6 +2,21 @@
 
 脚本按 Ubuntu / Debian（apt、ufw、systemd）编写；其他发行版可手动安装 Docker 与反向代理后直接用 `docker compose`。`APP_ROOT` 默认 `/opt/yanxie`，可通过环境变量改成任意目录（下文路径相应替换）。
 
+## 最快的方式：一键安装（install.sh）
+
+装好 Docker（或让脚本代装）的任意 Linux / macOS / Windows（Docker Desktop + Git Bash 或 WSL）上执行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/likangxian1007/yanxie/main/install.sh | bash
+# 已经克隆了仓库：在仓库根目录 bash install.sh
+```
+
+脚本会检查 Docker 与内存、磁盘，逐项问：大模型 key（可跳过，之后在「设置 → 模型」添加）、管理员邮箱、访问方式（仅本机 / 局域网 IP / 域名自动 HTTPS）、是否轻量模式（不跑 GROBID，适合 8 GB 以下内存）、是否开算力网络和接入本机模型、是否构建 Notebook 计算环境；然后生成 `.env`（随机密钥）、构建、启动并等待就绪，最后打印访问地址。计费、充值、群通知、云主机租用在自部署里默认关闭。
+
+之后在安装目录里：`bash install.sh update`（更新到最新版本，数据保留）、`status`、`logs`、`stop`、`start`、`uninstall`。不想交互时用环境变量预先填好并设 `YANXIE_YES=1`，变量见脚本开头注释。
+
+下文是另一种服务器部署方式（宿主机反向代理、每日备份、按提交部署），需要这些运维能力时再看。
+
 链路：反向代理（对外 `PUBLIC_PORT`）→ `127.0.0.1:APP_PORT` 上的 `app` 容器（Node 后端，同时托管前端构建产物；WebSocket 路径 `/ws`、`/collab`）→ `db` 容器（PostgreSQL 16，命名卷 `pgdata`）。上传文件在命名卷 `storage`（容器内 `/data/storage`）。
 
 反向代理由 `proxy.sh` 自动选择：机器上 nginx 在运行就新增一个独立站点 `/etc/nginx/sites-available/srh.conf`（只监听 `PUBLIC_PORT`，变量名带 `srh_` 前缀，`nginx -t` 失败自动回滚），否则安装 Caddy。所以这套脚本可以放在已经跑着其他服务的机器上，不会改动别的站点。

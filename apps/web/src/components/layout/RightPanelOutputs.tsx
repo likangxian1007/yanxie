@@ -37,7 +37,11 @@ export function RightPanelOutputs({ projectId }: { projectId: string }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {query.isPending ? (
-          <div className="flex flex-col gap-2 px-2 pt-1" role="status" aria-label={tr('正在加载产出')}>
+          <div
+            className="flex flex-col gap-2 px-2 pt-1"
+            role="status"
+            aria-label={tr('正在加载产出')}
+          >
             {[0, 1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-8 w-full" />
             ))}

@@ -51,16 +51,14 @@ describe('ContextMenu', () => {
       });
     try {
       render(<Row onRename={() => {}} />);
-      screen
-        .getByText('会话一')
-        .dispatchEvent(
-          new MouseEvent('contextmenu', {
-            bubbles: true,
-            cancelable: true,
-            clientX: 296,
-            clientY: 197,
-          }),
-        );
+      screen.getByText('会话一').dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 296,
+          clientY: 197,
+        }),
+      );
       await screen.findByRole('menu');
       const anchor = document.querySelector<HTMLElement>('[data-context-anchor]');
       const r = anchor?.getBoundingClientRect();

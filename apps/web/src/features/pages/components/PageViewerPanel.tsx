@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, History, Maximize2, Minimize2, RotateCw, Share2, Table2, X } from 'lucide-react';
+import {
+  ExternalLink,
+  History,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  Share2,
+  Table2,
+  X,
+} from 'lucide-react';
 import { IconButton, Popover, RelativeTime, Select, Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { tr } from '@/lib/i18n';

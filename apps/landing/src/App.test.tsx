@@ -18,11 +18,13 @@ describe('落地页', () => {
     expect(document.getElementById('mobile')).toBeInTheDocument();
   });
 
-  it('混合 AI 区块：往返示意、纯云端说明，且不泄露服务器地址', () => {
+  it('算力调度区块：本机 → 调度器 → 云端主线、纯云端说明，且不泄露服务器地址', () => {
     render(<App />);
     expect(document.getElementById('hybrid')).toBeInTheDocument();
     const text = document.body.textContent ?? '';
-    expect(text).toContain('本地脱敏 → 云端推理 → 本地还原');
+    expect(text).toContain('本机算力 → 调度器 → 云端算力');
+    expect(text).toContain('调度决策日志');
+    expect(text).not.toContain('脱敏');
     expect(text).toContain('纯云端');
     expect(text).toContain('保版式翻译');
     const html = document.body.innerHTML;

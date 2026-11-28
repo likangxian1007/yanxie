@@ -129,7 +129,11 @@ export function PanelTabBar({
   // 当前标签滚进视野（新开的标签在最右边，常常被挡住）
   useEffect(() => {
     const el = document.getElementById(tabId(activeKey));
-    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    el?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: reduced ? 'auto' : 'smooth',
+    });
   }, [activeKey, reduced]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -211,13 +215,11 @@ export function PanelTabBar({
                         'relative inline-flex h-7 items-center gap-1.5 rounded-sm pl-2.5 text-small whitespace-nowrap outline-none',
                         'transition-colors duration-(--dur-fast) ease-(--ease-standard)',
                         'focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11',
-                        compact && !active
-                          ? 'pr-2'
-                          : item.closable
-                            ? 'pr-7'
-                            : 'pr-2.5',
+                        compact && !active ? 'pr-2' : item.closable ? 'pr-7' : 'pr-2.5',
                         compact && !active && 'pl-2',
-                        active ? 'font-medium text-fg' : 'text-fg-muted hover:bg-subtle/70 hover:text-fg',
+                        active
+                          ? 'font-medium text-fg'
+                          : 'text-fg-muted hover:bg-subtle/70 hover:text-fg',
                       )}
                     >
                       {barTabIcon(tab)}
@@ -229,7 +231,10 @@ export function PanelTabBar({
                       )}
                       {item.badge}
                       {item.unread && !active && (
-                        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent-solid" />
+                        <span
+                          aria-hidden
+                          className="size-1.5 shrink-0 rounded-full bg-accent-solid"
+                        />
                       )}
                       {item.unread && <span className="sr-only">{tr('有新消息')}</span>}
                     </button>

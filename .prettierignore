@@ -11,3 +11,5 @@ apps/docs/src/content/
 # 内置 skill 库：源文件是内容，生成文件由 skills:build 输出
 apps/server/skill-library/
 apps/server/src/modules/harness/skill-library.generated.json
+# 计算环境包清单：由 deploy/kernel/envs/gen-manifest.mjs 生成
+apps/server/src/modules/notebooks/envs/manifest.generated.json

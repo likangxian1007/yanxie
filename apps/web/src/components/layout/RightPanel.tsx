@@ -131,12 +131,11 @@ export function RightPanel({ userId }: { userId?: string | undefined } = {}) {
   }, [urlTabKey, projectId, blocked, openPanelTab]);
   const openedKeys = useMemo(
     () =>
-      urlTabKey && !storedOpened.includes(urlTabKey)
-        ? [...storedOpened, urlTabKey]
-        : storedOpened,
+      urlTabKey && !storedOpened.includes(urlTabKey) ? [...storedOpened, urlTabKey] : storedOpened,
     [storedOpened, urlTabKey],
   );
-  const activeKey = urlTabKey ?? viewKey(tab === 'discussion' || tab === 'preview' ? 'threads' : tab);
+  const activeKey =
+    urlTabKey ?? viewKey(tab === 'discussion' || tab === 'preview' ? 'threads' : tab);
   // 文档列表只在「+」菜单打开时去取；标签上的文档名先用缓存（文档页、动态面板也会填这份缓存）
   const [menuOpen, setMenuOpen] = useState(false);
   const docsQuery = useQuery({
@@ -170,7 +169,10 @@ export function RightPanel({ userId }: { userId?: string | undefined } = {}) {
       const t = parseOpenedTabKey(key);
       if (!t) return [];
       const label = openedLabel(t);
-      const rk = t.kind === 'discussion' ? discussionKey(me?.id, projectId, t.scope === 'project' ? null : t.scope) : null;
+      const rk =
+        t.kind === 'discussion'
+          ? discussionKey(me?.id, projectId, t.scope === 'project' ? null : t.scope)
+          : null;
       return [
         {
           tab: { key, kind: 'opened', tab: t },

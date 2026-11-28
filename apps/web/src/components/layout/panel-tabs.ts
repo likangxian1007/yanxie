@@ -10,16 +10,13 @@ import type { PanelTab } from './panel-views';
  * 这里只多记一份「打开过哪些标签」，按课题分开，存在 sessionStorage，切走再切回来还在。
  */
 export type OpenedTab =
-  | { kind: 'discussion'; scope: string }
-  | { kind: 'preview'; type: ResourceType; id: string };
+  { kind: 'discussion'; scope: string } | { kind: 'preview'; type: ResourceType; id: string };
 
 /** 一个课题最多同时开着几个标签；超出时关掉最早打开的那个 */
 export const MAX_OPENED_TABS = 8;
 
 export function openedTabKey(tab: OpenedTab): string {
-  return tab.kind === 'discussion'
-    ? `discussion:${tab.scope}`
-    : `preview:${tab.type}:${tab.id}`;
+  return tab.kind === 'discussion' ? `discussion:${tab.scope}` : `preview:${tab.type}:${tab.id}`;
 }
 
 export function parseOpenedTabKey(key: string): OpenedTab | null {
@@ -67,7 +64,8 @@ export function removeOpenedKey(list: readonly string[], key: string): string[] 
 }
 
 /** 标签栏里的一项：常驻视图用 `view:<id>` 当 key，和打开的标签放在同一条键空间里 */
-export type BarTab = { key: string; kind: 'view'; view: PanelTab } | { key: string; kind: 'opened'; tab: OpenedTab };
+export type BarTab =
+  { key: string; kind: 'view'; view: PanelTab } | { key: string; kind: 'opened'; tab: OpenedTab };
 
 export const viewKey = (view: PanelTab) => `view:${view}`;
 
@@ -79,7 +77,11 @@ export function neighborAfterClose(keys: readonly string[], closing: string): st
 }
 
 /** 方向键、Home、End 在全部标签之间移动（循环） */
-export function neighborBarKey(keys: readonly string[], current: string, key: string): string | null {
+export function neighborBarKey(
+  keys: readonly string[],
+  current: string,
+  key: string,
+): string | null {
   if (!keys.length) return null;
   if (key === 'Home') return keys[0]!;
   if (key === 'End') return keys[keys.length - 1]!;

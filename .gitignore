@@ -19,6 +19,8 @@ data/
 .env
 .env.*
 !.env.example
+# install.sh 按安装选项生成的本机 compose 叠加文件
+docker-compose.override.yml
 
 # 编辑器 / 系统
 .DS_Store

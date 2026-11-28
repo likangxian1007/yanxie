@@ -87,7 +87,8 @@ export function PageShareBox({ pid, page }: { pid: string; page: ProjectPageDeta
 function cell(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (typeof v === 'string') return v;
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('、');
+  if (Array.isArray(v))
+    return v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('、');
   return JSON.stringify(v);
 }
 
@@ -99,7 +100,8 @@ export function PageSubmissionsView({ pid, page }: { pid: string; page: ProjectP
     const seen = new Set<string>();
     const out: string[] = [];
     for (const it of [...items].reverse())
-      for (const k of Object.keys(it.data)) if (!seen.has(k)) {
+      for (const k of Object.keys(it.data))
+        if (!seen.has(k)) {
           seen.add(k);
           out.push(k);
         }
@@ -108,9 +110,7 @@ export function PageSubmissionsView({ pid, page }: { pid: string; page: ProjectP
   return (
     <div className="flex h-full flex-col bg-surface">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-        <p className="flex-1 text-small text-fg-muted">
-          {tr('共 {n} 条', { n: items.length })}
-        </p>
+        <p className="flex-1 text-small text-fg-muted">{tr('共 {n} 条', { n: items.length })}</p>
         <a className={btn} href={pageSubmissionsCsvUrl(pid, page.id)} download>
           <Download size={14} />
           {tr('导出 CSV')}
@@ -126,7 +126,9 @@ export function PageSubmissionsView({ pid, page }: { pid: string; page: ProjectP
           <p className="p-6 text-center text-small text-fg-muted">
             {page.shareToken
               ? tr('还没有人提交。把分享链接发出去，提交的内容会出现在这里。')
-              : tr('还没有人提交。页面里的提交按钮会把数据存到这里；要让课题外的人填写，先生成分享链接。')}
+              : tr(
+                  '还没有人提交。页面里的提交按钮会把数据存到这里；要让课题外的人填写，先生成分享链接。',
+                )}
           </p>
         ) : (
           <table className="w-full border-collapse text-small">

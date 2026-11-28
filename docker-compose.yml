@@ -1,5 +1,6 @@
-# 自托管：docker compose --env-file .env up -d --build
-# 对外只暴露 127.0.0.1:${APP_PORT}，由宿主机 Caddy/Nginx 反代（需透传 /ws 与 /collab 的 WebSocket 升级）。
+# 自托管：推荐 bash install.sh（一键：生成 .env、构建、启动、等待就绪）；手动则 docker compose --env-file .env up -d --build
+# 默认只暴露 127.0.0.1:${APP_PORT}，由宿主机 Caddy/Nginx 反代（需透传 /ws 与 /collab 的 WebSocket 升级）；
+# 局域网直连时 .env 里设 APP_BIND=0.0.0.0。
 
 services:
   db:
@@ -83,7 +84,7 @@ services:
       - default
       - dockerapi
     ports:
-      - '127.0.0.1:${APP_PORT:-8787}:8787'
+      - '${APP_BIND:-127.0.0.1}:${APP_PORT:-8787}:8787'
 
   press-renderer:
     build: deploy/press-renderer

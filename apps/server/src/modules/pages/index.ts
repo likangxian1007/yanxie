@@ -170,14 +170,16 @@ export const pagesModule: ModuleDef = {
         .send(injectRuntime(html, 'public'));
     });
 
-    app.options<{ Params: { token: string } }>('/public/pages/:token/submissions', async (_req, reply) =>
-      reply
-        .header('Access-Control-Allow-Origin', '*')
-        .header('Access-Control-Allow-Methods', 'POST')
-        .header('Access-Control-Allow-Headers', 'Content-Type')
-        .header('Access-Control-Max-Age', '600')
-        .code(204)
-        .send(),
+    app.options<{ Params: { token: string } }>(
+      '/public/pages/:token/submissions',
+      async (_req, reply) =>
+        reply
+          .header('Access-Control-Allow-Origin', '*')
+          .header('Access-Control-Allow-Methods', 'POST')
+          .header('Access-Control-Allow-Headers', 'Content-Type')
+          .header('Access-Control-Max-Age', '600')
+          .code(204)
+          .send(),
     );
 
     app.post<{ Params: { token: string } }>(

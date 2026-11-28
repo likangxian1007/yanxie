@@ -107,132 +107,132 @@ export function PanelViewsMenu({
       }
     >
       {(close) => (
-      <div ref={listRef} onKeyDown={onKeyDown} className="flex flex-col">
-        {openItems.length > 0 && (
-          <>
-            <p role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
-              {tr('打开')}
-            </p>
-            {openItems.map((item) => (
+        <div ref={listRef} onKeyDown={onKeyDown} className="flex flex-col">
+          {openItems.length > 0 && (
+            <>
+              <p role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
+                {tr('打开')}
+              </p>
+              {openItems.map((item) => (
+                <div
+                  key={item.key}
+                  data-open={item.key}
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => {
+                    item.onSelect();
+                    close();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') close();
+                  }}
+                  className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-body text-fg outline-none select-none hover:bg-subtle focus:bg-subtle focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
+                >
+                  <span aria-hidden className="flex w-4 justify-center text-fg-muted">
+                    {item.icon}
+                  </span>
+                  {/* kk-allow: 菜单宽度固定，长文档名截断，完整名字在标签和预览里 */}
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.opened && (
+                    <span className="shrink-0 text-caption text-fg-subtle">{tr('已打开')}</span>
+                  )}
+                </div>
+              ))}
+              <div role="separator" className="mx-2 my-1 h-px bg-line" />
+            </>
+          )}
+          <p role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
+            {tr('常驻标签')}
+          </p>
+          {views.map((v, i) => {
+            const locked = v.id === 'threads';
+            return (
               <div
-                key={item.key}
-                data-open={item.key}
-                role="menuitem"
+                key={v.id}
+                data-view={v.id}
+                role="menuitemcheckbox"
+                aria-checked={v.shown}
+                aria-disabled={locked || undefined}
                 tabIndex={-1}
-                onClick={() => {
-                  item.onSelect();
-                  close();
+                draggable={!locked}
+                onClick={() => !locked && toggle(v.id)}
+                onDragStart={(e) => {
+                  setDragId(v.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', v.id);
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') close();
+                onDragOver={(e) => {
+                  if (!dragId || locked) return;
+                  e.preventDefault();
+                  setOverId(v.id);
                 }}
-                className="flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-body text-fg outline-none select-none hover:bg-subtle focus:bg-subtle focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
+                onDragLeave={() => setOverId((x) => (x === v.id ? null : x))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragId) onChange(dropPanelView(views, dragId, v.id));
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                className={cn(
+                  'flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-body text-fg outline-none select-none focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11',
+                  'hover:bg-subtle focus:bg-subtle',
+                  locked ? 'cursor-default' : 'cursor-pointer',
+                  dragId === v.id && 'opacity-50',
+                  overId === v.id && dragId !== v.id && 'bg-accent-soft',
+                )}
               >
-                <span aria-hidden className="flex w-4 justify-center text-fg-muted">
-                  {item.icon}
+                <span aria-hidden className="flex w-4 justify-center text-fg-subtle">
+                  {locked ? (
+                    <Lock size={14} strokeWidth={1.75} />
+                  ) : (
+                    <GripVertical size={14} strokeWidth={1.75} className="cursor-grab" />
+                  )}
                 </span>
-                {/* kk-allow: 菜单宽度固定，长文档名截断，完整名字在标签和预览里 */}
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                {item.opened && (
-                  <span className="shrink-0 text-caption text-fg-subtle">{tr('已打开')}</span>
+                <span className="min-w-0 flex-1 truncate">{PANEL_VIEW_LABEL[v.id]()}</span>
+                {!locked && (
+                  <span className="flex items-center gap-0.5 pointer-fine:hidden">
+                    <IconButton
+                      label={tr('上移')}
+                      size="sm"
+                      tabIndex={-1}
+                      tooltip={false}
+                      disabled={i <= 1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChange(movePanelView(views, v.id, -1));
+                      }}
+                    >
+                      <ArrowUp strokeWidth={1.75} aria-hidden />
+                    </IconButton>
+                    <IconButton
+                      label={tr('下移')}
+                      size="sm"
+                      tabIndex={-1}
+                      tooltip={false}
+                      disabled={i >= views.length - 1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChange(movePanelView(views, v.id, 1));
+                      }}
+                    >
+                      <ArrowDown strokeWidth={1.75} aria-hidden />
+                    </IconButton>
+                  </span>
                 )}
+                <span aria-hidden className="flex w-4 justify-center text-accent">
+                  {v.shown && <Check size={14} strokeWidth={2} />}
+                </span>
               </div>
-            ))}
-            <div role="separator" className="mx-2 my-1 h-px bg-line" />
-          </>
-        )}
-        <p role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
-          {tr('常驻标签')}
-        </p>
-        {views.map((v, i) => {
-          const locked = v.id === 'threads';
-          return (
-            <div
-              key={v.id}
-              data-view={v.id}
-              role="menuitemcheckbox"
-              aria-checked={v.shown}
-              aria-disabled={locked || undefined}
-              tabIndex={-1}
-              draggable={!locked}
-              onClick={() => !locked && toggle(v.id)}
-              onDragStart={(e) => {
-                setDragId(v.id);
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', v.id);
-              }}
-              onDragOver={(e) => {
-                if (!dragId || locked) return;
-                e.preventDefault();
-                setOverId(v.id);
-              }}
-              onDragLeave={() => setOverId((x) => (x === v.id ? null : x))}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (dragId) onChange(dropPanelView(views, dragId, v.id));
-                setDragId(null);
-                setOverId(null);
-              }}
-              onDragEnd={() => {
-                setDragId(null);
-                setOverId(null);
-              }}
-              className={cn(
-                'flex min-h-8 items-center gap-2 rounded-sm px-2 py-1 text-body text-fg outline-none select-none focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11',
-                'hover:bg-subtle focus:bg-subtle',
-                locked ? 'cursor-default' : 'cursor-pointer',
-                dragId === v.id && 'opacity-50',
-                overId === v.id && dragId !== v.id && 'bg-accent-soft',
-              )}
-            >
-              <span aria-hidden className="flex w-4 justify-center text-fg-subtle">
-                {locked ? (
-                  <Lock size={14} strokeWidth={1.75} />
-                ) : (
-                  <GripVertical size={14} strokeWidth={1.75} className="cursor-grab" />
-                )}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{PANEL_VIEW_LABEL[v.id]()}</span>
-              {!locked && (
-                <span className="flex items-center gap-0.5 pointer-fine:hidden">
-                  <IconButton
-                    label={tr('上移')}
-                    size="sm"
-                    tabIndex={-1}
-                    tooltip={false}
-                    disabled={i <= 1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onChange(movePanelView(views, v.id, -1));
-                    }}
-                  >
-                    <ArrowUp strokeWidth={1.75} aria-hidden />
-                  </IconButton>
-                  <IconButton
-                    label={tr('下移')}
-                    size="sm"
-                    tabIndex={-1}
-                    tooltip={false}
-                    disabled={i >= views.length - 1}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onChange(movePanelView(views, v.id, 1));
-                    }}
-                  >
-                    <ArrowDown strokeWidth={1.75} aria-hidden />
-                  </IconButton>
-                </span>
-              )}
-              <span aria-hidden className="flex w-4 justify-center text-accent">
-                {v.shown && <Check size={14} strokeWidth={2} />}
-              </span>
-            </div>
-          );
-        })}
-        <p role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
-          {tr('拖动排序（或 Alt + ↑↓）')}
-        </p>
-      </div>
+            );
+          })}
+          <p role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
+            {tr('拖动排序（或 Alt + ↑↓）')}
+          </p>
+        </div>
       )}
     </Popover>
   );

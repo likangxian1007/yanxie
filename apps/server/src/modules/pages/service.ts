@@ -17,7 +17,12 @@ import {
   type ProjectPageDetail,
 } from '@srh/shared';
 import type { AppContext } from '../../context';
-import { projectPages, projectPageSubmissions, projectPageVersions, threads } from '../../db/schema';
+import {
+  projectPages,
+  projectPageSubmissions,
+  projectPageVersions,
+  threads,
+} from '../../db/schema';
 
 /**
  * 交互页面（feat/pages）。
@@ -127,7 +132,11 @@ export async function getPageDetail(
     .select({ n: count() })
     .from(projectPageSubmissions)
     .where(eq(projectPageSubmissions.pageId, page.id));
-  return { ...toPage(page), versions: versions.map(toSummary), submissionCount: Number(cnt?.n ?? 0) };
+  return {
+    ...toPage(page),
+    versions: versions.map(toSummary),
+    submissionCount: Number(cnt?.n ?? 0),
+  };
 }
 
 export async function getPageVersion(
@@ -290,13 +299,19 @@ export async function getSharedPage(
   token: string,
 ): Promise<{ page: PageRow; html: string; version: number }> {
   if (!/^[\w-]{16,64}$/u.test(token)) throw new ApiError('not_found', '链接无效或已关闭分享');
-  const [page] = await ctx.db.db.select().from(projectPages).where(eq(projectPages.shareToken, token));
+  const [page] = await ctx.db.db
+    .select()
+    .from(projectPages)
+    .where(eq(projectPages.shareToken, token));
   if (!page) throw new ApiError('not_found', '链接无效或已关闭分享');
   const [v] = await ctx.db.db
     .select()
     .from(projectPageVersions)
     .where(
-      and(eq(projectPageVersions.pageId, page.id), eq(projectPageVersions.version, page.latestVersion)),
+      and(
+        eq(projectPageVersions.pageId, page.id),
+        eq(projectPageVersions.version, page.latestVersion),
+      ),
     );
   if (!v) throw new ApiError('not_found', '链接无效或已关闭分享');
   return { page, html: v.html, version: v.version };
@@ -396,7 +411,12 @@ export function submissionsCsv(items: PageSubmission[]): string {
   const lines = [['提交时间', '来源', '版本', ...keys].map(csvCell).join(',')];
   for (const it of ordered) {
     lines.push(
-      [it.createdAt, it.source === 'member' ? '成员' : '分享链接', it.version, ...keys.map((k) => it.data[k])]
+      [
+        it.createdAt,
+        it.source === 'member' ? '成员' : '分享链接',
+        it.version,
+        ...keys.map((k) => it.data[k]),
+      ]
         .map(csvCell)
         .join(','),
     );

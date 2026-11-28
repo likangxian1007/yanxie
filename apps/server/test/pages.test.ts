@@ -177,7 +177,9 @@ describe('交互页面', () => {
     expect(ok.statusCode).toBe(201);
     expect(ok.headers['access-control-allow-origin']).toBe('*');
     expect((await submit('[1,2]')).statusCode).toBe(400);
-    expect((await submit(JSON.stringify({ data: { x: 'y'.repeat(20 * 1024) } }))).statusCode).toBe(400);
+    expect((await submit(JSON.stringify({ data: { x: 'y'.repeat(20 * 1024) } }))).statusCode).toBe(
+      400,
+    );
 
     await member.req('POST', `/projects/${project.id}/pages/${r.page_id}/submissions`, {
       满意度: '4',

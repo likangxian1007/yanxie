@@ -110,7 +110,15 @@
 - 一个域名，把 A 记录指向服务器
 - 一个模型服务的 API Key，默认是 [DeepSeek](https://platform.deepseek.com)
 
-**三步上线：**
+**一条命令安装（推荐）：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/likangxian1007/yanxie/main/install.sh | bash
+```
+
+脚本会检查 Docker（Linux 上没装可以代装）、内存和磁盘，然后一步步问你：模型 Key（可跳过）、管理员邮箱、访问方式（仅本机 / 局域网 IP / 绑定域名自动 HTTPS）、是否轻量模式（不跑 GROBID，适合 8 GB 以下内存）、是否开启算力网络和接入本机模型。答完自动生成带随机密钥的配置、构建、启动，并打印访问地址。之后 `bash install.sh update` 更新、`status` / `logs` / `stop` 管理。计费、充值、群通知、云主机租用在自部署里默认关闭。在一台全新的 Ubuntu 24.04（4 核 8 GB）上从零装好约 12 分钟。
+
+**需要每日备份、按提交部署等运维能力时，用服务器脚本（三步）：**
 
 ```bash
 # 1. 以 root 登录服务器，下载初始化脚本
@@ -305,6 +313,16 @@ You can run Yanxie on your own lab server, so messages, documents and research d
 Yanxie is a self-hostable web app. For real use, deploy it on a Linux server, point your own domain at it, and your team opens `https://your-domain`.
 
 **You need:** an Ubuntu / Debian server (4 vCPU and 8 GB RAM or more recommended; GROBID alone uses about 3 GB when idle), a domain whose A record points to the server, and an API key for a model provider ([DeepSeek](https://platform.deepseek.com) by default).
+
+**One-command install (recommended):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/likangxian1007/yanxie/main/install.sh | bash
+```
+
+The script checks Docker (and can install it on Linux), memory and disk, then asks a few questions: model key (skippable), admin email, how people reach it (this machine only / LAN IP / your domain with automatic HTTPS), lite mode (skips GROBID, for machines under 8 GB RAM), and whether to enable the compute network and a local model. It then writes a config with random secrets, builds, starts and prints the URL. Later: `bash install.sh update`, `status`, `logs`, `stop`. Billing, top-ups, group notifications and cloud-server rental are off in self-hosted installs. A fresh Ubuntu 24.04 box (4 vCPU, 8 GB) is up in about 12 minutes.
+
+**For daily backups and commit-pinned deploys, use the server scripts instead:**
 
 ```bash
 # 1. As root on the server, download the bootstrap script

@@ -13,7 +13,8 @@ const CARDS = [
 const SHOT_NAMES = ['doc', 'thread', 'review', 'library'];
 
 /** 截图按界面语言分两套：中文在 /shots/，英文在 /shots/en/ */
-const shotSrc = (name: string, lang: string) => `/shots/${lang === 'en' ? 'en/' : ''}${name}.webp`;
+const shotSrc = (name: string, lang: string) =>
+  `${import.meta.env.BASE_URL}shots/${lang === 'en' ? 'en/' : ''}${name}.webp`;
 
 function BrowserShot({ src, caption, path }: { src: string; caption: string; path: string }) {
   const { t } = useLang();
