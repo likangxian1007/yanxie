@@ -17,13 +17,17 @@ export function ReportCard({ report, href }: { report: Report; href: string }) {
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="min-w-0 truncate text-body font-medium text-fg">
-            <ResourcePreviewLink
-              type="report"
-              id={report.id}
+            <Link
+              to={
+                report.stats?.materials?.length && report.documentId
+                  ? `/p/${report.projectId}/docs/${report.documentId}?report=${report.id}`
+                  : href
+              }
+              data-list-item={`report:${report.id}`}
               className="outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent"
             >
               {report.title || tr('组会汇报')}
-            </ResourcePreviewLink>
+            </Link>
           </h3>
           <ReportStatusBadge status={report.status} />
         </div>
@@ -53,12 +57,13 @@ export function ReportCard({ report, href }: { report: Report; href: string }) {
         </span>
         <RelativeTime iso={report.updatedAt} className="w-16 text-right" />
       </div>
-      <Link
-        to={href}
+      <ResourcePreviewLink
+        type="report"
+        id={report.id}
         className="relative z-10 shrink-0 rounded-md px-2 py-2 text-small text-fg-muted hover:bg-muted hover:text-fg max-md:min-h-11"
       >
-        {tr('完整页面')}
-      </Link>
+        {tr('预览')}
+      </ResourcePreviewLink>
     </article>
   );
 }

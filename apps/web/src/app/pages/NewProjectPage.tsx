@@ -13,9 +13,7 @@ export function NewProjectPage() {
   return (
     <AuthLayout
       title={tr('新建一个课题')}
-      description={tr(
-        '课题是团队协作的单位：共用一个协调者、一套文档、看板和研究空间。建好后可以邀请组员和导师。',
-      )}
+      description={tr('创建后可以邀请组员和导师。')}
       footer={
         <>
           <Link to="/library" className="text-accent-text hover:underline">

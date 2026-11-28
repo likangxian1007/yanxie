@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { defaultModelId, modelCatalog } from '../../agents/llm/registry';
-import { and, count, desc, eq, inArray, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import {
   ApiError,
+  DeliverySources,
   newId,
+  normalizeThreadLabel,
   type ActorRef,
   type Decision,
   type DecisionOption,
@@ -13,18 +16,27 @@ import {
   type ThreadKind,
 } from '@srh/shared';
 import type { AppContext } from '../../context';
+import { projectAgentDefaults } from '../projects/agent-settings';
 import {
   agentSessions,
   decisions,
   messages,
   outputs,
-  reviews,
   routines,
   threads,
   workClaims,
 } from '../../db/schema';
 import { createInboxItem, markInboxDoneBySource } from '../inbox/service';
-import { createMessage, excerpt, getMessageRow, republishMessage } from '../timeline/service';
+import {
+  excerpt,
+  getMessageRow,
+  republishMessage,
+  toMessages,
+  type NewOutput,
+  insertMessage,
+  announceMessage,
+  createMessage,
+} from '../timeline/service';
 
 export type ThreadRow = typeof threads.$inferSelect;
 type DecisionRow = typeof decisions.$inferSelect;
@@ -39,23 +51,94 @@ async function sessionByThread(ctx: AppContext, threadIds: string[]) {
   return new Map(rows.map((r) => [r.threadId!, r]));
 }
 
+async function recentDeliveries(ctx: AppContext, ids: string[]) {
+  const byThread = new Map<string, NonNullable<Thread['recentDeliveries']>>();
+  if (!ids.length) return byThread;
+  const db = ctx.db.db;
+  const ranked = db
+    .select({
+      id: messages.id,
+      rank: sql<number>`row_number() over(partition by ${messages.threadId} order by ${messages.id} desc)`.as(
+        'rank',
+      ),
+    })
+    .from(messages)
+    .where(
+      and(
+        inArray(messages.threadId, ids),
+        eq(messages.authorKind, 'agent'),
+        eq(messages.agentVisible, true),
+        isNull(messages.deletedAt),
+        sql`(jsonb_array_length(coalesce(${messages.meta}->'messageOutputs','[]'::jsonb)) > 0 or exists(select 1 from ${outputs} where ${outputs.messageId}=${messages.id}))`,
+      ),
+    )
+    .as('ranked');
+  const idsQuery = db
+    .select({ id: ranked.id })
+    .from(ranked)
+    .where(sql`${ranked.rank} <= 2`);
+  const rows = await db
+    .select()
+    .from(messages)
+    .where(inArray(messages.id, idsQuery))
+    .orderBy(messages.id);
+  for (const m of await toMessages(ctx, rows)) {
+    const entries = byThread.get(m.threadId!) ?? [];
+    const sources = DeliverySources.safeParse(m.meta.deliverySources);
+    entries.push({
+      ...(sources.success ? { sources: sources.data } : {}),
+      messageId: m.id,
+      body: excerpt(m.body, 500),
+      outputs: m.outputs,
+      createdAt: m.createdAt,
+    });
+    byThread.set(m.threadId!, entries);
+  }
+  return byThread;
+}
+
 export async function toThreads(ctx: AppContext, rows: ThreadRow[]): Promise<Thread[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const [sessions, counts] = await Promise.all([
+  const [sessions, deliveries, counts] = await Promise.all([
     sessionByThread(ctx, ids),
+    recentDeliveries(
+      ctx,
+      rows.filter((r) => r.kind === 'project').map((r) => r.id),
+    ),
     ctx.db.db
       .select({ threadId: messages.threadId, n: count() })
       .from(messages)
       .where(and(inArray(messages.threadId, ids), isNull(messages.deletedAt)))
       .groupBy(messages.threadId),
   ]);
+  const sharedIds = rows
+    .filter((row) => row.kind === 'personal' && row.forwardedAt)
+    .map((row) => row.id);
+  const forwarded = sharedIds.length
+    ? await ctx.db.db
+        .selectDistinctOn([sql`${messages.meta}->>'threadId'`], {
+          id: messages.id,
+          thread: sql<string>`${messages.meta}->>'threadId'`,
+        })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.kind, 'forward'),
+            isNull(messages.deletedAt),
+            inArray(sql`${messages.meta}->>'threadId'`, sharedIds),
+          ),
+        )
+        .orderBy(sql`${messages.meta}->>'threadId'`, desc(messages.createdAt), desc(messages.id))
+    : [];
+  const lastForward = new Map(forwarded.map((m) => [m.thread, m.id]));
   const countBy = new Map(counts.map((c) => [c.threadId, Number(c.n)]));
   return rows.map((r) => ({
     id: r.id,
     projectId: r.projectId,
     kind: r.kind,
     rootMessageId: r.rootMessageId,
+    ...(deliveries.has(r.id) ? { recentDeliveries: deliveries.get(r.id)! } : {}),
     title: r.title,
     label: r.label,
     ownerUserId: r.ownerUserId,
@@ -64,8 +147,11 @@ export async function toThreads(ctx: AppContext, rows: ThreadRow[]): Promise<Thr
     resolved: r.resolved,
     // 个人会话的根消息也在线程里，不算回复
     replyCount: Math.max(0, (countBy.get(r.id) ?? 0) - (r.kind === 'personal' ? 1 : 0)),
+    ...(lastForward.has(r.id) ? { lastForwardMessageId: lastForward.get(r.id)! } : {}),
     forwardedAt: r.forwardedAt?.toISOString() ?? null,
     agentSessionId: sessions.get(r.id)?.id ?? null,
+    coordinatorMutedAt: r.coordinatorMutedAt?.toISOString() ?? null,
+    coordinatorMutedBy: r.coordinatorMutedBy ?? null,
     lastActivityAt: r.lastActivityAt.toISOString(),
     createdAt: r.createdAt.toISOString(),
   }));
@@ -157,6 +243,8 @@ export async function createProjectThread(
     projectId: string;
     rootMessageId: string;
     title: string;
+    /** 协调者开线程时给的标签（可用「/」分级） */
+    label?: string | null;
     workingForUserId: string | null;
     actor: ActorRef;
   },
@@ -171,6 +259,8 @@ export async function createProjectThread(
   }
   const id = newId('thread');
   const sessionId = newId('agentSession');
+  // 新项目线程按课题默认（设置 → 模型 → 协作台默认）起步，跟随默认（modelPinned=false）
+  const defaults = await projectAgentDefaults(ctx, input.projectId, 'thread');
   try {
     const row = await ctx.db.db.transaction(async (tx) => {
       const [t] = await tx
@@ -181,6 +271,7 @@ export async function createProjectThread(
           kind: 'project',
           rootMessageId: input.rootMessageId,
           title: input.title,
+          label: normalizeThreadLabel(input.label),
           ownerUserId: input.workingForUserId,
           statusBucket: 'working',
         })
@@ -191,7 +282,9 @@ export async function createProjectThread(
         threadId: id,
         role: 'thread',
         status: 'queued',
-        model: defaultModelId(ctx.config),
+        model: defaults.model ?? defaultModelId(ctx.config),
+        effort: defaults.effort,
+        modelPinned: false,
         workingForUserId: input.workingForUserId,
       });
       return t!;
@@ -222,6 +315,8 @@ export async function createPersonalThread(
     projectId: string;
     user: { id: string; name: string };
     body: string;
+    attachments?: NewOutput[];
+    requestId?: string | undefined;
     title?: string | undefined;
     /** 已校验过的 profile slug；null = 不用 profile */
     profile?: string | null | undefined;
@@ -237,9 +332,59 @@ export async function createPersonalThread(
   const initialModel = input.model || catalog.defaultModel || defaultModelId(ctx.config);
   const id = newId('thread');
   const msgId = newId('message');
-  const title = input.title?.trim() || excerpt(input.body, 24);
+  const title =
+    input.title?.trim() || excerpt(input.body, 24) || input.attachments?.[0]?.title || '个人会话';
   const actor: ActorRef = { kind: 'user', id: input.user.id, name: input.user.name };
-  const row = await ctx.db.db.transaction(async (tx) => {
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify([
+        input.body,
+        input.attachments?.map((a) => a.ref) ?? [],
+        input.title,
+        input.profile,
+        input.model,
+        input.effort,
+      ]),
+    )
+    .digest('hex');
+  const first = {
+    id: msgId,
+    projectId: input.projectId,
+    threadId: id,
+    author: actor,
+    body: input.body,
+    outputs: input.attachments ?? [],
+    meta: {
+      ...(input.attachments?.length ? { fileIds: input.attachments.map((a) => a.ref) } : {}),
+      ...(input.requestId
+        ? { personalRequestId: input.requestId, personalRequestDigest: digest }
+        : {}),
+    },
+  };
+  const result = await ctx.db.db.transaction(async (tx) => {
+    if (input.requestId) {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['personal', input.projectId, input.user.id, input.requestId])}, 0))`,
+      );
+      const [existing] = await tx
+        .select({ thread: threads, meta: messages.meta })
+        .from(messages)
+        .innerJoin(threads, eq(threads.rootMessageId, messages.id))
+        .where(
+          and(
+            eq(threads.kind, 'personal'),
+            eq(threads.projectId, input.projectId),
+            eq(threads.ownerUserId, input.user.id),
+            sql`${messages.meta}->>'personalRequestId' = ${input.requestId}`,
+          ),
+        )
+        .limit(1);
+      if (existing) {
+        if (existing.meta.personalRequestDigest !== digest)
+          throw new ApiError('conflict', '此发送已用于另一条消息');
+        return { thread: existing.thread, message: null };
+      }
+    }
     const [t] = await tx
       .insert(threads)
       .values({
@@ -263,24 +408,18 @@ export async function createPersonalThread(
       workingForUserId: input.user.id,
       profile: input.profile ?? null,
     });
-    return t!;
+    return { thread: t!, message: await insertMessage(tx, first) };
   });
-  // 先发 thread.created，再发根消息（访问策略据此知道这是个人线程）
-  const thread = await publishThread(ctx, row, actor, true);
-  await createMessage(ctx, {
-    id: msgId,
-    projectId: input.projectId,
-    threadId: id,
-    author: actor,
-    body: input.body,
-  });
+  if (!result.message) return (await toThreads(ctx, [result.thread]))[0]!;
+  const thread = await publishThread(ctx, result.thread, actor, true);
+  await announceMessage(ctx, first, result.message);
   return { ...thread, replyCount: 0 };
 }
 
 /**
  * 重新计算分栏（服务端规则，ARCHITECTURE §7.2.7），必要时刷新活跃时间，变化时发 thread.updated。
  *   resolved → completed；会话 failed → failed；会话 queued/running → working；
- *   有未答决策卡或 agent 发起、仍未结束的审阅 → blocked；最后一条消息出自 agent → review_ready；否则 idle。
+ *   未答决策 → blocked；其余 idle。
  */
 export async function refreshThread(
   ctx: AppContext,
@@ -303,16 +442,6 @@ export async function refreshThread(
   return publishThread(ctx, updated!, opts.actor ?? SYSTEM);
 }
 
-/** 一条消息是否以问题结尾（忽略结尾的链接、附件行和空白） */
-export function endsWithQuestion(body: string): boolean {
-  const lines = body
-    .split(/\r?\n/u)
-    .map((l) => l.trim())
-    .filter((l) => l && !/^!?\[[^\]]*\]\([^)]*\)$/u.test(l));
-  const tail = lines.at(-1) ?? '';
-  return /[?？]\s*[)）」』"”]*$/u.test(tail);
-}
-
 async function computeBucket(ctx: AppContext, row: ThreadRow): Promise<StatusBucket> {
   if (row.resolved) return 'completed';
   const [session] = await ctx.db.db
@@ -326,36 +455,7 @@ async function computeBucket(ctx: AppContext, row: ThreadRow): Promise<StatusBuc
     .from(decisions)
     .where(and(eq(decisions.threadId, row.id), eq(decisions.state, 'open')))
     .limit(1);
-  if (openDecision) return 'blocked';
-  if (session) {
-    const [openReview] = await ctx.db.db
-      .select({ id: reviews.id })
-      .from(reviews)
-      .where(
-        and(
-          eq(reviews.projectId, row.projectId),
-          inArray(reviews.status, ['open', 'changes_requested']),
-          sql`${reviews.requestedBy}->>'id' = ${session.id}`,
-        ),
-      )
-      .limit(1);
-    if (openReview) return 'blocked';
-  }
-  const [last] = await ctx.db.db
-    .select({ kind: messages.authorKind, body: messages.body, msgKind: messages.kind })
-    .from(messages)
-    .where(
-      and(eq(messages.threadId, row.id), isNull(messages.deletedAt), ne(messages.kind, 'activity')),
-    )
-    .orderBy(desc(messages.id))
-    .limit(1);
-  if (last?.kind !== 'agent') return 'idle';
-  // 个人问答会话没有「交付待验收」这回事（终验 R2：3 个个人问答全被标成待审阅）
-  if (row.kind === 'personal') return 'idle';
-  // 最后一条回复在问成员问题：是在等人回答，不是交付待验收
-  // （决策卡已回答时不算：卡片本身由上面的 openDecision 判断）
-  if (last.msgKind === 'text' && endsWithQuestion(last.body)) return 'blocked';
-  return 'review_ready';
+  return openDecision ? 'blocked' : 'idle';
 }
 
 export async function updateThread(
@@ -371,7 +471,7 @@ export async function updateThread(
 ): Promise<Thread> {
   const set: Partial<ThreadRow> = {};
   if (patch.title !== undefined) set.title = patch.title;
-  if (patch.label !== undefined) set.label = patch.label;
+  if (patch.label !== undefined) set.label = normalizeThreadLabel(patch.label);
   if (patch.statusText !== undefined) set.statusText = patch.statusText;
   if (patch.resolved !== undefined) set.resolved = patch.resolved;
   if (Object.keys(set).length === 0) return toThread(ctx, row);
@@ -391,6 +491,64 @@ export async function updateThread(
   }
   if (patch.resolved === true && !row.resolved) await onResolved(ctx, result, actor);
   return publishThread(ctx, result, actor);
+}
+
+/**
+ * 成员对一个项目线程禁言 / 解除禁言协调者（/mute、/unmute、线程菜单、标题旁的标记）。
+ * 禁言：协调者的 message_thread 被拦下（除非转的是成员禁言后发的新消息），协调者信封与
+ * list_threads 里标 coordinator_muted，线程 agent 的 system prompt 里提示不用等协调者。
+ * 解除：给协调者补一条说明，让它知道可以重新跟进。重复操作返回 changed=false。
+ */
+export async function setCoordinatorMuted(
+  ctx: AppContext,
+  row: ThreadRow,
+  muted: boolean,
+  actor: ActorRef,
+): Promise<{ thread: Thread; changed: boolean }> {
+  if (row.kind !== 'project') throw new ApiError('bad_request', '只有项目线程可以禁言协调者');
+  if (Boolean(row.coordinatorMutedAt) === muted)
+    return { thread: await toThread(ctx, row), changed: false };
+  const [updated] = await ctx.db.db
+    .update(threads)
+    .set(
+      muted
+        ? { coordinatorMutedAt: new Date(), coordinatorMutedBy: actor }
+        : { coordinatorMutedAt: null, coordinatorMutedBy: null },
+    )
+    .where(eq(threads.id, row.id))
+    .returning();
+  const [coord] = await ctx.db.db
+    .select()
+    .from(agentSessions)
+    .where(and(eq(agentSessions.projectId, row.projectId), eq(agentSessions.role, 'coordinator')));
+  if (coord) {
+    const { enqueueWake } = await import('../../agents/runtime/wake');
+    await enqueueWake(
+      ctx,
+      coord,
+      'coordinator-mute',
+      {
+        type: 'system-note',
+        text: muted
+          ? `${actor.name} 对线程「${row.title}」（${row.id}）禁言了你：不要给它发消息、催促、改派或替它做决定，成员在那里直接协作。成员在协作台明确要你转话时，用 message_thread 并把那条消息放进 context_message_ids。`
+          : `${actor.name} 解除了对线程「${row.title}」（${row.id}）的禁言：你可以重新跟进它。先用 read_thread 看看禁言期间那里发生了什么，需要时再协调。`,
+      },
+      // 解除时补一次通知唤醒协调者跟上进度；禁言只作说明
+      !muted,
+    );
+  }
+  // 线程里留一条系统说明（不唤醒线程 agent：路由器忽略系统消息；它在 system prompt 里看到禁言状态）
+  const { SYSTEM_ACTOR } = await import('../agents/service');
+  await createMessage(ctx, {
+    projectId: row.projectId,
+    threadId: row.id,
+    author: SYSTEM_ACTOR,
+    body: muted
+      ? `${actor.name} 对这个线程禁言了协调者：协调者不会再给这个线程发消息、催促、打断或重启它，也不会替它做决定；它仍然能看到这里的对话。发 /unmute 或在右上角菜单里解除。`
+      : `${actor.name} 解除了对协调者的禁言：协调者可以重新跟进这个线程。`,
+    meta: { coordinatorMute: { muted } },
+  }).catch((err: unknown) => console.warn('[threads] 禁言说明发送失败', err));
+  return { thread: await publishThread(ctx, updated!, actor), changed: true };
 }
 
 /**

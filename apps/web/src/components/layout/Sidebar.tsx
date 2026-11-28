@@ -1,13 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
-import { LayoutGroup } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   AlertCircle,
+  BarChart3,
   Check,
   ChevronRight,
   ChevronsUpDown,
   Coins,
-  Cpu,
   LogOut,
   LibraryBig,
   MessageSquareWarning,
@@ -39,6 +39,7 @@ import {
 import { HELP_NAV } from '@/features/help/nav';
 import { useInboxCount } from '@/features/inbox/use-inbox-count';
 import { cn } from '@/lib/cn';
+import { duration, useMotionPreset } from '@/lib/motion';
 import { paletteSoft } from '@/lib/palette';
 import type { DocumentMeta, Thread } from '@srh/shared';
 import { DocKindIcon } from '@/features/docs/kinds';
@@ -48,18 +49,20 @@ import { threadHref, useThreadContextMenu } from '@/features/threads/components/
 import { useMembers, useProject, useThreads } from '@/lib/project';
 import { useLogout, useMe } from '@/lib/session';
 import {
-  PRIMARY_NAV,
-  PLANS_NAV,
-  RESOURCE_GROUPS,
-  THREADS_NAV,
+  NAV_SECTIONS,
   projectPath,
+  sectionItems,
   SETTINGS_NAV,
+  type NavItem,
+  type NavSection,
 } from './nav-items';
+import { useSidebarSections } from './sidebar-sections';
 import { BrandMark } from './BrandMark';
+import { VersionBadge } from './VersionBadge';
 import { useLayoutStore } from './layout-store';
 import { modKeyLabel } from '@/lib/platform';
 import { ProjectCreateForm } from './ProjectCreateForm';
-import { SidebarNavItem } from './SidebarNavItem';
+import { SidebarNavIcon, SidebarNavItem } from './SidebarNavItem';
 import { useServiceStatus } from './use-service-status';
 import { getLang, switchLang, tr } from '@/lib/i18n';
 
@@ -163,12 +166,7 @@ function ProjectSwitcher({ projectId, collapsed }: { projectId: string; collapse
           {tr('新建课题')}
         </MenuItem>
       </Menu>
-      <Dialog
-        open={creating}
-        onOpenChange={setCreating}
-        title={tr('新建课题')}
-        description={tr('课题有自己的协调者、文档、看板和成员。')}
-      >
+      <Dialog open={creating} onOpenChange={setCreating} title={tr('新建课题')}>
         <ProjectCreateForm onCancel={() => setCreating(false)} />
       </Dialog>
     </>
@@ -197,14 +195,14 @@ function SidebarUser({
       aria-label={name}
       className="press relative flex size-9 cursor-pointer items-center justify-center rounded-md hover:bg-muted/60"
     >
-      <Avatar name={name} color={user?.avatarColor} size={24} aria-hidden />
+      <Avatar name={name} color={user?.avatarColor} src={user?.avatarUrl} size={24} aria-hidden />
     </button>
   ) : (
     <button
       type="button"
       className="press flex w-full cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left hover:bg-muted/60"
     >
-      <Avatar name={name} color={user?.avatarColor} size={32} />
+      <Avatar name={name} color={user?.avatarColor} src={user?.avatarUrl} size={32} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-body font-medium text-fg">{name}</span>
       </span>
@@ -226,6 +224,12 @@ function SidebarUser({
           onSelect={() => navigate(projectPath(projectId, 'settings'))}
         >
           {tr('课题设置')}
+        </MenuItem>
+        <MenuItem
+          icon={<BarChart3 strokeWidth={1.75} />}
+          onSelect={() => navigate(projectPath(projectId, 'usage'))}
+        >
+          {tr('课题用量')}
         </MenuItem>
         <MenuItem
           icon={<Languages strokeWidth={1.75} />}
@@ -254,6 +258,15 @@ function SidebarUser({
           {FEEDBACK_COPY.center}
         </MenuItem>
         <MenuItem
+          icon={<LibraryBig strokeWidth={1.75} />}
+          onSelect={() => {
+            onNavigate?.();
+            navigate(projectPath(projectId, 'publishing/all'));
+          }}
+        >
+          {tr('我的稿件')}
+        </MenuItem>
+        <MenuItem
           icon={<Coins strokeWidth={1.75} />}
           onSelect={() => {
             onNavigate?.();
@@ -261,15 +274,6 @@ function SidebarUser({
           }}
         >
           {tr('余额与充值')}
-        </MenuItem>
-        <MenuItem
-          icon={<Cpu strokeWidth={1.75} />}
-          onSelect={() => {
-            onNavigate?.();
-            navigate('/hybrid');
-          }}
-        >
-          {tr('混合 AI')}
         </MenuItem>
         {user?.isAdmin && (
           <MenuItem
@@ -480,8 +484,128 @@ function TopLevelNavItem({
 }
 
 /**
- * 侧边栏：课题切换 → 主导航 → 待我处理 → 置顶线程 → 底部（设置、用户、服务状态）。
- * 桌面 224px，可收起到 60px（只显示图标 + tooltip）。
+ * 分组竖线：一组导航项挂在 1px 的竖线上，选中项在线上有一段强调色短条。
+ * 展开时从标题下方轻轻落下；收起时先脱离布局（popLayout），下面的分区用 layout 平滑让位。
+ */
+function RailList({
+  open,
+  id,
+  label,
+  className,
+  children,
+}: {
+  open: boolean;
+  id: string;
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { spring } = useMotionPreset();
+  return (
+    <AnimatePresence initial={false} mode="popLayout">
+      {open && (
+        <motion.ul
+          key="rail"
+          id={id}
+          aria-label={label}
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4, transition: { duration: duration.instant } }}
+          transition={spring.snappy}
+          className={cn('ml-3.5 flex flex-col gap-0.5 border-l border-line pl-1.5', className)}
+        >
+          {children}
+        </motion.ul>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/**
+ * 分组收起后的图标条：标题下方一排紧凑图标，仍能一键直达（全部收起时侧栏不会变得无处可点）。
+ * 多个小组之间用一条短竖线隔开；展开时换回竖线列表。
+ */
+function IconStrip({
+  open,
+  label,
+  groups,
+  renderIcon,
+}: {
+  open: boolean;
+  label: string;
+  groups: NavItem[][];
+  renderIcon: (item: NavItem) => ReactNode;
+}) {
+  const { spring } = useMotionPreset();
+  return (
+    <AnimatePresence initial={false} mode="popLayout">
+      {open && (
+        <motion.ul
+          key="strip"
+          aria-label={tr('{label}（已收起）', { label })}
+          data-collapsed-strip
+          initial={{ opacity: 0, y: -2 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, transition: { duration: duration.instant } }}
+          transition={spring.snappy}
+          className="mt-0.5 flex flex-wrap items-center gap-0.5 pl-5"
+        >
+          {groups.map((items, gi) => [
+            gi > 0 && <li key={`sep-${gi}`} aria-hidden className="mx-1 h-4 w-px bg-line" />,
+            ...items.map((item) => <Fragment key={item.to}>{renderIcon(item)}</Fragment>),
+          ])}
+        </motion.ul>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** 分区（h2）/ 小组（h3）标题：点一下折叠或展开；箭头和下面的竖线对齐。 */
+function SectionToggle({
+  level,
+  label,
+  expanded,
+  controls,
+  onToggle,
+}: {
+  level: 1 | 2;
+  label: string;
+  expanded: boolean;
+  controls: string;
+  onToggle: () => void;
+}) {
+  const Heading = level === 1 ? 'h2' : 'h3';
+  return (
+    <Heading>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={controls}
+        onClick={onToggle}
+        className={cn(
+          'flex h-7 w-full items-center gap-1.5 rounded-sm px-2 text-caption text-fg-subtle select-none hover:text-fg-muted max-md:h-11',
+          'transition-colors duration-(--dur-fast) ease-(--ease-standard)',
+          level === 1 && 'font-medium',
+        )}
+      >
+        <ChevronRight
+          size={level === 1 ? 14 : 12}
+          strokeWidth={2}
+          aria-hidden
+          className={cn(
+            'shrink-0 transition-transform duration-(--dur-fast) motion-reduce:transition-none',
+            expanded && 'rotate-90',
+          )}
+        />
+        <span className="truncate">{label}</span>
+      </button>
+    </Heading>
+  );
+}
+
+/**
+ * 侧边栏：课题切换 → 主导航（工作 / 研究 / 资料 / 工具，最多两级，可折叠）→ 置顶 → 底部（设置、用户、服务状态）。
+ * 桌面 224px，可收起到 60px（只显示图标 + tooltip，不显示分区标题）。
  */
 export function Sidebar({
   projectId,
@@ -495,17 +619,112 @@ export function Sidebar({
   const isAdmin = useMe().data?.user.isAdmin === true;
   const location = useLocation();
   const setPaletteOpen = useLayoutStore((s) => s.setPaletteOpen);
-  const [groups, setGroups] = useState<{ path: string; expanded: Record<string, boolean> }>({
-    path: location.pathname,
-    expanded: {},
-  });
-  const expandedGroups = groups.path === location.pathname ? groups.expanded : {};
+  const { spring } = useMotionPreset();
+  const collapsedIds = useSidebarSections((s) => s.collapsed);
+  const toggleSection = useSidebarSections((s) => s.toggle);
+  // 收起的分组不再自动展开：收起后下方有图标条，当前页在图标条里高亮，尊重用户的折叠选择
+  // 侧栏比窗口高时，当前项（比如排在最下面的云主机与算力）滚进可见范围
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const current = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    current?.scrollIntoView?.({ block: 'nearest' });
+  }, [location.pathname]);
   const inboxBadge =
     inboxCount > 0 ? (
       <Badge tone="warning" animateKey={inboxCount}>
         {inboxCount}
       </Badge>
     ) : undefined;
+  const renderItems = (items: NavItem[], rail: boolean) =>
+    items.map((item) => (
+      <SidebarNavItem
+        key={item.to}
+        item={item}
+        projectId={projectId}
+        collapsed={collapsed}
+        rail={rail}
+        badge={item.to === 'inbox' ? inboxBadge : undefined}
+        onNavigate={onNavigate}
+      />
+    ));
+  const renderIcon = (item: NavItem) => (
+    <SidebarNavIcon
+      item={item}
+      projectId={projectId}
+      hasBadge={item.to === 'inbox' && inboxCount > 0}
+      onNavigate={onNavigate}
+    />
+  );
+  const renderSection = (section: NavSection, index: number) => {
+    if (collapsed)
+      return (
+        <ul
+          key={section.id}
+          aria-label={section.label}
+          className={cn('flex flex-col gap-0.5', index > 0 && 'mt-3 border-t border-line pt-3')}
+        >
+          {renderItems(sectionItems(section), false)}
+        </ul>
+      );
+    const open = !collapsedIds.includes(section.id);
+    const listId = `${layoutGroupId}-${section.id}`;
+    return (
+      <motion.section
+        key={section.id}
+        layout="position"
+        transition={spring.snappy}
+        aria-label={section.label}
+        className={cn(index > 0 && 'mt-3')}
+      >
+        <SectionToggle
+          level={1}
+          label={section.label}
+          expanded={open}
+          controls={listId}
+          onToggle={() => toggleSection(section.id)}
+        />
+        <IconStrip
+          open={!open}
+          label={section.label}
+          groups={section.items ? [section.items] : (section.groups ?? []).map((g) => g.items)}
+          renderIcon={renderIcon}
+        />
+        <RailList open={open} id={listId} className="mt-0.5">
+          {section.items
+            ? renderItems(section.items, true)
+            : (section.groups ?? []).map((group, gi) => {
+                const groupOpen = !collapsedIds.includes(group.id);
+                const groupListId = `${layoutGroupId}-${group.id}`;
+                return (
+                  <motion.li
+                    key={group.id}
+                    layout="position"
+                    transition={spring.snappy}
+                    className={cn(gi > 0 && 'mt-1.5')}
+                  >
+                    <SectionToggle
+                      level={2}
+                      label={group.label}
+                      expanded={groupOpen}
+                      controls={groupListId}
+                      onToggle={() => toggleSection(group.id)}
+                    />
+                    <IconStrip
+                      open={!groupOpen}
+                      label={group.label}
+                      groups={[group.items]}
+                      renderIcon={renderIcon}
+                    />
+                    <RailList open={groupOpen} id={groupListId} label={group.label}>
+                      {renderItems(group.items, true)}
+                    </RailList>
+                  </motion.li>
+                );
+              })}
+        </RailList>
+      </motion.section>
+    );
+  };
 
   return (
     <LayoutGroup id={layoutGroupId}>
@@ -516,13 +735,37 @@ export function Sidebar({
             collapsed && 'justify-center px-2',
           )}
         >
-          <NavLink
-            to={projectPath(projectId, '')}
-            aria-label={tr('研协首页')}
-            className="min-w-0 rounded-sm"
-          >
-            <BrandMark withText={!collapsed} className="[&>svg]:size-7" />
-          </NavLink>
+          {collapsed ? (
+            <NavLink
+              to={projectPath(projectId, '')}
+              aria-label={tr('研协首页')}
+              className="min-w-0 rounded-sm"
+            >
+              <BrandMark withText={false} className="[&>svg]:size-7" />
+            </NavLink>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <NavLink
+                to={projectPath(projectId, '')}
+                aria-label={tr('研协首页')}
+                className="shrink-0 rounded-sm"
+              >
+                <BrandMark withText={false} className="[&>svg]:size-7" />
+              </NavLink>
+              {/* 名字下面一行小字版本号；徽标是独立按钮，不能放进链接里 */}
+              <div className="flex min-w-0 flex-col items-start gap-0.5">
+                <NavLink
+                  to={projectPath(projectId, '')}
+                  tabIndex={-1}
+                  aria-hidden
+                  className="text-h2 leading-5 tracking-tight text-fg"
+                >
+                  {tr('研协')}
+                </NavLink>
+                <VersionBadge />
+              </div>
+            </div>
+          )}
           {headerAction}
         </div>
         <div className={cn('shrink-0 space-y-2 px-3 pt-1 pb-4', collapsed && 'px-2.5')}>
@@ -548,136 +791,22 @@ export function Sidebar({
           </button>
         </div>
         <nav
+          ref={navRef}
           aria-label={tr('主导航')}
           className={cn(
             'min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-4',
             collapsed && 'px-2.5',
           )}
         >
-          <ul className="flex flex-col gap-0.5">
-            {PRIMARY_NAV.map((item) => (
-              <SidebarNavItem
-                key={item.to}
-                item={item}
-                projectId={projectId}
-                collapsed={collapsed}
-                badge={item.to === 'inbox' ? inboxBadge : undefined}
-                onNavigate={onNavigate}
-              >
-                {item.to === 'workspace' && (
-                  <ul
-                    aria-label={tr('我的工作区资料')}
-                    className={cn(!collapsed && 'ml-4 border-l border-line pl-2')}
-                  >
-                    <li>
-                      <Tooltip
-                        content={tr('个人文献库')}
-                        side="right"
-                        disabled={!collapsed}
-                        className="flex w-full"
-                      >
-                        <NavLink
-                          to="/library"
-                          onClick={onNavigate}
-                          className={({ isActive }) =>
-                            cn(
-                              'flex h-8 w-full items-center gap-2.5 rounded-sm px-2 text-small max-md:h-11',
-                              isActive
-                                ? 'bg-muted font-medium text-fg'
-                                : 'text-fg-muted hover:bg-muted/60 hover:text-fg',
-                              collapsed && 'justify-center px-0',
-                            )
-                          }
-                        >
-                          <LibraryBig size={18} strokeWidth={1.75} aria-hidden />
-                          <span className={cn('truncate', collapsed && 'sr-only')}>
-                            {tr('个人文献库')}
-                          </span>
-                        </NavLink>
-                      </Tooltip>
-                    </li>
-                  </ul>
-                )}
-              </SidebarNavItem>
-            ))}
-          </ul>
-          <section aria-label={tr('资源')} className="mt-6">
-            {!collapsed && <h2 className="mb-2 px-2 text-caption text-fg-subtle">{tr('资源')}</h2>}
-            <ul className="flex flex-col gap-0.5">
-              <SidebarNavItem
-                item={THREADS_NAV}
-                projectId={projectId}
-                collapsed={collapsed}
-                onNavigate={onNavigate}
-              />
-              <SidebarNavItem
-                item={PLANS_NAV}
-                projectId={projectId}
-                collapsed={collapsed}
-                onNavigate={onNavigate}
-              />
-              {RESOURCE_GROUPS.map((group) => {
-                const active = group.items.some((item) =>
-                  location.pathname.startsWith(projectPath(projectId, item.to)),
-                );
-                const expanded = expandedGroups[group.label] ?? active;
-                return (
-                  <li key={group.label}>
-                    {!collapsed && (
-                      <button
-                        type="button"
-                        aria-expanded={expanded}
-                        aria-controls={`${layoutGroupId}-${group.label}`}
-                        onClick={() =>
-                          setGroups({
-                            path: location.pathname,
-                            expanded: { ...expandedGroups, [group.label]: !expanded },
-                          })
-                        }
-                        className="flex h-8 w-full items-center gap-2.5 rounded-sm px-2 text-small text-fg-muted hover:bg-muted/60 max-md:h-11"
-                      >
-                        <ChevronRight
-                          size={16}
-                          strokeWidth={1.75}
-                          aria-hidden
-                          className={cn(
-                            'transition-transform duration-(--dur-fast) motion-reduce:transition-none',
-                            expanded && 'rotate-90',
-                          )}
-                        />
-                        {group.label}
-                      </button>
-                    )}
-                    {(expanded || collapsed) && (
-                      <ul
-                        id={`${layoutGroupId}-${group.label}`}
-                        className={cn(
-                          'flex flex-col gap-0.5',
-                          !collapsed && 'ml-4 border-l border-line pl-1',
-                        )}
-                      >
-                        {group.items.map((item) => (
-                          <SidebarNavItem
-                            key={item.to}
-                            item={item}
-                            projectId={projectId}
-                            collapsed={collapsed}
-                            onNavigate={onNavigate}
-                          />
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+          {NAV_SECTIONS.map(renderSection)}
           {!collapsed && (
-            <PinnedThreads
-              projectId={projectId}
-              layoutGroupId={layoutGroupId}
-              onNavigate={onNavigate}
-            />
+            <motion.div layout="position" transition={spring.snappy}>
+              <PinnedThreads
+                projectId={projectId}
+                layoutGroupId={layoutGroupId}
+                onNavigate={onNavigate}
+              />
+            </motion.div>
           )}
         </nav>
 

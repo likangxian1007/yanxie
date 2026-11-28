@@ -267,6 +267,7 @@ async function grantList(ctx: AppContext, res: SharedResource): Promise<ShareGra
       name: users.name,
       email: users.email,
       avatarColor: users.avatarColor,
+      avatarUrl: users.avatarUrl,
       member: projectMembers.userId,
     })
     .from(shareGrants)
@@ -285,6 +286,7 @@ async function grantList(ctx: AppContext, res: SharedResource): Promise<ShareGra
     name: r.name,
     email: r.email,
     avatarColor: r.avatarColor,
+    avatarUrl: r.avatarUrl,
     level: r.level,
     external: !r.member,
     createdAt: r.createdAt.toISOString(),

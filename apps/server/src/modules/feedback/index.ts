@@ -24,6 +24,7 @@ import { membership, requireUser } from '../auth/guard';
 import { parse } from '../../lib/http';
 import { recordOpsEvent } from '../../lib/ops-events';
 import type { ModuleDef } from '../types';
+import { notifyChangelogChanged, registerPublicChangelog } from './changelog-public';
 import {
   addMessage,
   assertUploadCounts,
@@ -60,6 +61,7 @@ import {
  *   POST|DELETE /feedback/tickets/:no/vote         建议投票 / 撤票
  *   GET    /feedback/tickets/:no/attachments/:id   下载附件（日志只给提交人与管理员）
  *   GET    /changelog  POST /changelog  PATCH|DELETE /changelog/:id
+ *   GET    /public/changelog  GET /public/changelog/stream   免登录只读 + SSE（使用说明站）
  *   GET    /me/notifications  POST /me/notifications/read
  *   POST   /feedback/client-errors                 前端报错 → 运维事件（source=web）
  */
@@ -289,17 +291,28 @@ export const feedbackModule: ModuleDef = {
     app.post('/changelog', async (req, reply) => {
       const v = await requireAdminUser(req);
       reply.code(201);
-      return createChangelog(ctx, v, parse(CreateChangelogInput, req.body));
+      const entry = await createChangelog(ctx, v, parse(CreateChangelogInput, req.body));
+      notifyChangelogChanged('created', entry.id);
+      return entry;
     });
     app.patch<{ Params: { id: string } }>('/changelog/:id', async (req) => {
       await requireAdminUser(req);
-      return updateChangelog(ctx, req.params.id, parse(UpdateChangelogInput, req.body));
+      const entry = await updateChangelog(
+        ctx,
+        req.params.id,
+        parse(UpdateChangelogInput, req.body),
+      );
+      notifyChangelogChanged('updated', entry.id);
+      return entry;
     });
     app.delete<{ Params: { id: string } }>('/changelog/:id', async (req, reply) => {
       await requireAdminUser(req);
       await deleteChangelog(ctx, req.params.id);
+      notifyChangelogChanged('deleted', req.params.id);
       return reply.code(204).send();
     });
+    // 使用说明站读的公开只读出口与实时推送（changelog-public.ts）
+    registerPublicChangelog(app, ctx);
 
     // ------------------------------------------------------------ 站内通知
     app.get('/me/notifications', async (req) => {

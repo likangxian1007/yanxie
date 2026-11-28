@@ -1,0 +1,8 @@
+# 化学与材料：分子信息学 / 原子模拟 / 材料结构 / 量子化学 / 分子动力学轨迹分析
+-c ../base.lock
+-r ../base.in
+rdkit
+ase
+pymatgen
+pyscf
+MDAnalysis

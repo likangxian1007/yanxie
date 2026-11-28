@@ -6,7 +6,6 @@ import {
   textHunks,
   type ChangeProposal,
   type DocumentMeta,
-  type Review,
   type Version,
   type VersionContent,
   type VersionRestoreResult,
@@ -225,10 +224,7 @@ describe('change proposals', () => {
     expect(list.body).toHaveLength(1);
     const p = (await req<ChangeProposal>('GET', `/proposals/${list.body[0]!.id}`)).body;
     expect(p.hunks).toHaveLength(3);
-    expect(p.reviewId).toBeTruthy();
-    const review = (await req<Review>('GET', `/reviews/${p.reviewId}`)).body;
-    expect(review.targetKind).toBe('proposal');
-    expect(review.reviewers.map((r) => r.userId)).toEqual(['usr_a']);
+    expect(p.reviewId).toBeNull();
 
     // 合入前有人改了段落乙（提案没碰这里）
     await edit(doc.id, { op: 'replace_text', find: '段落乙', replace: '段落乙（同学改）' });
@@ -256,8 +252,6 @@ describe('change proposals', () => {
     const kinds = (await versionsOf('document', doc.id)).map((v) => v.kind);
     expect(kinds[0]).toBe('merge');
     expect(kinds).toContain('pre_merge');
-    const closed = (await req<Review>('GET', `/reviews/${p.reviewId}`)).body;
-    expect(closed.status).toBe('closed');
   });
 
   it('reports conflicts and can skip them', async () => {
@@ -280,17 +274,13 @@ describe('change proposals', () => {
     expect(md).toContain('乙乙');
   });
 
-  it('merges everything when every reviewer gives LGTM', async () => {
+  it('merges all pending lines when a member chooses to accept them', async () => {
     const doc = await createDoc('latex', 'line1\nline2\nline3\n', 'tex');
     await agentEdit(doc.id, { op: 'replace_text', find: 'line2', replace: 'LINE2' });
     const [p] = (await req<ChangeProposal[]>('GET', `/proposals?targetId=${doc.id}`)).body;
     expect(p!.unit).toBe('line');
-    const v = await req(`POST`, `/reviews/${p!.reviewId}/verdict`, { verdict: 'lgtm' });
+    const v = await req('POST', `/proposals/${p!.id}/merge`, { acceptPending: true });
     expect(v.status).toBe(200);
-    await waitFor(async () => {
-      const cur = (await req<ChangeProposal>('GET', `/proposals/${p!.id}`)).body;
-      return cur.status === 'merged';
-    });
     expect(await markdown(doc.id)).toBe('line1\nLINE2\nline3\n');
   });
 

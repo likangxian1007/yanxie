@@ -28,6 +28,15 @@ export function useProject(pid: string) {
   });
 }
 
+/** 只读缓存里的项目（布局已经拉过），不额外发请求；收到 project.updated 时跟着更新 */
+export function useCachedProject(pid: string) {
+  return useQuery({
+    queryKey: qk.project(pid),
+    queryFn: ({ signal }) => api.get<Project>(`/projects/${pid}`, { signal }),
+    enabled: false,
+  });
+}
+
 export function useMembers(pid: string) {
   return useQuery({
     queryKey: qk.members(pid),
@@ -64,9 +73,6 @@ export const ROLE_LABEL: Record<ProjectRole, string> = {
   member: tr('成员'),
   guest: tr('访客'),
 };
-
-/** 指派选择器列出的线程：进行中的项目线程（看板、待办、实验共用同一个查询键） */
-export const ACTIVE_PROJECT_THREADS = { kind: 'project', resolved: false } as const;
 
 export function useThreads(pid: string, filter: ThreadListFilter = {}) {
   return useQuery(threadsQueryOptions(pid, filter));

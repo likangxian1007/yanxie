@@ -1,6 +1,6 @@
 import type { AgentSession, AgentStep, Message } from '@srh/shared';
 import { groupStepsByTurn } from './thread-utils';
-import { clip } from './step-summary';
+import { callIdOf, clip } from './step-summary';
 import { tr } from '@/lib/i18n';
 
 /*
@@ -113,9 +113,8 @@ export function fmtSeconds(totalMs: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
 }
 
-export function stripNote(text: string): string {
-  return text.replace(/<\/?system-note>/gu, '').trim();
-}
+/** 唤醒步骤摘要、内部提醒判断：见 wake-text（不把原始信封标签和给 agent 的提醒露给成员） */
+export { isInternalStep, stripNote, wakeSummary } from './wake-text';
 
 export type LiveErrorKind = 'failed' | 'stopped' | 'step' | 'noReply' | 'notStarted';
 
@@ -180,6 +179,52 @@ function failedResultReason(s: AgentStep): string | null {
   return first && !first.startsWith('{') && !first.startsWith('[') ? clip(first, 120) : null;
 }
 
+/**
+ * 不发消息也算「回应了」的结束方式：点表情、明确不需要回复、改进度、改旧消息、发决定卡片。
+ * 这一轮调用过它们（且调用没失败）就不是「没有给出回复」。
+ */
+const ACKNOWLEDGING_TOOLS = new Set([
+  'react',
+  'no_reply_needed',
+  'update_status',
+  'update_message',
+  'ask_decision',
+]);
+
+function acknowledgedInTurn(turn: AgentStep[], since: number): boolean {
+  return turn.some(
+    (s) =>
+      s.kind === 'tool_call' &&
+      ACKNOWLEDGING_TOOLS.has(s.name ?? '') &&
+      ms(s.createdAt) >= since - 1000 &&
+      !turn.some(
+        (r) =>
+          r.kind === 'tool_result' &&
+          callIdOf(r) !== null &&
+          callIdOf(r) === callIdOf(s) &&
+          failedResultReason(r) !== null,
+      ),
+  );
+}
+
+/** 本机和服务器时钟最多容忍差这么多；再大就不认为是同一次发送 */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * 「刚发出」的服务器时间：发送时刻附近最新一条人发的消息的 createdAt；找不到就退回本机时间。
+ * 取两者较小值，保证本机时钟慢的时候也不会把基准往后推。
+ */
+function serverSendMark(messages: Message[], sentAt: number): number {
+  let mark: number | null = null;
+  for (const m of messages) {
+    if (m.author.kind === 'agent') continue;
+    const t = ms(m.createdAt);
+    if (Math.abs(t - sentAt) > CLOCK_SKEW_MS) continue;
+    if (mark === null || t > mark) mark = t;
+  }
+  return mark === null ? sentAt : Math.min(mark, sentAt);
+}
+
 /** 纯函数：根据会话状态、步骤、消息推出要显示什么（便于测试） */
 export function deriveLiveState({ agent, steps, messages, sentAt, now }: DeriveInput): LiveState {
   const turns = groupStepsByTurn(steps);
@@ -190,17 +235,24 @@ export function deriveLiveState({ agent, steps, messages, sentAt, now }: DeriveI
   const busy = status === 'running' || status === 'queued';
 
   const recentSend = sentAt !== null && now - sentAt < PENDING_WINDOW_MS ? sentAt : null;
+  const byThisAgent = (a: { kind: string; id: string | null }) =>
+    a.kind === 'agent' && (!agent || a.id === agent.id);
+  // 发送时刻用服务器时间：本机时钟和服务器差几秒时（kk 的电脑快约 9 秒），
+  // 拿本机的 sentAt 去比服务器给的 createdAt，会把刚跑完的一轮和回复都当成「发送之前」的。
+  // 刚发出的那条消息就是最新一条人发的消息，用它的 createdAt 作基准。
+  const sentMark = recentSend === null ? null : serverSendMark(messages, recentSend);
   const replied =
-    recentSend !== null &&
+    sentMark !== null &&
     messages.some(
       (m) =>
-        m.author.kind === 'agent' &&
-        (!agent || m.author.id === agent.id) &&
-        ms(m.createdAt) >= recentSend - 1000,
+        ms(m.createdAt) >= sentMark - 1000 &&
+        (byThisAgent(m.author) ||
+          // 给刚发的消息点了表情：也是回应（步骤推送可能比表情晚到或没到）
+          m.reactions.some((r) => r.actors.some(byThisAgent))),
     );
   // 发出之后这一轮已经跑过（有新步骤）
   const ranSinceSend =
-    recentSend !== null && latest !== null && ms(latest.createdAt) >= recentSend - 1000;
+    sentMark !== null && latest !== null && ms(latest.createdAt) >= sentMark - 1000;
   const waitingReply = recentSend !== null && !replied && !busy && !ranSinceSend;
 
   const live = busy || waitingReply;
@@ -266,6 +318,8 @@ export function deriveLiveState({ agent, steps, messages, sentAt, now }: DeriveI
     !busy &&
     ranSinceSend &&
     !replied &&
+    // 点了表情、说明不需要回复等，也是一种回应
+    !acknowledgedInTurn(turnSteps, sentMark ?? recentSend) &&
     // 回复消息和状态事件可能前后脚到，稍等一下再判定
     latest !== null &&
     now - ms(latest.createdAt) > NO_REPLY_GRACE_MS

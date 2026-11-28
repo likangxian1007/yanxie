@@ -11,6 +11,7 @@ export const ID_PREFIX = {
   message: 'msg',
   agentSession: 'agt',
   agentStep: 'stp',
+  subagent: 'sub',
   decision: 'dec',
   output: 'out',
   memory: 'mem',
@@ -62,6 +63,21 @@ export const ID_PREFIX = {
   // 按量计费与充值（feat/models-billing）
   credit: 'cr',
   payOrder: 'po',
+  // 算力网络（feat/compute-nodes）
+  computeNode: 'cnd',
+  computeJob: 'cjb',
+  computeDecision: 'cdc',
+  // 科研计算（feat/compute-science）
+  scienceJob: 'sjb',
+  cloudInstance: 'cci',
+  // 云主机与服务器（feat/cloud-hosts）
+  computeHost: 'chs',
+  // skill 库（feat/skills-library）
+  skillUsage: 'sku',
+  // 交互页面（feat/pages）
+  page: 'pg',
+  pageVersion: 'pgv',
+  pageSubmission: 'pgs',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIX;

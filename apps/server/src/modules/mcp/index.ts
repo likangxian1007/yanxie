@@ -83,9 +83,7 @@ export const mcpModule: ModuleDef = {
                     ? input.threadId
                       ? 'POST /projects/:projectId/threads/:threadId/messages'
                       : 'POST /projects/:projectId/timeline'
-                    : name === 'create_todo'
-                      ? 'POST /projects/:projectId/todos'
-                      : 'PATCH /inbox/:itemId';
+                    : 'PATCH /inbox/:itemId';
                 const op = catalog.get(operationId);
                 if (!op) throw new ApiError('not_found', '操作未登记');
                 const { projectId, threadId, itemId, idempotencyKey, ...body } = input;

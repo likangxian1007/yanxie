@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Menu } from './Menu';
+import { PointAnchor } from './PointAnchor';
 import type { ContextMenuPoint } from './use-context-menu';
 
 export interface ContextMenuProps {
@@ -24,21 +25,8 @@ export function ContextMenu({ at, onClose, label, children, className }: Context
       }}
       label={label}
       className={className}
-      trigger={
-        // 0×0 的定位锚点：没有 tabindex，关闭时 Popover 不会把焦点还给它
-        <span
-          aria-hidden
-          data-context-anchor=""
-          style={{
-            position: 'fixed',
-            left: at?.x ?? -9999,
-            top: at?.y ?? -9999,
-            width: 0,
-            height: 0,
-            pointerEvents: 'none',
-          }}
-        />
-      }
+      // 0×0 的定位锚点：没有 tabindex，关闭时 Popover 不会把焦点还给它
+      trigger={<PointAnchor at={at} />}
     >
       {children}
     </Menu>

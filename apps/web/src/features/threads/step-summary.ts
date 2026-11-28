@@ -1,5 +1,6 @@
 import type { AgentStep } from '@srh/shared';
 import { tr } from '@/lib/i18n';
+import { isInternalStep } from './wake-text';
 
 /**
  * agent 每一步 → 给人看的一句中文（思路页、产出与改动页用）。
@@ -164,7 +165,7 @@ function resourceName(kind: string | null, ref: string | null, ctx: SummaryConte
   }
   if (kind === 'file') return tr('文件 {value}', { value: clip(ref, 40) });
   if (kind === 'experiment' || ref.startsWith('exp_')) return tr('一条实验记录');
-  if (kind === 'card' || ref.startsWith('crd_')) return tr('一张看板卡片');
+  if (kind === 'card' || ref.startsWith('crd_')) return tr('内容已移除');
   if (kind === 'topic') return tr('「{value}」', { value: clip(ref, 30) });
   return tr('一项资源');
 }
@@ -181,9 +182,11 @@ const EXPERIMENT_FIELD: Record<string, string> = {
 
 const SEARCH_SOURCE: Record<string, string> = {
   openalex: 'OpenAlex',
+  // 旧记录里还有 Semantic Scholar 的检索步骤，名字保留
   semantic_scholar: 'Semantic Scholar',
   crossref: 'Crossref',
   arxiv: 'arXiv',
+  europepmc: 'Europe PMC',
 };
 
 const SCROLL_DIR: Record<string, string> = {
@@ -307,12 +310,6 @@ const TOOLS: Record<string, ToolSpec> = {
     },
   },
   close_decision: { label: tr('关闭决策'), say: () => tr('关闭了一张决策卡') },
-  request_review: {
-    label: tr('请人审阅'),
-    change: true,
-    say: (c) => tr('请人审阅{value}', { value: quoteName(str(c.args, 'title'), '') }),
-    outcome: (c) => (arr(c.output, 'superseded_reviews')?.length ? tr('旧的审阅已关闭') : null),
-  },
   // ---- 认领
   claim: {
     label: tr('认领'),
@@ -516,25 +513,7 @@ const TOOLS: Record<string, ToolSpec> = {
       return n ? tr('{n} 行', { n }) : null;
     },
   },
-  // ---- 看板、待办、汇报
-  create_card: {
-    label: tr('新建看板卡片'),
-    change: true,
-    say: (c) => tr('在看板上建了卡片{value}', { value: quoteName(str(c.args, 'title'), '') }),
-  },
-  update_card: {
-    label: tr('更新看板卡片'),
-    change: true,
-    say: (c) =>
-      str(c.args, 'column_id') && Object.keys(c.args ?? {}).length <= 3
-        ? tr('把一张看板卡片移到了另一列')
-        : tr('更新了一张看板卡片'),
-  },
-  create_todo: {
-    label: tr('新建待办'),
-    change: true,
-    say: (c) => tr('建了待办{value}', { value: quoteName(str(c.args, 'title'), '') }),
-  },
+  // ---- 汇报
   draft_report: {
     label: tr('起草组会汇报'),
     change: true,
@@ -760,6 +739,28 @@ const TOOLS: Record<string, ToolSpec> = {
         : tr('标记目标已完成{value}', { value: s ? tr('：{value}', { value: clip(s, 50) }) : '' });
     },
   },
+  // ---- 子 agent
+  spawn_subagent: {
+    label: tr('派出子 agent'),
+    say: (c) =>
+      tr('派出了子 agent{value}', {
+        value: quoteName(str(c.output, 'name') ?? str(c.args, 'name'), ''),
+      }),
+    outcome: (c) => {
+      const d = str(c.args, 'description');
+      return d ? clip(d, 60) : null;
+    },
+  },
+  list_subagents: {
+    label: tr('查看子 agent'),
+    say: (c) =>
+      str(c.args, 'subagent_id') ? tr('查看了一个子 agent 交回的结论') : tr('查看了派出的子 agent'),
+    outcome: (c) => count(c, 'subagents', tr('个子 agent')),
+  },
+  stop_subagent: {
+    label: tr('停下子 agent'),
+    say: () => tr('停下了一个子 agent'),
+  },
 };
 
 /** 服务端注册的全部工具名（测试用：保证每个都有中文说法） */
@@ -898,7 +899,7 @@ export type ActivityItem =
   | { kind: 'tools'; id: string; group: string; calls: ToolCall[] }
   | { kind: 'note'; id: string; step: AgentStep };
 
-function callIdOf(s: AgentStep): string | null {
+export function callIdOf(s: AgentStep): string | null {
   const v = s.data.callId;
   return typeof v === 'string' && v ? v : null;
 }
@@ -927,6 +928,8 @@ export function buildActivity(steps: AgentStep[]): ActivityItem[] {
         else items.push({ kind: 'thinking', id: s.id, steps: [s] });
         return;
       case 'note':
+        // 运行时写给 agent 的提醒（必须用工具结束、收尾、对照任务目标）只给模型看
+        if (isInternalStep(s)) return;
         items.push({ kind: 'note', id: s.id, step: s });
         return;
       case 'tool_call': {

@@ -7,3 +7,6 @@ allowBuilds:
   esbuild: true
   # tesseract.js 的 postinstall 只是赞助提示，不需要运行；显式拒绝，避免 pnpm 11 报 ERR_PNPM_IGNORED_BUILDS
   tesseract.js: false
+  # ssh2（云主机 SSH 终端）的安装脚本只是可选的原生加速，缺了自动用纯 JS 实现；显式拒绝，避免部署时 ERR_PNPM_IGNORED_BUILDS
+  ssh2: false
+  cpu-features: false

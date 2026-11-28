@@ -23,6 +23,17 @@ export function toAgentSession(row: SessionRow): AgentSession {
     effort: row.effort,
     profile: row.profile,
     goal: row.goal,
+    goalState: row.goal
+      ? {
+          text: row.goal,
+          status: row.goalStatus,
+          note: row.goalNote,
+          setBy: row.goalSetBy ?? null,
+          setAt: row.goalSetAt?.toISOString() ?? null,
+        }
+      : null,
+    modelPinned: row.modelPinned,
+    context: row.contextUsage ?? null,
     lastActivityAt: row.lastActivityAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
   };
@@ -65,6 +76,39 @@ export async function updateSession(
     actor,
   });
   return row;
+}
+
+/**
+ * 手动压缩或 /clear 之后：旧的上下文占用快照不再准，标成 stale（下一次模型调用会写入新的）。
+ * 对话被清空时把「对话」部分归零，压缩时只标记有摘要。
+ */
+export async function markContextStale(
+  ctx: AppContext,
+  sessionId: string,
+  how: 'compacted' | 'cleared',
+  actor: ActorRef = SYSTEM_ACTOR,
+): Promise<SessionRow | null> {
+  const [cur] = await ctx.db.db
+    .select({ usage: agentSessions.contextUsage })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId));
+  const usage = cur?.usage;
+  if (!usage) return null;
+  const parts = how === 'cleared' ? { ...usage.parts, messages: 0 } : usage.parts;
+  return updateSession(
+    ctx,
+    sessionId,
+    {
+      contextUsage: {
+        ...usage,
+        parts,
+        used: how === 'cleared' ? parts.system + parts.tools : usage.used,
+        summarized: how === 'compacted',
+        stale: true,
+      },
+    },
+    actor,
+  );
 }
 
 export async function getSession(ctx: AppContext, projectId: string, sessionId: string) {

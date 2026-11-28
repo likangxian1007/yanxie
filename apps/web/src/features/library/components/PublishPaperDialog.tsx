@@ -16,21 +16,24 @@ import { isWorking, shortAuthors, sourceLine } from '../lib/format';
 import { noteApi, usePaperNotes } from '../notes-api';
 import { AnnotationPublicationPicker } from './AnnotationPublicationPicker';
 import { QaPublicationPicker } from './QaPublicationPicker';
+import { clientId } from '@/lib/client-id';
 import { tr } from '@/lib/i18n';
 
 /** 每次打开创建一次请求编号；失败重试沿用它，改目标项目时才换编号。 */
 export function PublishPaperDialog({
   scope,
+  initialProject,
   paper,
   onClose,
 }: {
   scope: PersonalLibrary;
+  initialProject?: string | undefined;
   paper: Paper;
   onClose: () => void;
 }) {
   const me = useMe();
   const [snapshot] = useState(paper);
-  const [projectId, setProjectId] = useState('');
+  const [projectId, setProjectId] = useState(initialProject ?? '');
   const [targetId, setTargetId] = useState('');
   const targets = useQuery({
     queryKey: ['publication-targets', scope.userId, paper.id, projectId],
@@ -45,7 +48,7 @@ export function PublishPaperDialog({
       }),
   });
   const target = targets.data?.find((t) => t.paper.id === targetId);
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId] = useState(() => clientId());
   const publish = usePublishPaper(scope, paper.id);
   const [chooseNotes, setChooseNotes] = useState(false);
   const notes = usePaperNotes(scope, paper.id, chooseNotes);
@@ -179,7 +182,7 @@ export function PublishPaperDialog({
                 setProjectId(e.target.value);
                 setTargetId('');
                 setQaSelection([]);
-                setRequestId(crypto.randomUUID());
+                setRequestId(clientId());
                 publish.reset();
               }}
             >
@@ -206,7 +209,7 @@ export function PublishPaperDialog({
                       onChange={(e) => {
                         setTargetId(e.target.value);
                         setQaSelection([]);
-                        setRequestId(crypto.randomUUID());
+                        setRequestId(clientId());
                         publish.reset();
                       }}
                     >
@@ -252,7 +255,7 @@ export function PublishPaperDialog({
                 onClick={() => {
                   setTargetId('');
                   setQaSelection([]);
-                  setRequestId(crypto.randomUUID());
+                  setRequestId(clientId());
                   publish.reset();
                   void targets.refetch();
                 }}
@@ -354,7 +357,7 @@ export function PublishPaperDialog({
                           : selected.filter((id) => id !== n.id),
                       );
                       setPreview(null);
-                      setRequestId(crypto.randomUUID());
+                      setRequestId(clientId());
                       publish.reset();
                     }}
                   />
@@ -377,7 +380,7 @@ export function PublishPaperDialog({
                         selected.map((id) => noteApi.flush(scope, paper.id, id)),
                       );
                       setPreview(rows);
-                      setRequestId(crypto.randomUUID());
+                      setRequestId(clientId());
                     } catch (e) {
                       setPreviewError((e as Error).message);
                     } finally {
@@ -416,7 +419,7 @@ export function PublishPaperDialog({
             disabled={publish.isPending}
             onChange={(selection) => {
               setAnnotationSelection(selection);
-              setRequestId(crypto.randomUUID());
+              setRequestId(clientId());
               publish.reset();
             }}
           />
@@ -429,7 +432,7 @@ export function PublishPaperDialog({
             disabled={publish.isPending}
             onChange={(s) => {
               setQaSelection(s);
-              setRequestId(crypto.randomUUID());
+              setRequestId(clientId());
               publish.reset();
             }}
           />

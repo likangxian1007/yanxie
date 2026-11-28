@@ -24,6 +24,9 @@ import { AgentProfile, LlmProvider, McpServer, Skill, SlashCommand } from './har
 import { RESEARCH_EVENT_PAYLOADS } from './events-research';
 import { RESEARCH_WORKSPACE_EVENT_PAYLOADS } from './events-research-workspace';
 import { RESEARCH_EXECUTION_EVENT_PAYLOADS } from './events-research-execution';
+import { PROJECT_TODO_EVENT_PAYLOADS } from './project-todos';
+import { RESULT_EVENT_PAYLOADS } from './results';
+import { Subagent } from './subagents';
 
 /**
  * 项目事件：所有写操作都会产生一条事件，落库（events 表）并经 WS 推给订阅了该项目的客户端；
@@ -58,6 +61,8 @@ export const CORE_EVENT_PAYLOADS = {
   // agent
   'agent.updated': AgentSession,
   'agent.step': AgentStep,
+  /** 子 agent 派出、进度更新、完成 / 出错 / 被停下 */
+  'agent.subagent': Subagent,
   'memory.updated': MemoryFile,
   'memory.deleted': z.object({ path: z.string() }),
   'claim.created': WorkClaim,
@@ -102,6 +107,8 @@ export const EVENT_PAYLOADS = {
   ...SHARING_EVENT_PAYLOADS,
   ...RESEARCH_WORKSPACE_EVENT_PAYLOADS,
   ...RESEARCH_EXECUTION_EVENT_PAYLOADS,
+  ...PROJECT_TODO_EVENT_PAYLOADS,
+  ...RESULT_EVENT_PAYLOADS,
 } as const;
 
 export type EventType = keyof typeof EVENT_PAYLOADS;

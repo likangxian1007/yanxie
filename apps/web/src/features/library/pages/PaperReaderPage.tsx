@@ -1,3 +1,4 @@
+import { MaterialActions } from '@/components/chat/MaterialActions';
 import { PageTitle } from '@/components/layout/Page';
 import { useListReturnHref } from '@/components/layout/list-return';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -527,6 +528,7 @@ function ReaderHeader({
   const update = useUpdatePaper(pid, paper.id);
   const del = useDeletePaper(pid);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [readerParams] = useSearchParams();
   const [publishing, setPublishing] = useState(false);
   const [editingMetadata, setEditingMetadata] = useState(false);
   const [parsingHelp, setParsingHelp] = useState(false);
@@ -605,6 +607,16 @@ function ReaderHeader({
               </IconButton>
             }
           >
+            {typeof pid === 'string' && writable && paper.space !== 'personal' && (
+              <MaterialActions
+                inMenu
+                pid={pid}
+                title={paper.title}
+                href={libraryPath(pid, paper.id)}
+                resourceId={paper.id}
+                revision={paper.fileId || paper.updatedAt}
+              />
+            )}
             {link && (
               <MenuItem
                 icon={<ExternalLink strokeWidth={1.75} aria-hidden />}
@@ -689,7 +701,12 @@ function ReaderHeader({
         )}
       </div>
       {publishing && isPersonalLibrary(pid) && (
-        <PublishPaperDialog scope={pid} paper={paper} onClose={() => setPublishing(false)} />
+        <PublishPaperDialog
+          scope={pid}
+          initialProject={readerParams.get('fromProject') ?? undefined}
+          paper={paper}
+          onClose={() => setPublishing(false)}
+        />
       )}
       {editingMetadata && (
         <PaperMetadataDialog scope={pid} paper={paper} onClose={() => setEditingMetadata(false)} />

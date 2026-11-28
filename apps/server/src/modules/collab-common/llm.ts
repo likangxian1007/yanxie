@@ -5,17 +5,18 @@ import { isDeepSeekUrl } from '../../agents/llm/registry';
 import {
   createRestorer,
   decide,
-  hybridEnabled,
-  localClient,
+  localAvailable,
   localSystemSuffix,
-  markLocalDown,
   recordCall,
   redact,
   REDACT_NOTE,
   restore,
   stripThink,
   type HybridDecision,
+  type LocalTarget,
+  type Owner,
 } from '../../agents/llm/hybrid';
+import { computeFor } from '../compute/service';
 import {
   assertCanSpend,
   chargeUsage,
@@ -70,7 +71,7 @@ export function setLlmClientForTest(ctx: AppContext, c: LlmClient | null) {
 
 export function llmAvailable(ctx: AppContext): boolean {
   if (!clients.has(ctx)) clients.set(ctx, createLlmClient(ctx.config));
-  return clients.get(ctx) !== null || hybridEnabled(ctx.config);
+  return clients.get(ctx) !== null || localAvailable(ctx.config);
 }
 
 function wrap(err: unknown): never {
@@ -92,25 +93,43 @@ function isAbort(err: unknown, signal?: AbortSignal) {
   return Boolean(signal?.aborted) || (err instanceof Error && err.name === 'AbortError');
 }
 
+/** 调用归属：算力网络只把本人的节点、或这个课题共享的节点当作候选 */
+function ownerOf(input: CompleteInput): Owner | undefined {
+  if (!input.billing) return undefined;
+  return { userId: input.billing.payerUserId ?? null, projectId: input.billing.projectId ?? null };
+}
+
 async function route(ctx: AppContext, input: CompleteInput): Promise<HybridDecision | null> {
   if (!input.task) return null;
+  const owner = ownerOf(input);
   return decide(
     ctx.config,
     input.task,
     input.system.length + input.user.length,
     input.privacy ?? 'auto',
+    owner ? { owner } : {},
   );
+}
+
+/** 云端花费计入当日预算（算力网络策略 maxCloudSpendPerDay） */
+function noteSpend(ctx: AppContext, input: CompleteInput, model: string, i: number, o: number) {
+  const userId = input.billing?.payerUserId;
+  if (userId && input.task) computeFor(ctx.config)?.noteCloudSpend(userId, model, i, o);
 }
 
 /** 云端调用前的脱敏（只在配置了本地模型、且开启 HYBRID_REDACT 时） */
 async function prepareCloud(ctx: AppContext, input: CompleteInput) {
-  if (!input.task || !hybridEnabled(ctx.config) || !ctx.config.HYBRID_REDACT)
+  if (!input.task || !localAvailable(ctx.config) || !ctx.config.HYBRID_REDACT)
     return {
       system: input.system,
       user: input.user,
       items: [] as { placeholder: string; original: string; kind: string }[],
     };
-  const r = await redact(ctx.config, [input.user], input.signal ? { signal: input.signal } : {});
+  const owner = ownerOf(input);
+  const r = await redact(ctx.config, [input.user], {
+    ...(input.signal ? { signal: input.signal } : {}),
+    ...(owner ? { owner } : {}),
+  });
   return {
     system: r.items.length ? input.system + REDACT_NOTE : input.system,
     user: r.texts[0]!,
@@ -120,11 +139,11 @@ async function prepareCloud(ctx: AppContext, input: CompleteInput) {
 
 // ---------------------------------------------------------------- 本地
 
-async function completeLocal(ctx: AppContext, input: CompleteInput): Promise<string> {
+async function completeLocal(input: CompleteInput, t: LocalTarget): Promise<string> {
   const t0 = Date.now();
-  const res = await localClient(ctx.config).chat.completions.create(
+  const res = await t.client.chat.completions.create(
     {
-      model: ctx.config.LOCAL_LLM_MODEL,
+      model: t.model,
       messages: [
         { role: 'system', content: input.system + localSystemSuffix() },
         { role: 'user', content: input.user },
@@ -137,7 +156,7 @@ async function completeLocal(ctx: AppContext, input: CompleteInput): Promise<str
   recordCall({
     task: input.task!,
     target: 'local',
-    model: ctx.config.LOCAL_LLM_MODEL,
+    model: t.model,
     fallback: false,
     redacted: 0,
     ms: Date.now() - t0,
@@ -145,15 +164,16 @@ async function completeLocal(ctx: AppContext, input: CompleteInput): Promise<str
     inputTokens: res.usage?.prompt_tokens ?? 0,
     outputTokens: res.usage?.completion_tokens ?? 0,
     ok: true,
+    via: t.kind === 'node' ? t.name : null,
   });
   return stripThink(res.choices[0]?.message?.content ?? '').trim();
 }
 
-async function* streamLocal(ctx: AppContext, input: CompleteInput): AsyncGenerator<string> {
+async function* streamLocal(input: CompleteInput, t: LocalTarget): AsyncGenerator<string> {
   const t0 = Date.now();
-  const stream = await localClient(ctx.config).chat.completions.create(
+  const stream = await t.client.chat.completions.create(
     {
-      model: ctx.config.LOCAL_LLM_MODEL,
+      model: t.model,
       messages: [
         { role: 'system', content: input.system + localSystemSuffix() },
         { role: 'user', content: input.user },
@@ -201,7 +221,7 @@ async function* streamLocal(ctx: AppContext, input: CompleteInput): AsyncGenerat
     recordCall({
       task: input.task!,
       target: 'local',
-      model: ctx.config.LOCAL_LLM_MODEL,
+      model: t.model,
       fallback: false,
       redacted: 0,
       ms: Date.now() - t0,
@@ -210,6 +230,7 @@ async function* streamLocal(ctx: AppContext, input: CompleteInput): AsyncGenerat
       // 部分服务流式不报 usage：按约 1.6 字符 / token 估
       outputTokens: outputTokens || Math.round(chars / 1.6),
       ok: chars > 0,
+      via: t.kind === 'node' ? t.name : null,
     });
   }
 }
@@ -219,18 +240,29 @@ async function* streamLocal(ctx: AppContext, input: CompleteInput): AsyncGenerat
 export async function completeText(ctx: AppContext, input: CompleteInput): Promise<string> {
   const d = await route(ctx, input);
   if (d?.target === 'local') {
-    try {
-      const text = await completeLocal(ctx, input);
-      input.onRoute?.({ target: 'local', fallback: false, redacted: 0 });
-      return text;
-    } catch (err) {
-      if (isAbort(err, input.signal) || d.route === 'local')
-        throw err instanceof ApiError ? err : localError(err);
-      markLocalDown((err as Error).message);
-      return completeCloud(ctx, input, true);
+    // 按调度顺序依次尝试本地算力（首选失败 → 下一个），都失败再按规则回退云端
+    for (const t of d.locals) {
+      d.log.attempt(t);
+      try {
+        const text = await completeLocal(input, t);
+        d.log.done(true);
+        input.onRoute?.({ target: 'local', fallback: false, redacted: 0 });
+        return text;
+      } catch (err) {
+        if (isAbort(err, input.signal)) {
+          d.log.done(false);
+          throw err;
+        }
+        d.log.fail(t, err);
+      }
     }
+    if (!d.cloudAllowed) {
+      d.log.exhausted(false);
+      throw localError(new Error('本地算力全部失败'));
+    }
+    return completeCloud(ctx, input, true, d);
   }
-  return completeCloud(ctx, input, d?.fallback ?? false);
+  return completeCloud(ctx, input, d?.fallback ?? false, d);
 }
 
 function localError(err: unknown): ApiError {
@@ -242,7 +274,9 @@ async function completeCloud(
   ctx: AppContext,
   input: CompleteInput,
   fallback: boolean,
+  d?: HybridDecision | null,
 ): Promise<string> {
+  if (d?.target === 'local') d.log.cloud(true);
   const c = client(ctx);
   const model = input.reasoning ? c.reasoningModel : c.model;
   if (input.billing) await assertCanSpend(ctx, envProvider(ctx), input.billing);
@@ -282,8 +316,11 @@ async function completeCloud(
         outputTokens: res.usage?.completion_tokens ?? 0,
         ok: true,
       });
+    noteSpend(ctx, input, model, res.usage?.prompt_tokens ?? 0, res.usage?.completion_tokens ?? 0);
+    d?.log.done(true);
     return restore(res.choices[0]?.message?.content?.trim() ?? '', prep.items);
   } catch (err) {
+    d?.log.done(false);
     return wrap(err);
   }
 }
@@ -291,31 +328,45 @@ async function completeCloud(
 export async function* streamText(ctx: AppContext, input: CompleteInput): AsyncIterable<string> {
   const d = await route(ctx, input);
   if (d?.target === 'local') {
-    let produced = false;
-    try {
-      input.onRoute?.({ target: 'local', fallback: false, redacted: 0 });
-      for await (const piece of streamLocal(ctx, input)) {
-        produced = true;
-        yield piece;
+    let lastErr: unknown = null;
+    for (const t of d.locals) {
+      let produced = false;
+      d.log.attempt(t);
+      try {
+        input.onRoute?.({ target: 'local', fallback: false, redacted: 0 });
+        for await (const piece of streamLocal(input, t)) {
+          produced = true;
+          yield piece;
+        }
+        d.log.done(true);
+        return;
+      } catch (err) {
+        // 已经输出了一部分就不能再换别的算力重来
+        if (produced || isAbort(err, input.signal)) {
+          d.log.done(false);
+          throw err instanceof ApiError ? err : localError(err);
+        }
+        d.log.fail(t, err);
+        lastErr = err;
       }
-      return;
-    } catch (err) {
-      // 已经输出了一部分就不能再换云端重来
-      if (produced || isAbort(err, input.signal) || d.route === 'local')
-        throw err instanceof ApiError ? err : localError(err);
-      markLocalDown((err as Error).message);
     }
-    yield* streamCloud(ctx, input, true);
+    if (!d.cloudAllowed) {
+      d.log.exhausted(false);
+      throw lastErr instanceof ApiError ? lastErr : localError(lastErr);
+    }
+    yield* streamCloud(ctx, input, true, d);
     return;
   }
-  yield* streamCloud(ctx, input, d?.fallback ?? false);
+  yield* streamCloud(ctx, input, d?.fallback ?? false, d);
 }
 
 async function* streamCloud(
   ctx: AppContext,
   input: CompleteInput,
   fallback: boolean,
+  d?: HybridDecision | null,
 ): AsyncGenerator<string> {
+  if (d?.target === 'local') d.log.cloud(true);
   const c = client(ctx);
   const model = input.reasoning ? c.reasoningModel : c.model;
   if (input.billing) await assertCanSpend(ctx, envProvider(ctx), input.billing);
@@ -339,6 +390,7 @@ async function* streamCloud(
       { signal: input.signal },
     );
   } catch (err) {
+    d?.log.done(false);
     wrap(err);
   }
   const restorer = createRestorer(prep.items);
@@ -381,5 +433,7 @@ async function* streamCloud(
         outputTokens,
         ok: first !== null,
       });
+    noteSpend(ctx, input, model, inputTokens, outputTokens);
+    d?.log.done(first !== null);
   }
 }

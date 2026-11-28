@@ -18,6 +18,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { flashElement } from '@/lib/message-link';
 import { useMessageFeed } from '@/lib/messages';
 import { useMotionPreset } from '@/lib/motion';
+import { messageRenderKey } from '@/lib/message-keys';
+import { glideScroll } from '@/lib/send-flight';
 import { useAgents } from '@/lib/project';
 import { useDraftsFor } from '@/lib/realtime-store';
 import { MessageItem } from './MessageItem';
@@ -29,6 +31,7 @@ export interface MessageFeedProps {
   channel?: 'all' | 'agent' | 'team';
   scrollRef?: RefObject<HTMLDivElement | null>;
   scrollScope?: string;
+  onShare?: ((message: Message, text: string) => void) | undefined;
   onQuote?: ((message: Message) => void) | undefined;
   /** null = 协作台时间线 */
   threadId: string | null;
@@ -108,6 +111,7 @@ export function MessageFeed({
   channel = 'agent',
   scrollRef,
   scrollScope,
+  onShare,
   onQuote,
 }: MessageFeedProps) {
   const feed = useMessageFeed(projectId, threadId, channel);
@@ -132,6 +136,9 @@ export function MessageFeed({
   const firstScroll = useRef(false);
   /** 人是否停在底部附近（由滚动事件更新） */
   const stick = useRef(true);
+  /** 发送后正在弹簧滚到底：期间不做「直接跳到底」，返回值用来提前停下 */
+  const gliding = useRef<(() => void) | null>(null);
+  useEffect(() => () => gliding.current?.(), []);
   const draftText = drafts.map((d) => d.text.length).join(',');
 
   // 地址里带 #msg_…（站内引用跳过来）：定位到那条消息并闪一下
@@ -254,15 +261,32 @@ export function MessageFeed({
         }).length
       : 0;
     previousMessages.current = messages;
-    if (stick.current) {
-      // 直接跳到底（流式输出时平滑滚动会追不上）
-      setScrollTop(el, el.scrollHeight);
+    const last = messages.at(-1);
+    const justSent =
+      added > 0 &&
+      !reducedMotion &&
+      last?.id.startsWith('tmp_') === true &&
+      last.author.kind === 'user' &&
+      last.author.id === me?.id;
+    if (justSent) {
+      // 自己刚发的：列表用弹簧让位推上去，飞行中的文字每帧追着气泡落位（lib/send-flight.ts）
+      stick.current = true;
+      gliding.current?.();
+      // 离底部超过一屏（人翻到上面去了）：像常见聊天软件一样先回到底部附近，只把最后一屏用弹簧推上来
+      const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (rest > el.clientHeight) setScrollTop(el, el.scrollHeight - el.clientHeight * 2);
+      gliding.current = glideScroll(el, () => {
+        gliding.current = null;
+      });
+    } else if (stick.current) {
+      // 直接跳到底（流式输出时平滑滚动会追不上）；发送后的让位滚动正在进行时交给它
+      if (!gliding.current) setScrollTop(el, el.scrollHeight);
       stick.current = true;
       if (channel === 'team' && latest) useDiscussionReading.getState().read(readKey, latest);
     } else if (added > 0) {
       queueMicrotask(() => setUnseen((n) => n + added));
     }
-  }, [messages, draftText, scrollRef, channel, readKey]);
+  }, [messages, draftText, scrollRef, channel, readKey, reducedMotion, me?.id]);
 
   useEffect(() => {
     const el = scrollRef?.current ?? scroller();
@@ -295,8 +319,9 @@ export function MessageFeed({
     const pin = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        // 定位 #msg_… 时 stick 已为 false，不会把人拽回底部
-        if (firstScroll.current && stick.current) setScrollTop(el, el.scrollHeight);
+        // 定位 #msg_… 时 stick 已为 false，不会把人拽回底部；发送后的让位滚动自己追底
+        if (firstScroll.current && stick.current && !gliding.current)
+          setScrollTop(el, el.scrollHeight);
       });
     };
     const observer = new ResizeObserver(pin);
@@ -398,7 +423,8 @@ export function MessageFeed({
           const working = thread?.statusBucket === 'working';
           const animate = working && animatedThreadIds.has(thread?.id);
           return (
-            <div key={m.id}>
+            // 乐观消息换成正式消息时 key 不变：不重新挂载，入场不会再播一遍
+            <div key={messageRenderKey(m.id)}>
               {newDay && (
                 <div className="pointer-events-none sticky top-0 z-[1] my-4 flex justify-center">
                   <span className="rounded-full border border-line bg-canvas/90 px-2.5 py-0.5 text-caption font-normal text-fg-subtle backdrop-blur">
@@ -412,6 +438,7 @@ export function MessageFeed({
                 me={me}
                 compact={compact}
                 onQuote={onQuote}
+                onShare={onShare}
                 readOnly={readOnly}
                 animateIn={new Date(m.createdAt).getTime() > mountedAt}
                 thread={thread}

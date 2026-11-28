@@ -1,8 +1,13 @@
 import OpenAI from 'openai';
 import {
   ApiError,
+  COMPUTE_ENV_LOCAL_ID,
   HybridRoute,
   HybridTask,
+  newId,
+  type ComputeDecision,
+  type ComputeDecisionCandidate,
+  type ComputePrivacy,
   type HybridCall,
   type HybridPrivacy,
   type HybridRedactPreview,
@@ -11,12 +16,24 @@ import {
 } from '@srh/shared';
 import type { AppConfig } from '../../config';
 import { estimateCostMicros } from '../../modules/billing/pricing';
+import {
+  computeFor,
+  DEFAULT_POLICY,
+  type ComputeHub,
+  type Owner,
+} from '../../modules/compute/service';
+import { schedule, type SchedCandidate, type SchedPick } from '../../modules/compute/scheduler';
+
+export type { Owner } from '../../modules/compute/service';
 
 /**
  * 本地 + 云端混合 AI（ARCHITECTURE.md §7.7）。
  *
  * - 本地端：本机的 OpenAI 兼容推理服务（推荐 OpenVINO Model Server 跑在 Intel 核显 / NPU 上，
- *   也兼容 Ollama、LM Studio），由 LOCAL_LLM_BASE_URL / LOCAL_LLM_MODEL 配置。不配置时整个模块不生效。
+ *   也兼容 Ollama、LM Studio），由 LOCAL_LLM_BASE_URL / LOCAL_LLM_MODEL 配置；开启算力网络
+ *   （COMPUTE_NODES_ENABLED，docs/compute.md）后，用户自己的算力节点也是本地端的候选，
+ *   由调度器（modules/compute/scheduler.ts）按隐私、负载、实测速度挑选，每次决策写日志。
+ *   都不配置时整个模块不生效。
  * - 分流：按任务类型（HybridTask）查规则 local / cloud / auto；auto = 本地可用且输入不超长就走本地，
  *   否则回退云端。请求方可以要求 local_only（内容绝不出本机）。
  * - 隐私护栏：发往云端的文本先脱敏（规则识别 + 本地模型识别人名机构等），占位符形如〔数值1〕，
@@ -41,8 +58,14 @@ export const DEFAULT_ROUTES: Record<HybridTask, HybridRoute> = {
   'pdf-translate': 'auto',
 };
 
+/** .env 里配置了本机模型 */
 export function hybridEnabled(config: AppConfig): boolean {
   return Boolean(config.LOCAL_LLM_BASE_URL.trim() && config.LOCAL_LLM_MODEL.trim());
+}
+
+/** 有任何本地算力：.env 本机模型，或（开启算力网络时）在线的大模型节点 */
+export function localAvailable(config: AppConfig): boolean {
+  return hybridEnabled(config) || Boolean(computeFor(config)?.anyLlmNode());
 }
 
 let routesCache: { raw: string; routes: Record<HybridTask, HybridRoute> } | null = null;
@@ -143,35 +166,280 @@ export function resetHybridForTest() {
   routesCache = null;
 }
 
+// ---------------------------------------------------------------- 调度与决策日志
+
+/** 一个可用的本地算力：.env 本机模型，或经 WebSocket 中继的算力节点 */
+export interface LocalTarget {
+  /** env-local 或节点 id */
+  id: string;
+  kind: 'env' | 'node';
+  name: string;
+  model: string;
+  device: string | null;
+  client: OpenAI;
+}
+
+const ENV_LOCAL_NAME = '本机模型（服务器配置）';
+
+/**
+ * 一次调用的决策日志（docs/compute.md §3）：决定时写好候选与理由，执行中记下尝试 / 失败 / 回退，
+ * 结束时（done）写进算力网络的环形缓冲。没开算力网络时什么都不记。
+ */
+export class DecisionLog {
+  private readonly d: ComputeDecision;
+  private t0 = Date.now();
+  private failed: string[] = [];
+  private committed = false;
+
+  constructor(
+    private readonly hub: ComputeHub | null,
+    private readonly userId: string | null,
+    task: string,
+    privacy: ComputePrivacy,
+  ) {
+    this.d = {
+      id: '',
+      at: new Date().toISOString(),
+      task,
+      privacy,
+      chosen: { kind: 'cloud' },
+      reason: '',
+      candidates: [],
+      latencyMs: null,
+      ok: false,
+      fallback: false,
+    };
+  }
+
+  setCandidates(c: ComputeDecisionCandidate[]) {
+    this.d.candidates = c;
+  }
+
+  reason(text: string) {
+    this.d.reason = text;
+  }
+
+  /** 开始在某个本地算力上尝试 */
+  attempt(t: LocalTarget) {
+    this.d.chosen = {
+      kind: 'node',
+      nodeId: t.id,
+      nodeName: t.name,
+      ...(t.device ? { device: t.device } : {}),
+    };
+    if (this.failed.length) {
+      this.d.fallback = true;
+      this.d.reason = `「${this.failed.join('、')}」调用失败，改用「${t.name}」`;
+    }
+    this.t0 = Date.now();
+  }
+
+  /** 某个本地算力调用失败：标记不可用（.env 本机模型等下次探活，节点冷却 10 秒） */
+  fail(t: LocalTarget, err: unknown) {
+    const msg = (err as Error)?.message ?? String(err);
+    console.error(`[hybrid] 本地算力「${t.name}」调用失败`, msg);
+    if (t.kind === 'env') markLocalDown(msg);
+    else this.hub?.cooldown(t.id);
+    this.failed.push(t.name);
+    const c = this.d.candidates.find((x) => x.nodeId === t.id);
+    if (c) c.rejected = '调用失败';
+  }
+
+  /** 改走云端 */
+  cloud(fallback: boolean, reason?: string) {
+    this.d.chosen = { kind: 'cloud' };
+    this.d.fallback = this.d.fallback || fallback;
+    if (reason) this.d.reason = reason;
+    else if (this.failed.length) this.d.reason = '本地算力调用失败，回退云端';
+    this.t0 = Date.now();
+  }
+
+  /** 本地候选全部失败、又不能回退云端：记下原因后结束 */
+  exhausted(cloudAllowed: boolean) {
+    this.d.reason = `「${this.failed.join('、')}」调用失败，${
+      cloudAllowed ? '回退云端也失败' : '按隐私或策略不回退云端'
+    }`;
+    this.done(false);
+  }
+
+  /** 拒绝执行（仅本地却没有可用算力等） */
+  refuse(reason: string) {
+    this.d.chosen = { kind: 'node' };
+    this.d.reason = reason;
+    this.done(false, null);
+  }
+
+  done(ok: boolean, latencyMs: number | null = Date.now() - this.t0) {
+    if (this.committed || !this.hub) return;
+    this.committed = true;
+    this.d.ok = ok;
+    this.d.latencyMs = latencyMs;
+    this.d.at = new Date().toISOString();
+    this.d.id = newId('computeDecision');
+    this.hub.recordDecision(this.d, this.userId);
+  }
+}
+
 export interface HybridDecision {
   target: HybridTarget;
   /** 规则希望走本地，但本地不可用 / 超长，改走云端 */
   fallback: boolean;
   route: HybridRoute;
+  /** target = local 时按调度顺序排好的本地算力（至少一个），依次尝试 */
+  locals: LocalTarget[];
+  /** 本地全部失败后能不能回退云端（规则 local、策略不允许、超预算时不能） */
+  cloudAllowed: boolean;
+  log: DecisionLog;
+}
+
+export interface DecideOptions {
+  /** 谁发起的调用：只有本人的节点、或这个课题共享的节点才是候选 */
+  owner?: Owner;
+  /** 只考虑 .env 本机模型（外部服务需要一个可直连的地址，例如 PDF 翻译） */
+  envOnly?: boolean;
+  service?: 'llm' | 'embedding';
+}
+
+/** .env 本机模型的实测速度（看板与调度共用） */
+export function localNodeStats(): { requests: number; avgTokPerSec: number | null } {
+  const env = calls.filter((c) => c.ok && c.target === 'local' && !c.via);
+  return {
+    requests: env.length,
+    avgTokPerSec: avg(env.map((c) => c.tps).filter((x): x is number => x !== null)),
+  };
+}
+
+function targetOf(config: AppConfig, hub: ComputeHub | null, pick: SchedPick): LocalTarget {
+  const c = pick.candidate;
+  if (c.id === COMPUTE_ENV_LOCAL_ID)
+    return {
+      id: c.id,
+      kind: 'env',
+      name: c.name,
+      model: config.LOCAL_LLM_MODEL,
+      device: config.LOCAL_LLM_DEVICE || null,
+      client: localClient(config),
+    };
+  const n = hub!.live.get(c.id)!;
+  return {
+    id: c.id,
+    kind: 'node',
+    name: c.name,
+    model: pick.model ?? 'default',
+    device: pick.device,
+    client: hub!.clientFor(n),
+  };
+}
+
+function cloudDecision(
+  route: HybridRoute,
+  fallback: boolean,
+  log: DecisionLog,
+  reason: string,
+): HybridDecision {
+  log.cloud(fallback, reason);
+  return { target: 'cloud', fallback, route, locals: [], cloudAllowed: true, log };
 }
 
 /**
  * 决定一次调用走哪边。local_only 时本地不可用直接报错（绝不把内容发到云端）。
+ * 没开算力网络时与以前一样只看 .env 本机模型。
  */
 export async function decide(
   config: AppConfig,
   task: HybridTask,
   inputChars: number,
   privacy: HybridPrivacy = 'auto',
+  opts: DecideOptions = {},
 ): Promise<HybridDecision> {
+  const hub = computeFor(config);
+  const service = opts.service ?? 'llm';
   const route: HybridRoute = privacy === 'local_only' ? 'local' : hybridRoutes(config)[task];
-  if (!hybridEnabled(config)) {
-    if (route === 'local' && privacy === 'local_only')
+  // 脱敏实体识别看的是原文，和「仅本地」一样只用个人电脑层
+  const cprivacy: ComputePrivacy =
+    privacy === 'local_only' || task === 'redact' ? 'local-only' : 'cloud-ok';
+  const userId = opts.owner?.userId ?? null;
+  const log = new DecisionLog(hub, userId, task, cprivacy);
+  const policy = hub && userId ? await hub.policy(userId) : DEFAULT_POLICY;
+  const budget = policy.maxCloudSpendPerDay;
+  const overBudget = Boolean(hub && userId && budget !== null && hub.spentToday(userId) >= budget);
+  const cloudAllowed = route !== 'local' && policy.allowCloudFallback && !overBudget;
+  const nodes = hub && !opts.envOnly ? hub.eligible(opts.owner) : [];
+  const envOn = hybridEnabled(config) && service === 'llm';
+  const withService = nodes.filter((n) => n.info!.services.some((s) => s.kind === service));
+
+  if (!envOn && withService.length === 0) {
+    if (route === 'local' && privacy === 'local_only') {
+      log.refuse('没有配置本地算力，不能使用「仅本地」');
       throw new ApiError('llm_unavailable', '这台服务器没有配置本地模型，不能使用「仅本地」');
-    return { target: 'cloud', fallback: false, route };
+    }
+    return cloudDecision(route, false, log, '没有配置本地算力，直接走云端');
   }
-  if (route === 'cloud') return { target: 'cloud', fallback: false, route };
-  const h = await localHealth(config);
+  if (route === 'cloud') return cloudDecision(route, false, log, '规则为云端任务，直接走云端');
+  if (route === 'auto' && !policy.preferLocal && !overBudget)
+    return cloudDecision(route, false, log, '策略设为不优先本地，直接走云端');
+
+  const candidates: SchedCandidate[] = [];
+  if (envOn) {
+    const h = await localHealth(config);
+    const env = localNodeStats();
+    candidates.push({
+      id: COMPUTE_ENV_LOCAL_ID,
+      name: ENV_LOCAL_NAME,
+      tier: 'pc',
+      online: h.up,
+      downReason: h.error,
+      services: [
+        { kind: 'llm', model: config.LOCAL_LLM_MODEL, device: config.LOCAL_LLM_DEVICE || null },
+      ],
+      load: null,
+      queue: 0,
+      tps: env.avgTokPerSec,
+    });
+  }
+  for (const n of nodes)
+    candidates.push({
+      id: n.id,
+      name: n.name,
+      tier: n.tier,
+      online: true,
+      services: n.info!.services,
+      load: n.load,
+      queue: n.inflight.size,
+      tps: hub!.avgTps(n.id),
+      coolUntil: n.coolUntil,
+    });
+  const plan = schedule({
+    service,
+    privacy: cprivacy,
+    preferLocal: policy.preferLocal || overBudget,
+    candidates,
+  });
+  log.setCandidates(plan.report);
   const fits = inputChars <= config.LOCAL_LLM_MAX_INPUT_CHARS;
-  if (h.up && (fits || route === 'local')) return { target: 'local', fallback: false, route };
-  if (route === 'local')
+  if (plan.ordered.length && (fits || route === 'local')) {
+    const locals = plan.ordered.map((p) => targetOf(config, hub, p));
+    const best = plan.ordered[0]!;
+    log.reason(`选中「${best.candidate.name}」：评分最高（${best.score}）`);
+    return { target: 'local', fallback: false, route, locals, cloudAllowed, log };
+  }
+  if (route === 'local') {
+    log.refuse('本地算力不可用，内容设为仅本地处理，没有发往云端');
     throw new ApiError('llm_unavailable', '本地模型现在不可用，内容设为仅本地处理，没有发往云端');
-  return { target: 'cloud', fallback: true, route };
+  }
+  if (!cloudAllowed) {
+    const why = overBudget
+      ? '今日云端预算已用完，不回退云端'
+      : '没有可用的本地算力，策略不允许回退云端';
+    log.refuse(why);
+    throw new ApiError('llm_unavailable', why);
+  }
+  return cloudDecision(
+    route,
+    true,
+    log,
+    fits ? '没有可用的本地算力，回退云端' : '输入过长，交给云端',
+  );
 }
 
 /** Qwen3 等混合思考模型：本地小任务关掉思考，省时间 */
@@ -187,58 +455,133 @@ export function stripThink(text: string): string {
 /**
  * 非流式的「本地优先」调用：按规则该走本地且本地可用就在本地算完返回文本；
  * 返回 null 表示调用方照旧走云端（没启用、规则是 cloud、本地不可用或失败）。
- * 失败时记一条回退，云端那次由调用方自己完成。
+ * 本地算力按调度顺序依次尝试，全部失败时记一条回退，云端那次由调用方自己完成。
  */
 export async function tryLocal(
   config: AppConfig,
   task: HybridTask,
   system: string,
   user: string,
-  opts: { temperature?: number; maxTokens?: number; signal?: AbortSignal } = {},
+  opts: { temperature?: number; maxTokens?: number; signal?: AbortSignal; owner?: Owner } = {},
 ): Promise<string | null> {
-  if (!hybridEnabled(config)) return null;
+  if (!hybridEnabled(config) && !computeFor(config)?.eligible(opts.owner).length) return null;
   let d: HybridDecision;
   try {
-    d = await decide(config, task, system.length + user.length);
+    d = await decide(config, task, system.length + user.length, 'auto', {
+      ...(opts.owner ? { owner: opts.owner } : {}),
+    });
   } catch {
     return null;
   }
-  if (d.target !== 'local') return null;
-  const t0 = Date.now();
-  try {
-    const res = await localClient(config).chat.completions.create(
-      {
-        model: config.LOCAL_LLM_MODEL,
-        temperature: opts.temperature ?? 0.3,
-        max_tokens: opts.maxTokens ?? 2048,
-        messages: [
-          { role: 'system', content: system + localSystemSuffix() },
-          { role: 'user', content: user },
-        ],
-      },
-      opts.signal ? { signal: opts.signal } : {},
-    );
-    const text = stripThink(res.choices[0]?.message?.content ?? '').trim();
-    if (!text) throw new Error('本地模型返回了空内容');
-    recordCall({
-      task,
-      target: 'local',
-      model: config.LOCAL_LLM_MODEL,
-      fallback: false,
-      redacted: 0,
-      ms: Date.now() - t0,
-      firstTokenMs: null,
-      inputTokens: res.usage?.prompt_tokens ?? 0,
-      outputTokens: res.usage?.completion_tokens ?? 0,
-      ok: true,
-    });
-    return text;
-  } catch (err) {
-    if (opts.signal?.aborted) throw err;
-    console.error('[hybrid] 本地调用失败，回退云端', (err as Error).message);
-    markLocalDown((err as Error).message);
+  if (d.target !== 'local') {
+    // 云端那次由调用方完成，这里只记决策
+    d.log.done(true, null);
     return null;
   }
+  for (const t of d.locals) {
+    d.log.attempt(t);
+    const t0 = Date.now();
+    try {
+      const res = await t.client.chat.completions.create(
+        {
+          model: t.model,
+          temperature: opts.temperature ?? 0.3,
+          max_tokens: opts.maxTokens ?? 2048,
+          messages: [
+            { role: 'system', content: system + localSystemSuffix() },
+            { role: 'user', content: user },
+          ],
+        },
+        opts.signal ? { signal: opts.signal } : {},
+      );
+      const text = stripThink(res.choices[0]?.message?.content ?? '').trim();
+      if (!text) throw new Error('本地模型返回了空内容');
+      recordCall({
+        task,
+        target: 'local',
+        model: t.model,
+        fallback: false,
+        redacted: 0,
+        ms: Date.now() - t0,
+        firstTokenMs: null,
+        inputTokens: res.usage?.prompt_tokens ?? 0,
+        outputTokens: res.usage?.completion_tokens ?? 0,
+        ok: true,
+        via: t.kind === 'node' ? t.name : null,
+      });
+      d.log.done(true);
+      return text;
+    } catch (err) {
+      if (opts.signal?.aborted) {
+        d.log.done(false);
+        throw err;
+      }
+      d.log.fail(t, err);
+    }
+  }
+  d.log.cloud(true);
+  d.log.done(true, null);
+  return null;
+}
+
+/**
+ * 在算力节点上算向量（例如跑在 Intel NPU 上的嵌入模型）。按调度器选节点、失败换下一个，
+ * 每次写一条 task = embedding 的决策；没有可用节点返回 null，调用方自己决定怎么办。
+ */
+export async function embedLocal(
+  config: AppConfig,
+  input: string[],
+  opts: { owner?: Owner; privacy?: HybridPrivacy; signal?: AbortSignal } = {},
+): Promise<{ vectors: number[][]; model: string; nodeId: string } | null> {
+  const hub = computeFor(config);
+  if (!hub || !input.length) return null;
+  const cprivacy: ComputePrivacy = opts.privacy === 'local_only' ? 'local-only' : 'cloud-ok';
+  const log = new DecisionLog(hub, opts.owner?.userId ?? null, 'embedding', cprivacy);
+  const policy = opts.owner?.userId ? await hub.policy(opts.owner.userId) : DEFAULT_POLICY;
+  const nodes = hub.eligible(opts.owner);
+  const plan = schedule({
+    service: 'embedding',
+    privacy: cprivacy,
+    preferLocal: policy.preferLocal,
+    candidates: nodes.map((n) => ({
+      id: n.id,
+      name: n.name,
+      tier: n.tier,
+      online: true,
+      services: n.info!.services,
+      load: n.load,
+      queue: n.inflight.size,
+      tps: null,
+      coolUntil: n.coolUntil,
+    })),
+  });
+  log.setCandidates(plan.report);
+  if (!plan.ordered.length) {
+    log.refuse('没有提供嵌入模型的在线节点');
+    return null;
+  }
+  log.reason(`选中「${plan.ordered[0]!.candidate.name}」：评分最高（${plan.ordered[0]!.score}）`);
+  for (const pick of plan.ordered) {
+    const t = targetOf(config, hub, pick);
+    log.attempt(t);
+    try {
+      const res = await t.client.embeddings.create(
+        { model: t.model, input },
+        opts.signal ? { signal: opts.signal } : {},
+      );
+      log.done(true);
+      hub.recordSpeed(t.id, null);
+      return { vectors: res.data.map((d) => d.embedding), model: t.model, nodeId: t.id };
+    } catch (err) {
+      if (opts.signal?.aborted) {
+        log.done(false);
+        throw err;
+      }
+      log.fail(t, err);
+    }
+  }
+  log.exhausted(false);
+  return null;
 }
 
 /** 云端调用方记一条统计（tryLocal 返回 null 后走云端的那次） */
@@ -293,7 +636,7 @@ export async function hybridStatus(config: AppConfig): Promise<HybridStatus> {
   const localIn = localCalls.reduce((a, c) => a + c.inputTokens, 0);
   const localOut = localCalls.reduce((a, c) => a + c.outputTokens, 0);
   return {
-    enabled: hybridEnabled(config),
+    enabled: localAvailable(config),
     local: {
       baseUrl: config.LOCAL_LLM_BASE_URL,
       model: config.LOCAL_LLM_MODEL,
@@ -437,48 +780,71 @@ async function localEntities(
   config: AppConfig,
   text: string,
   signal?: AbortSignal,
+  owner?: Owner,
 ): Promise<{ kind: string; text: string }[]> {
-  if (!hybridEnabled(config) || text.length > config.LOCAL_LLM_MAX_INPUT_CHARS) return [];
-  const h = await localHealth(config);
-  if (!h.up) return [];
-  const t0 = Date.now();
+  if (!localAvailable(config) || text.length > config.LOCAL_LLM_MAX_INPUT_CHARS) return [];
+  let d: HybridDecision;
   try {
-    const res = await localClient(config).chat.completions.create(
-      {
-        model: config.LOCAL_LLM_MODEL,
-        temperature: 0,
-        max_tokens: 400,
-        messages: [
-          {
-            role: 'system',
-            content:
-              // 旧提示词把三类实体写在一句里、只给一个人名例子，qwen3-4b 遇到带样本编号的句子
-              // 会只输出编号（[{"kind":"term","text":"S-2031"}]），句首和并列的人名整个漏掉。
-              // 人名单独成条、点明句首/并列/带称谓几种形式后，同样的句子能稳定找全。
-              '你是隐私审查器。逐字检查用户给的科研文本，找出所有需要保密的实体：' +
-              '1) 人名（person）：每一个具体的人名都要列出，包括句首的人名、并列的多个人名、带称谓的（如“王老师”）；' +
-              '2) 具体单位或机构名（org）；3) 未公开的项目或样品代号（term）。' +
-              '只输出 JSON 数组，例如 [{"kind":"person","text":"刘洋"},{"kind":"org","text":"某某大学"}]；text 必须是文本里逐字出现的片段；通用学科词、公开的方法名、知名模型名都不算；没有就输出 []。' +
-              localSystemSuffix(),
-          },
-          { role: 'user', content: text },
-        ],
-      },
-      { signal: signal ?? AbortSignal.timeout(30_000) },
-    );
-    const raw = stripThink(res.choices[0]?.message?.content ?? '');
-    recordCall({
-      task: 'redact',
-      target: 'local',
-      model: config.LOCAL_LLM_MODEL,
-      fallback: false,
-      redacted: 0,
-      ms: Date.now() - t0,
-      firstTokenMs: null,
-      inputTokens: res.usage?.prompt_tokens ?? 0,
-      outputTokens: res.usage?.completion_tokens ?? 0,
-      ok: true,
-    });
+    // 实体识别看的是原文：只在本地（.env 本机模型或本人的个人电脑节点）做
+    d = await decide(config, 'redact', text.length, 'local_only', owner ? { owner } : {});
+  } catch {
+    return [];
+  }
+  let raw: string | null = null;
+  for (const t of d.locals) {
+    d.log.attempt(t);
+    const t0 = Date.now();
+    try {
+      const res = await t.client.chat.completions.create(
+        {
+          model: t.model,
+          temperature: 0,
+          max_tokens: 400,
+          messages: [
+            {
+              role: 'system',
+              content:
+                // 旧提示词把三类实体写在一句里、只给一个人名例子，qwen3-4b 遇到带样本编号的句子
+                // 会只输出编号（[{"kind":"term","text":"S-2031"}]），句首和并列的人名整个漏掉。
+                // 人名单独成条、点明句首/并列/带称谓几种形式后，同样的句子能稳定找全。
+                '你是隐私审查器。逐字检查用户给的科研文本，找出所有需要保密的实体：' +
+                '1) 人名（person）：每一个具体的人名都要列出，包括句首的人名、并列的多个人名、带称谓的（如“王老师”）；' +
+                '2) 具体单位或机构名（org）；3) 未公开的项目或样品代号（term）。' +
+                '只输出 JSON 数组，例如 [{"kind":"person","text":"刘洋"},{"kind":"org","text":"某某大学"}]；text 必须是文本里逐字出现的片段；通用学科词、公开的方法名、知名模型名都不算；没有就输出 []。' +
+                localSystemSuffix(),
+            },
+            { role: 'user', content: text },
+          ],
+        },
+        { signal: signal ?? AbortSignal.timeout(30_000) },
+      );
+      raw = stripThink(res.choices[0]?.message?.content ?? '');
+      recordCall({
+        task: 'redact',
+        target: 'local',
+        model: t.model,
+        fallback: false,
+        redacted: 0,
+        ms: Date.now() - t0,
+        firstTokenMs: null,
+        inputTokens: res.usage?.prompt_tokens ?? 0,
+        outputTokens: res.usage?.completion_tokens ?? 0,
+        ok: true,
+        via: t.kind === 'node' ? t.name : null,
+      });
+      d.log.done(true);
+      break;
+    } catch (err) {
+      if (signal?.aborted) break;
+      d.log.fail(t, err);
+    }
+  }
+  if (raw === null) {
+    console.error('[hybrid] 本地实体识别失败，只用规则脱敏');
+    d.log.done(false);
+    return [];
+  }
+  try {
     const m = /\[[\s\S]*\]/u.exec(raw);
     if (!m) return [];
     const list = JSON.parse(m[0]) as unknown;
@@ -508,7 +874,7 @@ async function localEntities(
 export async function redact(
   config: AppConfig,
   texts: string[],
-  opts: { useLocalModel?: boolean; signal?: AbortSignal } = {},
+  opts: { useLocalModel?: boolean; signal?: AbortSignal; owner?: Owner } = {},
 ): Promise<{ texts: string[]; items: Redaction['items']; usedLocalModel: boolean }> {
   const items: Redaction['items'] = [];
   const byOriginal = new Map<string, string>();
@@ -531,7 +897,9 @@ export async function redact(
       return !!m && m.join('').length >= text.length * 0.6;
     });
   // 规则能认出的（邮箱、数值、编号）交给规则，标签更准；模型只补人名、机构、术语
-  const entities = (useLocal ? await localEntities(config, texts.join('\n\n'), opts.signal) : [])
+  const entities = (
+    useLocal ? await localEntities(config, texts.join('\n\n'), opts.signal, opts.owner) : []
+  )
     .filter((e) => e.kind === 'person' || e.kind === 'org' || !ruleHit(e.text))
     // 小模型偶尔把“张量分解”“高斯分布”当人名；姓开头的普通词一律不算人名
     // （只丢整词命中或 ≥4 字以普通词开头的，“王国维”“方向东”这类三字真名照样遮）
@@ -584,7 +952,7 @@ export async function redact(
   return {
     texts: out,
     items,
-    usedLocalModel: modelFound || (useLocal && hybridEnabled(config)),
+    usedLocalModel: modelFound || (useLocal && localAvailable(config)),
   };
 }
 
@@ -624,7 +992,11 @@ export function createRestorer(items: Redaction['items']) {
   };
 }
 
-export async function redactPreview(config: AppConfig, text: string): Promise<HybridRedactPreview> {
-  const r = await redact(config, [text]);
+export async function redactPreview(
+  config: AppConfig,
+  text: string,
+  owner?: Owner,
+): Promise<HybridRedactPreview> {
+  const r = await redact(config, [text], owner ? { owner } : {});
   return { redacted: r.texts[0]!, items: r.items, usedLocalModel: r.usedLocalModel };
 }

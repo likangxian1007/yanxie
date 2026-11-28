@@ -1,4 +1,5 @@
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useMemo, type KeyboardEvent } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -209,6 +210,7 @@ export function SessionList({
     path: projectPath(projectId, 'workspace'),
   });
   const [query, setQuery] = useListQueryState('q', '');
+  const queryInput = useImeSafeInput(query, setQuery);
   const [rawLabel, setLabel] = useListQueryState('label', '__all');
   const label = rawLabel === '__all' ? undefined : rawLabel;
   const [preferredGrouped, setPreferredGrouped] = useLocalPref('srh-sessions-grouped', false);
@@ -301,8 +303,7 @@ export function SessionList({
         <Input
           size="sm"
           type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          {...queryInput.inputProps}
           placeholder={tr('搜索会话')}
           aria-label={tr('搜索我的会话')}
           leading={<Search strokeWidth={1.75} aria-hidden />}

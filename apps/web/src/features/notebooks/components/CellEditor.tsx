@@ -21,6 +21,7 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { python } from '@codemirror/legacy-modes/mode/python';
+import { r } from '@codemirror/legacy-modes/mode/r';
 import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 import {
   autocompletion,
@@ -62,7 +63,7 @@ export interface CellEditorHandle {
 interface Props {
   text: Y.Text;
   awareness: Awareness | null;
-  language: 'python' | 'markdown' | 'raw';
+  language: 'python' | 'r' | 'markdown' | 'raw';
   editable: boolean;
   showLineNumbers: boolean;
   keys: React.RefObject<CellEditorKeys>;
@@ -70,6 +71,9 @@ interface Props {
 }
 
 const pythonLanguage = StreamLanguage.define(python);
+const rLanguage = StreamLanguage.define(r);
+const languageOf = (language: Props['language']) =>
+  language === 'python' ? pythonLanguage : language === 'r' ? rLanguage : [];
 
 /** JupyterLab 默认配色（亮 / 暗由 CSS 变量切换，见 notebook.css） */
 const jupyterHighlight = HighlightStyle.define([
@@ -229,7 +233,7 @@ export const CellEditor = forwardRef<CellEditorHandle, Props>(function CellEdito
       autocompletion({ override: [kernelCompletion(k)], activateOnTyping: false, icons: false }),
       EditorView.lineWrapping,
       theme,
-      langC.current.of(language === 'python' ? pythonLanguage : []),
+      langC.current.of(languageOf(language)),
       numbersC.current.of(showLineNumbers ? lineNumbers() : []),
       editableC.current.of([EditorState.readOnly.of(!editable), EditorView.editable.of(editable)]),
       EditorView.domEventHandlers({ focus: () => (k.current?.focus(), false) }),
@@ -266,7 +270,7 @@ export const CellEditor = forwardRef<CellEditorHandle, Props>(function CellEdito
   }, [showLineNumbers]);
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: langC.current.reconfigure(language === 'python' ? pythonLanguage : []),
+      effects: langC.current.reconfigure(languageOf(language)),
     });
   }, [language]);
 

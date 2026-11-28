@@ -2,7 +2,7 @@ import { clientId } from '@/lib/client-id';
 import { clearSubmittedAttachments } from '@/components/chat/conversation-attachments';
 import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Message, MessageMention, Page, User } from '@srh/shared';
+import type { Message, MessageDelivery, MessageMention, Page, User } from '@srh/shared';
 import { api } from './api';
 import { removeMessageCaches, updateMessageCaches } from './apply-event';
 import { qk, type MessageChannel } from './query-keys';
@@ -52,6 +52,8 @@ export interface SendMessageInput {
   body: string;
   agentVisible: boolean;
   fileIds?: string[];
+  /** agent 正在工作时怎么送达：steer 插话（默认）/ queue 排队到这一轮结束 */
+  delivery?: MessageDelivery;
 }
 
 /** 发消息：先乐观插入一条 tmp_ 消息，服务端返回或事件到达时替换。 */
@@ -72,7 +74,11 @@ export function useSendMessage(pid: string, threadId: string | null, me: User | 
         author: { kind: 'user', id: me?.id ?? null, name: me?.name ?? tr('我') },
         kind: 'text',
         body: input.body,
-        meta: { pending: true, mentions: input.mentions ?? [] },
+        meta: {
+          pending: true,
+          mentions: input.mentions ?? [],
+          ...(input.delivery === 'queue' && input.agentVisible ? { queued: true } : {}),
+        },
         agentVisible: input.agentVisible,
         reactions: [],
         outputs: [],
@@ -141,5 +147,23 @@ export function useDeleteMessage(pid: string) {
     onSuccess: (_r, m) => {
       removeMessageCaches(qc, pid, m.threadId, m.id);
     },
+  });
+}
+
+/** 排队中的消息改成插话：agent 这一轮的下一步就会看到 */
+export function useSteerQueued(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: Message) => api.post<Message>(`/projects/${pid}/messages/${m.id}/steer`),
+    onSuccess: (msg) => updateMessageCaches(qc, msg),
+  });
+}
+
+/** 撤回排队中的消息：agent 永远看不到，消息删掉 */
+export function useWithdrawQueued(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: Message) => api.post(`/projects/${pid}/messages/${m.id}/withdraw`),
+    onSuccess: (_r, m) => removeMessageCaches(qc, pid, m.threadId, m.id),
   });
 }

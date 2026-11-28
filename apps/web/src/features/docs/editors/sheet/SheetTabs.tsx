@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, EyeOff, List, Pencil, Plus, Trash2 } from 'lucide-react';
-import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator } from '@/components/ui';
+import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, PointAnchor } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { tr } from '@/lib/i18n';
 
@@ -207,13 +207,7 @@ export function SheetTabs(p: SheetTabsProps) {
         label={tr('工作表操作')}
         open={menu !== null}
         onOpenChange={(open) => !open && setMenu(null)}
-        trigger={
-          <span
-            aria-hidden
-            className="pointer-events-none fixed size-px"
-            style={{ left: menu?.x ?? -10, top: menu?.y ?? -10 }}
-          />
-        }
+        trigger={<PointAnchor at={menu} className="size-px" />}
       >
         {menuTab && (
           <>

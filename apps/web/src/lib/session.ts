@@ -18,8 +18,9 @@ export interface MeResponse {
 }
 
 /** 当前用户与我加入的项目（GET /auth/me）。未登录时 error.status === 401。 */
-export function useMe() {
+export function useMe({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: qk.me,
     queryFn: ({ signal }) => api.get<MeResponse>('/auth/me', { signal }),
     staleTime: 60_000,
@@ -51,7 +52,21 @@ export function useLogout() {
 
 /** 登录后去哪：?next= 里的站内路径，否则首页（首页会跳到上次的项目）。 */
 export function safeNext(next: string | null): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  if (
+    !next?.startsWith('/') ||
+    next.startsWith('//') ||
+    next.includes('\\') ||
+    /[\r\n\t]/u.test(next)
+  )
+    return '/';
+  return next;
+}
+
+export function authHref(path: string, next: string, invite?: string | null): string {
+  const query = new URLSearchParams();
+  if (next !== '/') query.set('next', safeNext(next));
+  if (invite) query.set('invite', invite);
+  return query.size ? `${path}?${query}` : path;
 }
 
 const LAST_PROJECT_KEY = 'srh-last-project';

@@ -128,13 +128,12 @@ describe('agent 引擎端到端（假模型）', () => {
     expect(thread.title).toBe('图对比学习调研');
     expect(thread.ownerUserId).toBe(owner.user.id);
     expect(thread.statusText).toContain('✱ 正在检索相关论文');
-    expect(thread.statusBucket).toBe('review_ready');
+    expect(thread.statusBucket).toBe('idle');
 
     const msgs = (
       await member.req('GET', `/projects/${projectId}/threads/${thread.id}/messages?order=asc`)
     ).json<Page<Message>>();
     expect(msgs.items.map((m) => m.body)).toEqual([
-      '先把相关论文检索一遍。',
       '调研完成：核心工作有 GraphCL、MolCLR 两篇，结论已记入项目记忆。',
     ]);
     expect(msgs.items.every((m) => m.author.kind === 'agent')).toBe(true);
@@ -142,7 +141,7 @@ describe('agent 引擎端到端（假模型）', () => {
     const timeline = (await member.req('GET', `/projects/${projectId}/timeline`)).json<
       Page<Message>
     >();
-    expect(timeline.items.map((m) => m.body)).toContain('好，这就开始。');
+    expect(timeline.items.map((m) => m.body)).not.toContain('好，这就开始。');
     expect(timeline.items.find((m) => m.id === ask.id)?.rootOfThreadId).toBe(thread.id);
 
     const mem = await member.req('GET', `/projects/${projectId}/memory/decisions.md`);

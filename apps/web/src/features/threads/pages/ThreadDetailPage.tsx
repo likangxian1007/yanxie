@@ -1,4 +1,9 @@
-import { clearSubmittedDraft, useConversationDraft } from '@/components/chat/conversation-drafts';
+import { usePanelScroll } from '@/lib/use-panel-scroll';
+import {
+  clearSubmittedDraft,
+  restoreFailedDraft,
+  useConversationDraft,
+} from '@/components/chat/conversation-drafts';
 import { useMemo, useState } from 'react';
 import { Navigate, useLocation, useParams, useSearchParams } from 'react-router';
 import { motion } from 'motion/react';
@@ -32,7 +37,6 @@ import { AgentStepsView } from '../components/AgentStepsView';
 import { ThreadAgentCard, ThreadChecklistCard, ThreadDecisions } from '../components/ThreadAside';
 import { ThreadHeader } from '../components/ThreadHeader';
 import { ThreadOutputs } from '../components/ThreadOutputs';
-import { ThreadReviewPanel } from '../components/ThreadReviewPanel';
 import { ErrorCard, LinkButton } from '../components/ThreadStates';
 import { useAgentSteps, useStopAgent } from '../thread-api';
 import { collectChanges, collectOutputs } from '../thread-utils';
@@ -104,6 +108,12 @@ function ThreadDetail({ pid, thread }: { pid: string; thread: Thread }) {
 
   const feed = useMessageFeed(pid, thread.id, 'agent');
   const steps = useAgentSteps(pid, agent?.id);
+  usePanelScroll(
+    `page:${me?.id}:${pid}:${thread.id}:${tab}`,
+    tab !== 'chat',
+    !feed.isPending && (!agent || !steps.isPending),
+    true,
+  );
   const outputs = useMemo(() => collectOutputs(feed.messages), [feed.messages]);
   const changes = useMemo(() => collectChanges(steps.steps), [steps.steps]);
 
@@ -216,25 +226,27 @@ function ThreadDetail({ pid, thread }: { pid: string; thread: Thread }) {
                   value={draft}
                   onChange={setDraft}
                   onTyping={onTyping}
-                  disabled={!writable || thread.resolved}
+                  disabled={!writable}
                   label={tr('回复线程')}
                   placeholder={
                     !writable
                       ? tr('访客只能查看，不能发言')
                       : thread.resolved
-                        ? tr('线程已解决，重新打开后才能回复')
+                        ? tr('补充条件会重新打开这次讨论')
                         : tr('回复线程…')
                   }
                   onStop={busy && writable ? stopAgent : undefined}
                   sendDisabled={send.isPending}
                   onSubmit={(m) => {
                     const submitted = draft;
+                    // 先清空：输入框里的字直接飞成气泡（lib/send-flight.ts）；失败再放回去
+                    clearSubmittedDraft(pid, thread.id, me?.id, 'agent', submitted);
                     send.mutate(m, {
                       onSuccess: () => {
-                        clearSubmittedDraft(pid, thread.id, me?.id, 'agent', submitted);
                         if (m.agentVisible) setSentAt(Date.now());
                       },
                       onError: (e) => {
+                        restoreFailedDraft(pid, thread.id, me?.id, 'agent', submitted);
                         toast.error(tr('消息没发出去'), e.message);
                       },
                     });
@@ -283,13 +295,6 @@ function ThreadDetail({ pid, thread }: { pid: string; thread: Thread }) {
                 loadingSteps={Boolean(agent) && steps.isPending}
               />
               <ThreadDecisions projectId={pid} messages={feed.messages} readOnly={!writable} />
-              <ThreadReviewPanel
-                projectId={pid}
-                thread={thread}
-                me={me}
-                members={members}
-                writable={writable}
-              />
             </div>
           )}
         </motion.div>
@@ -299,7 +304,7 @@ function ThreadDetail({ pid, thread }: { pid: string; thread: Thread }) {
 }
 
 /**
- * 线程详情：讨论、产出与审阅、执行记录与计划。个人会话转到我的工作区。
+ * 线程详情：讨论、产出、执行记录与计划。个人会话转到我的工作区。
  */
 export function ThreadDetailPage() {
   const pid = useProjectId();

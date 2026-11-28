@@ -31,12 +31,12 @@ describe('signup bonus top-up', () => {
   }, 60_000);
   afterAll(() => t.close());
 
-  it('新用户直接拿 2800', async () => {
+  it('新用户直接拿 14000', async () => {
     const s = await signup(t.app);
-    expect(await getBalance(t.app.ctx, s.user.id)).toBe(2800);
+    expect(await getBalance(t.app.ctx, s.user.id)).toBe(14000);
   });
 
-  it('老用户领过 500 的补差 2300，只补一次', async () => {
+  it('老用户领过 500 的补差 13500，只补一次', async () => {
     const s = await signup(t.app);
     const ctx = t.app.ctx;
     // 模拟旧版本发的 500
@@ -46,14 +46,14 @@ describe('signup bonus top-up', () => {
       kind: 'signup',
       ref: `signup:${s.user.id}`,
     });
-    expect(await getBalance(ctx, s.user.id)).toBe(2800);
-    expect(await getBalance(ctx, s.user.id)).toBe(2800);
+    expect(await getBalance(ctx, s.user.id)).toBe(14000);
+    expect(await getBalance(ctx, s.user.id)).toBe(14000);
     const rows = await t.db.db
       .select()
       .from(creditLedger)
       .where(and(eq(creditLedger.userId, s.user.id), eq(creditLedger.kind, 'signup')));
     expect(rows.map((r) => [r.ref, r.delta]).sort()).toEqual([
-      [`signup-topup:${s.user.id}`, 2300],
+      [`signup-topup:${s.user.id}`, 13500],
       [`signup:${s.user.id}`, 500],
     ]);
   });

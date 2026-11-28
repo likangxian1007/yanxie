@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ActorRef, AgentRole } from '@srh/shared';
+import type { ActorRef, AgentRole, DeliverySources } from '@srh/shared';
 import type { AppContext } from '../../context';
 import type { agentSessions, projects, threads } from '../../db/schema';
 import type { ChatToolSpec } from '../llm/complete';
@@ -19,6 +19,8 @@ export interface ToolContext {
   /** 线程 / 个人会话的线程；协调者为 null */
   thread: ThreadRow | null;
   turnId: string;
+  /** 唤醒本轮的成员消息与附件，已按会话可见性过滤。 */
+  sources?: DeliverySources;
   /** 这个 agent 作为作者时的身份：{ kind:'agent', id: sessionId, name: '研协' } */
   actor: ActorRef & { id: string };
   /** 本轮触发消息的作者（用于 working_for 默认值等） */

@@ -3,13 +3,15 @@
  * 归属：harness 线程（apps/server/src/modules/harness 与 apps/server/src/agents/{harness,mcp,llm}）。
  * 作用域见 packages/shared/src/harness.ts：project = 项目共享；personal = 只对 owner_user_id 本人生效。
  */
-import { boolean, index, jsonb, pgTable, text } from 'drizzle-orm/pg-core';
+import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
 import type {
   ActorRef,
   AgentRole,
   McpTransport,
   ReasoningEffort,
   SkillAttachment,
+  SkillMeta,
+  SkillOrigin,
   ThinkingFormat,
   WritableScope,
 } from '@srh/shared';
@@ -91,11 +93,43 @@ export const skills = pgTable(
     enabled: boolean('enabled').notNull().default(true),
     userInvocable: boolean('user_invocable').notNull().default(true),
     modelInvocable: boolean('model_invocable').notNull().default(true),
+    /** 组内方法的版本号：名字、描述、正文、附件或展示信息改动一次 +1 */
+    version: integer('version').notNull().default(1),
+    /** 展示元数据（一句话用途、分类、学科、阶段、案例） */
+    meta: jsonb('meta').$type<Partial<SkillMeta>>().notNull().default({}),
+    /** 从哪个 skill 复制来的 */
+    origin: jsonb('origin').$type<SkillOrigin>(),
     updatedBy: jsonb('updated_by').$type<ActorRef>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [index('skills_project_idx').on(t.projectId)],
+);
+
+/**
+ * skill 在课题里的调用记录：成员 /点名（ref = 消息 id）、agent load_skill（ref = turn id）各记一条，
+ * 同一条消息 / 同一轮重复展开只算一次。按 slug 计数（组内方法覆盖内置时合在一起数）。
+ */
+export const skillUsages = pgTable(
+  'skill_usages',
+  {
+    id: id(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    /** member：成员点名；agent：agent 自己加载 */
+    source: text('source').$type<'member' | 'agent'>().notNull(),
+    ref: text('ref').notNull(),
+    /** 当时生效的那一版（builtin:<slug> 或组内方法 id）与版本号 */
+    skillId: text('skill_id').notNull(),
+    version: integer('version').notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('skill_usages_ref_uq').on(t.projectId, t.slug, t.ref),
+    index('skill_usages_project_idx').on(t.projectId, t.slug),
+  ],
 );
 
 export const slashCommands = pgTable(

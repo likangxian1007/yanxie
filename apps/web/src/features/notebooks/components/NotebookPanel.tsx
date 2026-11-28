@@ -29,7 +29,7 @@ export function NotebookById({
       warned.current = true;
       toast({
         tone: 'warning',
-        title: tr('服务器还没配置 Python 内核'),
+        title: tr('服务器还没配置内核'),
         description: tr('可以编辑和查看，但暂时不能运行。'),
       });
     }
@@ -80,6 +80,7 @@ export function NotebookById({
       writable={writable}
       kernelAvailable={kernelAvailable}
       title={meta.data?.title ?? 'Notebook'}
+      {...(meta.data?.env ? { env: meta.data.env } : {})}
     />
   );
 }

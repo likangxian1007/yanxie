@@ -48,7 +48,7 @@ function Thumb({
         data-loaded={loaded || undefined}
         onLoad={() => setLoaded(true)}
         onError={onError}
-        className="relative size-full object-cover opacity-0 transition-[opacity,scale] duration-(--dur-base) ease-out data-loaded:opacity-100 motion-safe:group-hover/thumb:scale-[1.02] motion-reduce:transition-none"
+        className="relative size-full object-contain opacity-0 transition-opacity duration-(--dur-base) ease-out data-loaded:opacity-100 motion-reduce:transition-none"
       />
     </button>
   );
@@ -58,9 +58,11 @@ function Lightbox({
   projectId,
   image,
   onClose,
+  actions,
 }: {
   projectId: string;
   image: OutputRef | null;
+  actions?: ((image: OutputRef) => ReactNode) | undefined;
   onClose: () => void;
 }) {
   // 关闭时 AnimatePresence 保留上一帧的面板播退出动画，内容不会先消失
@@ -74,6 +76,7 @@ function Lightbox({
       footer={
         shown && (
           <>
+            {actions?.(shown)}
             <a
               href={fileInlineUrl(projectId, shown.ref)}
               target="_blank"
@@ -132,10 +135,12 @@ function LightboxImage({ projectId, image }: { projectId: string; image: OutputR
 export function ImageAttachments({
   projectId,
   images,
+  actions,
   renderFallback,
 }: {
   projectId: string;
   images: readonly OutputRef[];
+  actions?: ((image: OutputRef, close: () => void) => ReactNode) | undefined;
   renderFallback: (outputs: OutputRef[]) => ReactNode;
 }) {
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
@@ -169,7 +174,12 @@ export function ImageAttachments({
         </ul>
       )}
       {broken.length > 0 && renderFallback(broken)}
-      <Lightbox projectId={projectId} image={open} onClose={() => setOpenId(null)} />
+      <Lightbox
+        projectId={projectId}
+        image={open}
+        actions={actions ? (img) => actions(img, () => setOpenId(null)) : undefined}
+        onClose={() => setOpenId(null)}
+      />
     </>
   );
 }

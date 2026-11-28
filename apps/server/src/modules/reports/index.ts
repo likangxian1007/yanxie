@@ -1,33 +1,28 @@
-import {
-  ReportCreateInput,
-  ReportRegenerateInput,
-  ReportTodosInput,
-  ReportUpdateInput,
-} from '@srh/shared';
+import { apiTokenFor } from '../auth/guard';
+import { MaterialSearchQuery } from '@srh/shared';
+import { ReportCreateInput, ReportRegenerateInput, ReportUpdateInput } from '@srh/shared';
 import type { ModuleDef } from '../types';
+import { listMaterials } from './materials';
 import { parse } from '../../lib/http';
 import { registerCollabPort } from '../../agents/tools/collab-port';
 import { requireProject, type Params } from '../collab-common';
 import {
   createReport,
-  createTodosFromReport,
   deleteReport,
   draft,
   getReport,
   listReports,
   regenerateReport,
-  reportPlanItems,
   saveReportAsDocument,
   updateReport,
 } from './service';
 
 export { collectReportContext } from './context';
-export { extractPlanItems } from './plan';
 export { resolvePromptPath } from './prompt';
 export { generateReport, waitForReportJobs } from './service';
 
 /**
- * 组会汇报：从项目记录生成草稿、编辑定稿、另存为协同文档、把下期计划拆成待办。
+ * 组会汇报：从项目记录生成草稿、编辑定稿、另存为协同文档。
  * 归属：协作功能线程。端点契约见 API.md §2.11，请求体 schema 见 @srh/shared api-collab.ts。
  *
  *   GET    P/reports                          Report[]（新到旧）
@@ -37,8 +32,6 @@ export { generateReport, waitForReportJobs } from './service';
  *   DELETE P/reports/:reportId                204
  *   POST   P/reports/:reportId/regenerate     ReportRegenerateInput → Report（generating）
  *   POST   P/reports/:reportId/document       → 201 { report, document }（已存过 409，details.documentId）
- *   POST   P/reports/:reportId/todos          ReportTodosInput → 201 Todo[]
- *   GET    P/reports/:reportId/plan-items     { items: string[] }（“下期计划”条目，供拆待办预填）
  */
 type P = Params<'projectId'>;
 type R = Params<'projectId' | 'reportId'>;
@@ -49,6 +42,16 @@ export const reportsModule: ModuleDef = {
   register(app) {
     const { ctx } = app;
     registerCollabPort({ reports: { draft } });
+
+    app.get<{ Params: Params<'projectId'> }>(
+      '/projects/:projectId/reports/materials',
+      async (req) => {
+        const pid = req.params.projectId;
+        await requireProject(req, pid, 'view');
+        const { q } = parse(MaterialSearchQuery, req.query);
+        return listMaterials(ctx, pid, q.trim(), !(await apiTokenFor(req)));
+      },
+    );
 
     app.get<{ Params: P }>('/projects/:projectId/reports', async (req) => {
       const { projectId } = req.params;
@@ -64,6 +67,7 @@ export const reportsModule: ModuleDef = {
         actor,
         projectId,
         parse(ReportCreateInput, req.body ?? {}),
+        !(await apiTokenFor(req)),
       );
       return reply.status(201).send(report);
     });
@@ -114,24 +118,5 @@ export const reportsModule: ModuleDef = {
         return reply.status(201).send(result);
       },
     );
-
-    app.post<{ Params: R }>('/projects/:projectId/reports/:reportId/todos', async (req, reply) => {
-      const { projectId, reportId } = req.params;
-      const { actor } = await requireProject(req, projectId, 'write');
-      const todos = await createTodosFromReport(
-        ctx,
-        actor,
-        projectId,
-        reportId,
-        parse(ReportTodosInput, req.body ?? {}),
-      );
-      return reply.status(201).send(todos);
-    });
-
-    app.get<{ Params: R }>('/projects/:projectId/reports/:reportId/plan-items', async (req) => {
-      const { projectId, reportId } = req.params;
-      await requireProject(req, projectId, 'view');
-      return { items: await reportPlanItems(ctx, projectId, reportId) };
-    });
   },
 };

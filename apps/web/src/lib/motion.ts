@@ -33,6 +33,10 @@ export const spring = {
   gentle: { type: 'spring', stiffness: 260, damping: 30 },
   /** 反应、徽标 */
   bouncy: { type: 'spring', stiffness: 420, damping: 22 },
+  /** 元素飞行：输入框的字飞成气泡（lib/send-flight.ts 按同一组参数逐帧计算） */
+  flight: { type: 'spring', stiffness: 250, damping: 26 },
+  /** 让位：发送后列表被推上去 */
+  yield: { type: 'spring', stiffness: 300, damping: 30 },
 } as const satisfies Record<string, Transition>;
 
 export type SpringName = keyof typeof spring;
@@ -64,16 +68,35 @@ export const variants = {
       transition: { duration: exitOf(duration.base), ease: ease.in },
     },
   },
-  /** opacity 0→1, y 6→0, blur 4px→0, 260ms ease-out（聊天消息） */
+  /**
+   * 聊天消息（别人 / agent 的新消息、流式草稿）：从下方 12px 轻推上来（spring.yield）+ 200ms 淡入。
+   * 和自己发消息时列表让位用同一组弹簧，两边节奏一致；不再用模糊，避免文字发虚的那几帧。
+   */
   messageIn: {
-    hidden: { opacity: 0, y: 6, filter: 'blur(4px)' },
+    hidden: { opacity: 0, y: 12 },
     visible: {
       opacity: 1,
       y: 0,
-      filter: 'blur(0px)',
-      transition: { duration: 0.26, ease: ease.out },
+      transition: { y: spring.yield, opacity: { duration: duration.base, ease: ease.out } },
     },
-    exit: { opacity: 0, transition: { duration: exitOf(0.26), ease: ease.in } },
+    exit: { opacity: 0, transition: { duration: exitOf(duration.base), ease: ease.in } },
+  },
+  /**
+   * 同一位置的两个按钮互换（输入框的发送 / 停止）：scale .8→1 + 淡入（spring.snappy），
+   * 离场的那个同时缩小淡出，不位移，看起来是一个按钮换了图标。
+   */
+  swapIn: {
+    hidden: {
+      opacity: 0,
+      scale: 0.8,
+      transition: { duration: exitOf(duration.fast), ease: ease.in },
+    },
+    visible: { opacity: 1, scale: 1, transition: spring.snappy },
+    exit: {
+      opacity: 0,
+      scale: 0.8,
+      transition: { duration: exitOf(duration.fast), ease: ease.in },
+    },
   },
   /** x 24→0 + fade，320ms（右侧面板） */
   slideInRight: {
@@ -181,6 +204,8 @@ const reducedSpring = {
   snappy: { duration: 0 },
   gentle: { duration: 0 },
   bouncy: { duration: 0 },
+  flight: { duration: 0 },
+  yield: { duration: 0 },
 } as const satisfies Record<SpringName, Transition>;
 
 const reducedVariants = {
@@ -188,6 +213,12 @@ const reducedVariants = {
   fadeIn: variants.fadeIn,
   scaleIn: reduceVariants(variants.scaleIn),
   messageIn: reduceVariants(variants.messageIn),
+  // 弹簧换成普通淡入淡出（隐藏态也是淡出，按钮互换时两边各自淡）
+  swapIn: {
+    hidden: { opacity: 0, transition: { duration: exitOf(duration.fast) } },
+    visible: { opacity: 1, transition: { duration: duration.fast } },
+    exit: { opacity: 0, transition: { duration: exitOf(duration.fast) } },
+  },
   slideInRight: reduceVariants(variants.slideInRight),
   drawerLeft: {
     hidden: { opacity: 0 },

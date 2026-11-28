@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { PASSWORD_RULE_HINT, passwordProblem, type User } from '@srh/shared';
 import { Button } from '@/components/ui';
+import { authHref, safeNext } from '@/lib/session';
 import { api } from '@/lib/api';
 import { qk } from '@/lib/query-keys';
 import { AuthLayout } from './AuthLayout';
@@ -20,6 +21,7 @@ export function RegisterPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const next = safeNext(params.get('next'));
   const invite = params.get('invite');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -55,7 +57,7 @@ export function RegisterPage() {
         ...(invite ? { inviteToken: invite } : {}),
       });
       await qc.invalidateQueries({ queryKey: qk.me });
-      navigate('/', { replace: true });
+      navigate(next, { replace: true });
     } catch (err) {
       const split = splitApiErrors(
         err,
@@ -81,7 +83,7 @@ export function RegisterPage() {
         <>
           {tr('已有账号？')}
           <Link
-            to={`/login${invite ? `?invite=${encodeURIComponent(invite)}` : ''}`}
+            to={authHref('/login', next, invite)}
             className="font-medium text-accent-text hover:underline"
           >
             {tr('登录')}

@@ -1,20 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { endsWithQuestion } from '../src/modules/threads/service';
 import { pdfPageCount, texErrors, texWarnings } from '../src/agents/tools/latex';
 import { plotsWithoutImage } from '../src/agents/tools/notebooks';
 import { goalReminder } from '../src/agents/runtime/turn';
 
 /** 第二轮终验里后端小问题的单元测试 */
-describe('线程状态：问成员问题 ≠ 交付待验收', () => {
-  it('以问号结尾（中英文、带引号、后面跟附件行）', () => {
-    expect(endsWithQuestion('数据路径在哪里？')).toBe(true);
-    expect(endsWithQuestion('Which split?')).toBe(true);
-    expect(endsWithQuestion('你看用 A 还是 B？」')).toBe(true);
-    expect(endsWithQuestion('要不要加消融？\n\n[方案](#doc_1)')).toBe(true);
-    expect(endsWithQuestion('已完成，见[方案](#doc_1)。')).toBe(false);
-    expect(endsWithQuestion('为什么 loss 不降？我查了，是学习率太大。')).toBe(false);
-  });
-});
 
 describe('compile_latex 的日志解析', () => {
   const log = [

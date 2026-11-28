@@ -150,10 +150,7 @@ export function Mobile() {
           <SectionHeading
             center={false}
             eyebrow={m.eyebrow}
-            title={[
-              { text: m.titleA, br: true },
-              { text: m.titleB, gradient: true },
-            ]}
+            title={[{ text: m.titleA }, { text: m.titleB, gradient: true, br: true }]}
             desc={m.desc}
           />
           <div className="flex flex-col gap-5">

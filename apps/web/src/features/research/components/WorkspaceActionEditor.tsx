@@ -753,9 +753,7 @@ function ArtifactVersionSelect({
           <option value="">{tr('使用本次流程的产物')}</option>
           {options.map((artifact, index) => (
             <option key={artifact.id} value={artifact.id}>
-              {tr('第 ')}
-              {artifact.version}
-              {tr(' 版')}
+              {tr('第 {version} 版', { version: artifact.version })}
               {index === 0 ? tr(' · 最近成功') : ''} ·{' '}
               {new Date(artifact.createdAt).toLocaleString(locale())} · {artifact.summary}
             </option>

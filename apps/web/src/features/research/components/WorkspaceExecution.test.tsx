@@ -141,7 +141,7 @@ function mockRun(run: ResearchRun) {
   vi.spyOn(api, 'get').mockImplementation(async (path) => {
     if (path.endsWith('/runs')) return { items: [run], nextCursor: null } as never;
     if (path.endsWith('/staleness')) return { stale: false, inputs: [] } as never;
-    if (path.endsWith('/reviews')) return [] as never;
+
     return { items: [], nextCursor: null } as never;
   });
 }
@@ -158,7 +158,7 @@ it('运行历史只加载首批，由用户明确加载后续记录', async () =
         items: options?.query?.cursor ? [] : [{ ...waiting, status: 'succeeded' }],
         nextCursor: options?.query?.cursor ? null : 'older_cursor',
       } as never;
-    if (path.endsWith('/reviews')) return [] as never;
+
     if (path.endsWith('/staleness')) return { stale: false, inputs: [] } as never;
     return { items: [], nextCursor: null } as never;
   });
@@ -186,7 +186,7 @@ it('提交真实运行并以服务端状态显示人工检查', async () => {
         stale: true,
         inputs: [{ itemId: 'n1', state: 'changed', reason: '材料已更新' }],
       } as never;
-    if (path.endsWith('/reviews')) return [] as never;
+
     if (path.endsWith('/findings')) return { items: [], nextCursor: null } as never;
     throw new Error(path);
   });
@@ -227,9 +227,7 @@ it('配置仍在加载时禁止启动，避免选择后立即点击的竞态', a
         loaded = resolve;
       }),
   );
-  vi.spyOn(api, 'get').mockImplementation(
-    async (path) => (path.endsWith('/reviews') ? [] : { items: [], nextCursor: null }) as never,
-  );
+  vi.spyOn(api, 'get').mockImplementation(async () => ({ items: [], nextCursor: null }) as never);
   const post = vi.spyOn(api, 'post');
   mount();
   const config = await screen.findByRole('region', { name: '配置运行' });
@@ -285,7 +283,7 @@ it('人工检查先选择上游表格，再固定人工修改后的候选版本'
   vi.spyOn(api, 'get').mockImplementation(async (path) => {
     if (path.endsWith('/runs')) return { items: [run], nextCursor: null } as never;
     if (path.endsWith('/staleness')) return { stale: false, inputs: [] } as never;
-    if (path.endsWith('/reviews')) return [] as never;
+
     return { items: [], nextCursor: null } as never;
   });
   const post = vi.spyOn(api, 'post').mockResolvedValue(run as never);
@@ -532,9 +530,7 @@ it('显式空输入不会回退旧的 inputItemIds 或依赖候选', async () =>
 
 it('从画布运行选中步骤时预先选中范围', async () => {
   vi.spyOn(workspaceApi, 'item').mockResolvedValue(action);
-  vi.spyOn(api, 'get').mockImplementation(
-    async (path) => (path.endsWith('/reviews') ? [] : { items: [], nextCursor: null }) as never,
-  );
+  vi.spyOn(api, 'get').mockImplementation(async () => ({ items: [], nextCursor: null }) as never);
   mount(['a1']);
   const config = await screen.findByRole('region', { name: '配置运行' });
   expect(within(config).getByRole('checkbox')).toBeChecked();
@@ -547,9 +543,7 @@ it('内核不可用时把启动错误显示在对应步骤旁且不伪造运行'
     action: { ...action.action!, kind: 'notebook', notebookId: 'nb1' },
   } as ResearchItem;
   vi.spyOn(workspaceApi, 'item').mockResolvedValue(notebook);
-  vi.spyOn(api, 'get').mockImplementation(
-    async (path) => (path.endsWith('/reviews') ? [] : { items: [], nextCursor: null }) as never,
-  );
+  vi.spyOn(api, 'get').mockImplementation(async () => ({ items: [], nextCursor: null }) as never);
   vi.spyOn(api, 'post').mockRejectedValue(
     new ApiRequestError({
       status: 501,
@@ -582,7 +576,7 @@ it('表格存在本机未同步修改时阻止运行，保留待同步标记', a
           totalRows: 0,
           nextCursor: null,
         } as never;
-      if (path.endsWith('/reviews')) return [] as never;
+
       return { items: [], nextCursor: null } as never;
     });
     const post = vi.spyOn(api, 'post');

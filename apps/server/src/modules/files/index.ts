@@ -3,21 +3,29 @@ import { access } from 'node:fs/promises';
 import multipart from '@fastify/multipart';
 import { and, desc, eq, isNull, lt, ne, or, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { ApiError, FileListQuery, OutputListQuery, type OutputItem, type Page } from '@srh/shared';
-import { outputs, threads } from '../../db/schema';
+import {
+  ApiError,
+  FileAttachmentInput,
+  FileListQuery,
+  OutputListQuery,
+  type OutputItem,
+  type Page,
+} from '@srh/shared';
+import { files, outputs, projectPages, threads } from '../../db/schema';
 import { parse } from '../../lib/http';
 import { requireProject } from '../auth/guard';
 import type { ModuleDef } from '../types';
 import {
   MAX_FILE_BYTES,
   deleteProjectFile,
-  diskPath,
-  getFile,
+  conversationDiskPath,
+  getConversationFile,
+  snapshotSharedFile,
+  storeConversationFile,
   guessMime,
   isReservedName,
   listFiles,
   normalizePath,
-  toFile,
   uniquePath,
   writeProjectFile,
 } from './service';
@@ -107,7 +115,11 @@ export const filesModule: ModuleDef = {
 
       api.post<{ Params: P }>('/projects/:projectId/files', async (req, reply) => {
         const { projectId } = req.params;
-        const { actor } = await requireProject(req, projectId, 'write');
+        const { actor, user } = await requireProject(req, projectId, 'write');
+        const { attachment } = parse(
+          z.object({ attachment: z.enum(['personal', 'project']).optional() }),
+          req.query,
+        );
         if (!req.isMultipart()) {
           throw new ApiError('bad_request', '请用 multipart/form-data 上传文件');
         }
@@ -142,6 +154,22 @@ export const filesModule: ModuleDef = {
         }
         if (!upload) throw new ApiError('bad_request', '缺少 file 字段');
         // 明确给了路径：覆盖同路径文件（file.updated）；默认路径：重名时追加 (1)、(2)…
+        if (attachment) {
+          const name = explicitPath
+            ? normalizePath(explicitPath).split('/').at(-1)!
+            : upload.filename;
+          const guess = guessMime(name);
+          const file = await storeConversationFile(
+            ctx,
+            projectId,
+            attachment === 'personal' ? user.id : null,
+            actor,
+            name,
+            upload.data,
+            guess === 'application/octet-stream' ? upload.mimetype || guess : guess,
+          );
+          return reply.status(201).send(file);
+        }
         const path = explicitPath
           ? normalizePath(explicitPath)
           : await uniquePath(ctx, projectId, `uploads/${upload.filename}`);
@@ -156,19 +184,39 @@ export const filesModule: ModuleDef = {
         return reply.status(201).send(file);
       });
 
+      api.post<{ Params: PF }>(
+        '/projects/:projectId/files/:fileId/attachment',
+        async (req, reply) => {
+          const { projectId, fileId } = req.params;
+          const { actor, user } = await requireProject(req, projectId, 'write');
+          const { scope } = parse(FileAttachmentInput, req.body);
+          return reply
+            .status(201)
+            .send(
+              await snapshotSharedFile(
+                ctx,
+                projectId,
+                fileId,
+                scope === 'personal' ? user.id : null,
+                actor,
+              ),
+            );
+        },
+      );
+
       api.get<{ Params: PF }>('/projects/:projectId/files/:fileId', async (req, reply) => {
         const { projectId, fileId } = req.params;
-        await requireProject(req, projectId, 'view');
+        const { user } = await requireProject(req, projectId, 'view');
         const q = parse(DownloadQuery, req.query);
-        const row = await getFile(ctx, projectId, fileId);
+        const row = await getConversationFile(ctx, projectId, fileId, user.id);
         if (!row) throw new ApiError('not_found', '文件不存在');
-        const abs = diskPath(ctx, projectId, row.path);
+        const abs = conversationDiskPath(ctx, row);
         try {
           await access(abs);
         } catch {
           throw new ApiError('not_found', '文件内容已丢失');
         }
-        const file = toFile(row);
+        const file = row;
         const inlineType = INLINE_TYPES[file.mime.split(';')[0]!.trim().toLowerCase()];
         const download = q.download === '1' || q.download === 'true' || !inlineType;
         reply
@@ -208,21 +256,36 @@ export const filesModule: ModuleDef = {
           if (q.kind) conds.push(eq(outputs.kind, q.kind));
           if (q.cursor) conds.push(lt(outputs.id, q.cursor));
           const rows = await ctx.db.db
-            .select({ o: outputs })
+            .select({
+              o: outputs,
+              threadTitle: threads.title,
+              mime: files.mime,
+              size: files.size,
+              fileUpdatedAt: files.createdAt,
+              pageVersion: projectPages.latestVersion,
+              pageUpdatedAt: projectPages.updatedAt,
+            })
             .from(outputs)
             .leftJoin(threads, eq(threads.id, outputs.threadId))
+            .leftJoin(files, and(eq(outputs.kind, 'file'), eq(files.id, outputs.ref)))
+            .leftJoin(projectPages, and(eq(outputs.kind, 'page'), eq(projectPages.id, outputs.ref)))
             .where(and(...conds))
             .orderBy(desc(outputs.id))
             .limit(q.limit + 1);
           const more = rows.length > q.limit;
-          const items = rows.slice(0, q.limit).map(({ o }) => ({
-            id: o.id,
-            kind: o.kind,
-            ref: o.ref,
-            title: o.title,
-            threadId: o.threadId ?? null,
-            messageId: o.messageId ?? null,
-            createdAt: o.createdAt.toISOString(),
+          const items = rows.slice(0, q.limit).map((r) => ({
+            id: r.o.id,
+            kind: r.o.kind,
+            ref: r.o.ref,
+            title: r.o.title,
+            threadId: r.o.threadId ?? null,
+            messageId: r.o.messageId ?? null,
+            createdAt: r.o.createdAt.toISOString(),
+            threadTitle: r.threadTitle ?? null,
+            mime: r.mime ?? null,
+            size: r.size ?? null,
+            pageVersion: r.pageVersion ?? null,
+            updatedAt: (r.pageUpdatedAt ?? r.fileUpdatedAt ?? r.o.createdAt).toISOString(),
           }));
           return { items, nextCursor: more ? (items[items.length - 1]?.id ?? null) : null };
         },

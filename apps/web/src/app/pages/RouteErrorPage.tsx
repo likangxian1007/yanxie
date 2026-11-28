@@ -1,4 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { isStaleBundleError, reloadForStaleBundle } from '@/lib/stale-bundle';
+import { FullPageLoading } from './FullPageState';
 import { withBase } from '@/lib/base-path';
 import { isRouteErrorResponse, useRouteError } from 'react-router';
 import { TriangleAlert } from 'lucide-react';
@@ -10,10 +12,14 @@ export function RouteErrorPage() {
   const error = useRouteError();
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   const detail = error instanceof Error ? error.message : null;
+  // 部署后旧页面拉不到旧分包：直接刷新拿新版本，不让人看到「页面出错了」
+  const [reloading] = useState(() => isStaleBundleError(error) && reloadForStaleBundle());
 
   useEffect(() => {
-    if (!notFound) console.error(error);
-  }, [error, notFound]);
+    if (!notFound && !reloading) console.error(error);
+  }, [error, notFound, reloading]);
+
+  if (reloading) return <FullPageLoading />;
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-4">

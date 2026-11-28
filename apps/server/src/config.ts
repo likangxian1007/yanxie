@@ -55,6 +55,36 @@ const EnvSchema = z.object({
    * 例如 http://127.0.0.1:8090。空 = 不启用，界面不显示「翻译 PDF」。
    */
   PDF_TRANSLATE_URL: z.string().default(''),
+  /**
+   * 算力网络（docs/compute.md）：开启后节点可经 /api/v1/compute/ws 接入，混合 AI 的本地调用由调度器
+   * 在 .env 本机模型与在线节点之间选择。默认关：/api/v1/compute/* 全部 404，行为与以前一样。
+   */
+  COMPUTE_NODES_ENABLED: bool.default(false),
+  /** 节点连接主站用的地址（写进安装命令）；空 = PUBLIC_URL */
+  COMPUTE_SERVER_URL: z.string().default(''),
+  /**
+   * 科研计算的云端按需开机（docs/compute.md §6）：配置 VULTR_API_KEY 且每日预算 > 0 才开启。
+   * 只会创建 / 销毁带 COMPUTE_CLOUD_TAG 标签的实例，账号里其他服务器一律不碰。
+   */
+  VULTR_API_KEY: z.string().default(''),
+  VULTR_API_URL: z.string().default('https://api.vultr.com/v2'),
+  /**
+   * 访问 Vultr API 走的 HTTP 代理（如 http://127.0.0.1:7897）；空 = 直连。
+   * API 密钥开了 IP 白名单时，要让开机与销毁都从白名单里的出口发出。
+   */
+  VULTR_API_PROXY: z.string().default(''),
+  COMPUTE_CLOUD_BUDGET_USD_PER_DAY: z.coerce.number().min(0).default(0),
+  COMPUTE_CLOUD_REGION: z.string().default('nrt'),
+  /** Ubuntu 24.04 LTS x64 */
+  COMPUTE_CLOUD_OS_ID: z.coerce.number().int().default(2284),
+  COMPUTE_CLOUD_IDLE_MINUTES: z.coerce.number().min(1).default(10),
+  COMPUTE_CLOUD_MAX_INSTANCES: z.coerce.number().int().min(0).default(2),
+  COMPUTE_CLOUD_TAG: z.string().default('srh-compute'),
+  /**
+   * 「我的服务器」允许连内网 / 本机地址（docs/compute.md §8）。默认拒绝 127.0.0.0/8、10/8、
+   * 172.16/12、192.168/16、169.254/16 等，避免借 SSH 探测服务器所在的内网；校内自建部署可打开。
+   */
+  COMPUTE_SSH_ALLOW_PRIVATE: bool.default(false),
   /** agent 上下文窗口（token，估算口径见 agents/runtime/budget.ts）；换更小窗口的模型时调小 */
   AGENT_CONTEXT_TOKENS: z.coerce.number().int().min(8_000).default(128_000),
   /** 窗口里给输出（含推理）预留的 token */
@@ -68,6 +98,7 @@ const EnvSchema = z.object({
   /** 允许配置 stdio MCP 服务器（会在服务器上起子进程；只给项目管理者开放） */
   MCP_ALLOW_STDIO: bool.default(false),
   STORAGE_DIR: z.string().default('.data/storage'),
+  PRESS_RENDER_SOCKET: z.string().default('/run/press/render.sock'),
   /** 生产环境前端构建产物目录（Node 同时托管静态文件）；空 = 不托管 */
   WEB_DIST_DIR: z.string().default(''),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
@@ -116,10 +147,11 @@ const EnvSchema = z.object({
   SEARXNG_URL: z.string().default(''),
   /** SearXNG 不可用或没结果时的退路 */
   WEB_SEARCH_FALLBACK: z.enum(['duckduckgo', 'none']).default('duckduckgo'),
-  /** 学术 API 的礼貌联系邮箱（OpenAlex / Crossref 的 polite pool，限流更宽松） */
-  RESEARCH_CONTACT_EMAIL: z.string().default(''),
-  /** Semantic Scholar API key（可选；没有时走公共限流，偶尔 429） */
-  SEMANTIC_SCHOLAR_API_KEY: z.string().default(''),
+  /** 学术 API 的礼貌联系邮箱（OpenAlex / Crossref 的 polite pool，限流更宽松）；留空时用 ops@thinkloft.io */
+  RESEARCH_CONTACT_EMAIL: z
+    .string()
+    .default('')
+    .transform((v) => v.trim() || 'ops@thinkloft.io'),
   // ---- 联网搜索 end ----
 
   // ---- notebook 内核（见 deploy/kernel/README.md）
@@ -132,7 +164,12 @@ const EnvSchema = z.object({
   KERNEL_GATEWAY_URL: z.string().default('http://127.0.0.1:8888'),
   KERNEL_GATEWAY_TOKEN: z.string().default(''),
   DOCKER_HOST: z.string().default('unix:///var/run/docker.sock'),
+  /** 旧的单一内核镜像：服务器上还没有 srh-kernel-general 时，通用环境回退用它 */
   KERNEL_IMAGE: z.string().default('srh-kernel:latest'),
+  /** 计算环境镜像名前缀：环境 social 的镜像是 <前缀>-social:latest（deploy/kernel/build-env.sh 构建） */
+  KERNEL_IMAGE_PREFIX: z.string().default('srh-kernel'),
+  /** 本地开发（gateway 模式）读计算环境自检报告的目录：<目录>/<环境>.json；docker 模式从镜像标签读 */
+  KERNEL_ENV_REPORT_DIR: z.string().default(''),
   /** 内核容器所在的内部网络（app 也要接入）；internal 网络没有外网 */
   KERNEL_NETWORK: z.string().default('srh-kernels'),
   /** app 容器自己的名字（docker 模式下把它接入内核网络）；空 = 不自动接入 */
@@ -168,8 +205,8 @@ const EnvSchema = z.object({
   BILLING_ENABLED: bool.default(false),
   /** 零售价 = 成本 × 倍率；1 积分 = 0.001 美元 */
   BILLING_MARKUP: z.coerce.number().min(1).max(100).default(1.6),
-  /** 每个账号一次性赠送的积分（首次读余额时发放，幂等；调高后老用户补差一次）。2800 ≈ ¥20 */
-  BILLING_SIGNUP_CREDITS: z.coerce.number().int().min(0).max(1_000_000).default(2800),
+  /** 每个账号一次性赠送的积分（首次读余额时发放，幂等；调高后老用户补差一次）。14000 ≈ ¥100 */
+  BILLING_SIGNUP_CREDITS: z.coerce.number().int().min(0).max(1_000_000).default(14000),
   /** KyrenPay 充值（没配 key 时充值入口自动隐藏） */
   KYREN_API_KEY: z.string().default(''),
   KYREN_WEBHOOK_SECRET: z.string().default(''),

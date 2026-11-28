@@ -281,9 +281,7 @@ function DangerZone({ pid, project }: { pid: string; project: Project }) {
       <SettingsCard
         tone="danger"
         title={tr('危险操作')}
-        description={tr(
-          '删除后，项目里的线程、文档、看板、研究空间和项目记忆都会一起删除，无法恢复。',
-        )}
+        description={tr('删除后，项目里的线程、文档、研究空间和项目记忆都会一起删除，无法恢复。')}
         actions={
           <Button
             variant="danger"

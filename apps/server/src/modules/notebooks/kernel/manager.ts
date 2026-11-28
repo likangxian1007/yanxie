@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { and, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
+  DEFAULT_NOTEBOOK_ENV,
   NOTEBOOK_METRICS_MIME,
+  NotebookEnvId,
   type ActorRef,
   type KernelStatus,
   type NbOutput,
@@ -10,9 +12,10 @@ import {
   type NotebookVariable,
 } from '@srh/shared';
 import type { AppContext } from '../../../context';
-import { projects } from '../../../db/schema';
+import { notebooks, projects } from '../../../db/schema';
 import { openLiveDocument, type LiveDocumentHandle } from '../../../realtime/collab';
 import { IdleReaper } from '../../../sandbox/idle';
+import { envDef } from '../envs/catalog';
 import { cellsOf, findCell } from '../nbformat';
 import { GatewayError, KernelGatewayClient, type GatewayEndpoint } from './gateway';
 import { createKernelHost, type KernelHost, type OomState } from './host';
@@ -43,6 +46,8 @@ interface QueueItem {
 interface NotebookKernel {
   notebookId: string;
   projectId: string;
+  /** 计算环境：内核启动时从 notebook 记录读取（换环境要先关闭内核） */
+  env: NotebookEnvId;
   session: KernelSession | null;
   starting: Promise<KernelSession> | null;
   queue: QueueItem[];
@@ -125,6 +130,7 @@ export class KernelManager {
       k = {
         notebookId,
         projectId,
+        env: DEFAULT_NOTEBOOK_ENV,
         session: null,
         starting: null,
         queue: [],
@@ -173,7 +179,8 @@ export class KernelManager {
       if (patch.error !== undefined) m.set('error', patch.error);
       if (patch.executionCount !== undefined) m.set('executionCount', patch.executionCount);
       if (patch.startedAt !== undefined) m.set('startedAt', patch.startedAt);
-      if (!m.has('language')) m.set('language', 'python');
+      m.set('language', envDef(k.env).language);
+      m.set('env', k.env);
     });
   }
 
@@ -228,9 +235,11 @@ export class KernelManager {
       error:
         '为了给其他 Notebook 腾出资源，这个内核已自动休眠，变量已清空；重新运行单元格会自动启动。',
     });
-    // 这个项目已经没有内核了，容器也一起停掉（docker 模式下才真正释放内存）
-    const left = [...this.kernels.values()].some((o) => o.projectId === projectId);
-    if (!left) await this.host?.release(projectId).catch(() => undefined);
+    // 这个项目在这个环境里已经没有内核了，容器也一起停掉（docker 模式下才真正释放内存）
+    const left = [...this.kernels.values()].some(
+      (o) => o.projectId === projectId && o.env === k.env,
+    );
+    if (!left) await this.host?.release(projectId, k.env).catch(() => undefined);
   }
 
   /** 拿到（必要时启动）内核会话 */
@@ -256,14 +265,16 @@ export class KernelManager {
     k.starting = (async () => {
       const notice = k.notice;
       k.notice = null;
+      k.env = await this.notebookEnv(notebookId);
+      const def = envDef(k.env);
       await this.setKernelState(k, { status: 'starting', error: notice });
       try {
-        const ep = await this.host!.endpoint(projectId);
+        const ep = await this.host!.endpoint(projectId, k.env);
         // 记下容器当前的 OOM 计数，内核死掉时对比，判断是不是内存超限
-        k.oomBase = (await this.host!.oomState?.(projectId).catch(() => null)) ?? null;
+        k.oomBase = (await this.host!.oomState?.(projectId, k.env).catch(() => null)) ?? null;
         const client = this.clientFactory(ep);
-        const kernelId = await client.startKernel('python3');
-        const session = new KernelSession(client, kernelId);
+        const kernelId = await client.startKernel(def.kernelName);
+        const session = new KernelSession(client, kernelId, { language: def.language });
         session.onStatus = (s) => {
           // restarting / dead 由 onDead 统一处理（失败当前和排队的单元格、自动重启）
           if (s === 'restarting' || s === 'dead') return;
@@ -594,7 +605,7 @@ export class KernelManager {
     k.session = null;
     const base = k.oomBase;
     const mb = this.ctx.config.KERNEL_MEMORY_MB;
-    const crash = this.detectOom(k.projectId, base)
+    const crash = this.detectOom(k.projectId, k.env, base)
       .catch(() => false)
       .then((oom) => crashText(oom, mb));
     this.crashMessages.set(err, crash);
@@ -615,8 +626,12 @@ export class KernelManager {
   }
 
   /** 内核死掉是不是因为内存超限：容器的 OOM 计数比启动内核时多了 / docker 标记了 OOMKilled */
-  private async detectOom(projectId: string, base: OomState | null): Promise<boolean> {
-    const now = await this.host?.oomState?.(projectId);
+  private async detectOom(
+    projectId: string,
+    env: NotebookEnvId,
+    base: OomState | null,
+  ): Promise<boolean> {
+    const now = await this.host?.oomState?.(projectId, env);
     if (!now) return false;
     if (now.kills !== null && base && base.kills !== null) return now.kills > base.kills;
     if (now.oomKilled && !base?.oomKilled) return true;
@@ -693,9 +708,8 @@ export class KernelManager {
   async variables(notebookId: string): Promise<NotebookVariable[]> {
     const k = this.kernels.get(notebookId);
     if (!k?.session?.alive) return [];
-    if (k.working) {
-      // 内核忙的时候请求会排在当前单元格后面；给个短超时，别卡住界面
-    }
+    // 变量查看器的代码是 Python；R 内核暂不支持
+    if (envDef(k.env).language !== 'python') return [];
     const out = await k.session
       .runSilent(VARIABLES_CODE, k.working ? 2000 : 15_000)
       .catch(() => '');
@@ -717,6 +731,22 @@ export class KernelManager {
     const k = this.kernels.get(notebookId);
     if (!k?.session?.alive) return { found: false, data: {} };
     return k.session.inspect(code, cursorPos);
+  }
+
+  /** notebook 当前选的计算环境（记录不存在或值不认识时按通用环境） */
+  private async notebookEnv(notebookId: string): Promise<NotebookEnvId> {
+    const [row] = await this.ctx.db.db
+      .select({ env: notebooks.env })
+      .from(notebooks)
+      .where(eq(notebooks.id, notebookId));
+    const parsed = NotebookEnvId.safeParse(row?.env);
+    return parsed.success ? parsed.data : DEFAULT_NOTEBOOK_ENV;
+  }
+
+  /** 正在运行的内核用的是哪个计算环境（没有运行的内核为 null） */
+  runningEnv(notebookId: string): NotebookEnvId | null {
+    const k = this.kernels.get(notebookId);
+    return k && (k.session?.alive || k.starting) ? k.env : null;
   }
 
   /** 等某个 notebook 的执行队列跑完（agent 工具、测试用） */

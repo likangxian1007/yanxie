@@ -20,6 +20,7 @@ export {
   type MenuItemProps,
   type MenuProps,
 } from './Menu';
+export { PointAnchor, type PointAnchorProps } from './PointAnchor';
 export { Popover, type PopoverProps } from './Popover';
 export { RelativeTime, type RelativeTimeProps } from './RelativeTime';
 export { Select, type SelectOption, type SelectProps } from './Select';

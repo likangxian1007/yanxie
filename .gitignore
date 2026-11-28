@@ -9,6 +9,7 @@ coverage/
 # 本地数据（PGlite 开发库、上传文件）
 .data/
 data/
+!apps/server/skill-library/data/
 
 # 工具链缓存（corepack 下载的 pnpm、pnpm 的本地 store），不是源码
 .corepack/

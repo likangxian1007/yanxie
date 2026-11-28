@@ -98,6 +98,11 @@ export const PasswordResetInput = z.object({
 export const UpdateMeInput = z.object({
   name: z.string().trim().min(1).max(40).optional(),
   avatarColor: z.number().int().min(0).max(7).optional(),
+  /**
+   * 头像：`preset:<id>` 选预置头像，null 恢复首字母头像。
+   * 上传图片走 POST /auth/me/avatar；这里传回当前已上传的 `upload:` 值视为不变。
+   */
+  avatarUrl: z.string().trim().max(200).nullable().optional(),
 });
 
 /** 置顶（跟账号走）：PUT /auth/me/pins/:projectId，整组替换，越靠前越新 */
@@ -166,30 +171,50 @@ export const MemberUpdateInput = z.object({ role: ProjectRole });
 
 // ---------------------------------------------------------------- 时间线、线程、消息
 
-export const MessageCreateInput = z.object({
-  mentions: MessageMentions.optional(),
-  body: z.string().trim().min(1).max(50_000),
-  /** false = 旁聊，agent 读不到 */
-  agentVisible: z.boolean().default(true),
-  /** 附件：已上传文件 id */
-  fileIds: z.array(z.string()).max(20).default([]),
-});
+const attachmentIds = z.array(z.string().min(1)).max(20);
+function hasMessageContent(input: { body: string; fileIds?: string[] | undefined }) {
+  return Boolean(input.body || input.fileIds?.length);
+}
+const contentRequired = { path: ['body'], message: '请写消息或添加附件' };
+/**
+ * agent 正在工作时，新消息怎么送达：
+ * - steer（插话，默认）：在它下一次调用模型前并进当前这一轮；
+ * - queue（排队）：等这一轮结束、下一轮再处理；排队期间 meta.queued=true，可改成插话或撤回。
+ */
+export const MessageDelivery = z.enum(['steer', 'queue']);
+export type MessageDelivery = z.infer<typeof MessageDelivery>;
+export const MessageCreateInput = z
+  .object({
+    mentions: MessageMentions.optional(),
+    body: z.string().trim().max(50_000).default(''),
+    /** false = 旁聊，agent 读不到 */
+    agentVisible: z.boolean().default(true),
+    /** 附件：已上传文件 id */
+    fileIds: attachmentIds.default([]),
+    /** 忙时送达方式；不传 = steer。只对成员本人在界面上发的、agent 可见的消息生效 */
+    delivery: MessageDelivery.optional(),
+  })
+  .refine(hasMessageContent, contentRequired);
 export const MessageUpdateInput = z.object({
   body: z.string().trim().min(1).max(50_000),
   mentions: MessageMentions.optional(),
 });
 export const ReactionInput = z.object({ emoji: z.string().min(1).max(32) });
 
-export const PersonalThreadCreateInput = z.object({
-  /** 个人工作区的第一句话 */
-  body: z.string().trim().min(1).max(50_000),
-  title: z.string().max(80).optional(),
-  /** 一开始就用的 profile slug：建会话时一起写入，第一轮就生效 */
-  profile: Slug.nullable().optional(),
-  /** 首轮会话的模型与强度，校验和会话设置一致 */
-  model: SessionSettingsInput.shape.model,
-  effort: SessionSettingsInput.shape.effort,
-});
+export const PersonalThreadCreateInput = z
+  .object({
+    requestId: z.string().min(1).max(100).optional(),
+    /** 首条消息可以只带附件 */
+    body: z.string().trim().max(50_000).default(''),
+    fileIds: attachmentIds.optional(),
+    title: z.string().max(80).optional(),
+    /** 一开始就用的 profile slug：建会话时一起写入，第一轮就生效 */
+    profile: Slug.nullable().optional(),
+    /** 首轮会话的模型与强度，校验和会话设置一致 */
+    model: SessionSettingsInput.shape.model,
+    effort: SessionSettingsInput.shape.effort,
+  })
+  .refine(hasMessageContent, contentRequired);
 export const ThreadUpdateInput = z.object({
   title: z.string().trim().min(1).max(80).optional(),
   label: z.string().max(40).nullable().optional(),
@@ -198,11 +223,81 @@ export const ThreadUpdateInput = z.object({
   statusText: z.string().max(4000).optional(),
 });
 /** 把个人会话转发给 coordinator */
-export const ThreadForwardInput = z.object({
-  /** 给 coordinator 的附言 */
-  note: z.string().max(5000).default(''),
-});
+export const ThreadForwardInput = z
+  .object({
+    /** 给 coordinator 的附言 */
+    note: z.string().max(5000).default(''),
+    selection: z
+      .object({
+        messageId: z.string().min(1),
+        text: z.string().max(50_000),
+        fileIds: attachmentIds.default([]),
+        outputIds: z.array(z.string().min(1)).max(10).optional(),
+      })
+      .optional(),
+    requestId: z.string().min(1).max(100).optional(),
+  })
+  .refine(
+    (v) =>
+      Boolean(
+        v.selection?.text ||
+        v.selection?.fileIds.length ||
+        v.selection?.outputIds?.length ||
+        v.note.trim(),
+      ),
+    contentRequired,
+  );
 export const DecisionAnswerInput = z.object({ chosen: z.number().int().min(0).max(3) });
+
+// ---------------------------------------------------------------- 整理线程（对标 DSH tidy）
+
+/**
+ * 标签规范化：可用「/」分级（最多 3 级，例如「文献/综述」），去掉多余空白与空段。
+ * 空串返回 null（= 清除标签）。
+ */
+export function normalizeThreadLabel(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const parts = raw
+    .split(/[/／]/u)
+    .map((s) => s.replace(/\s+/gu, ' ').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((s) => s.slice(0, 16));
+  const out = parts.join('/').slice(0, 40);
+  return out || null;
+}
+
+/** 整理卡上的一条改动：改标签（toLabel 有值或为 null）和 / 或标为已解决 */
+export const ThreadTidyChange = z.object({
+  threadId: z.string(),
+  title: z.string(),
+  fromLabel: z.string().nullable(),
+  /** 缺省 = 不改标签；null = 清除标签 */
+  toLabel: z.string().nullable().optional(),
+  resolve: z.boolean().optional(),
+  reason: z.string().max(200).default(''),
+});
+export type ThreadTidyChange = z.infer<typeof ThreadTidyChange>;
+
+/** 存在整理卡消息 meta.tidy 里 */
+export const ThreadTidyProposal = z.object({
+  state: z.enum(['open', 'applied', 'dismissed']),
+  summary: z.string(),
+  changes: z.array(ThreadTidyChange),
+  /** 成员取消勾选、没有应用的改动序号 */
+  skipped: z.array(z.number().int()).default([]),
+  /** 应用时发现已经不适用（线程被别人改过）而跳过的序号 */
+  stale: z.array(z.number().int()).default([]),
+  settledBy: z.object({ id: z.string(), name: z.string() }).nullable().default(null),
+  settledAt: z.string().nullable().default(null),
+});
+export type ThreadTidyProposal = z.infer<typeof ThreadTidyProposal>;
+
+/** 成员在整理卡上点「应用」/「不用了」 */
+export const ThreadTidyApplyInput = z.object({
+  accept: z.boolean(),
+  skip: z.array(z.number().int().min(0)).max(200).default([]),
+});
 
 /** agent 侧（工具层）创建决策卡用；人类前端不直接调用 */
 export const DecisionCreateInput = z.object({
@@ -281,7 +376,7 @@ export const AgentStepsQuery = PageQuery.extend({
  */
 export type AgentStopResult = AgentSession & { stopped: 'turn' | 'queued' | 'none' };
 export const OutputListQuery = PageQuery.extend({
-  kind: z.enum(['file', 'link', 'document', 'experiment', 'report']).optional(),
+  kind: z.enum(['file', 'link', 'document', 'experiment', 'report', 'research', 'page']).optional(),
 });
 export const InboxQuery = z.object({
   projectId: z.string().optional(),
@@ -293,6 +388,17 @@ export const InboxUpdateInput = z.object({
 });
 export const EventsQuery = z.object({
   afterSeq: z.coerce.number().int().min(0).default(0),
+  /**
+   * 向前翻页：给出时返回 afterSeq < seq < beforeSeq 中最新的 limit 条（仍按 seq 升序），
+   * 响应头 X-Prev-Event-Seq 是下一页的 beforeSeq，0 表示已到最早。
+   */
+  beforeSeq: z.coerce.number().int().min(1).optional(),
+  /** 只要这些类型的事件，逗号分隔（如 `message.created,thread.created`） */
+  types: z
+    .string()
+    .max(2000)
+    .regex(/^[a-z_]+\.[a-z_]+(?:,[a-z_]+\.[a-z_]+)*$/u)
+    .optional(),
   limit: z.coerce.number().int().min(1).max(1000).default(500),
 });
 export const FileListQuery = z.object({ dir: z.string().max(500).optional() });
@@ -317,3 +423,7 @@ export interface ThreadSummary {
   /** 在等谁（同一成员同一类只出现一次，按时间先后） */
   waitingOn: ThreadWaiting[];
 }
+
+export const FileAttachmentInput = z.object({ scope: z.enum(['personal', 'project']) });
+export const MessageFollowUpInput = z.object({ assigneeId: z.string().min(1).optional() });
+export const MaterialSearchQuery = z.object({ q: z.string().max(120).default('') });

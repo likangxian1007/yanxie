@@ -1,5 +1,9 @@
 # API.md · 接口约定
 
+## 当前协作接口（2026-11-19）
+
+组会继续通过 `/projects/:projectId/reports` 创建汇报，行动项在关联的文档内共编。文档评论、版本和逐段采纳修改继续使用文档与修改建议接口。本文历史章节中的 `plans`、`boards`、`columns`、`cards`、`todos`、`reviews`、从消息创建跟进及从汇报生成事项的接口均已下线，返回 404。对应操作也已从工具目录、实时事件和通知订阅中移除。
+
 > REST + WebSocket 契约。类型与校验的**代码真相源**是 [`packages/shared`](packages/shared/src)：实体形状看 `entities.ts`，请求体看 `api.ts`，事件看 `events.ts`，WS 帧看 `ws.ts`，错误码看 `errors.ts`。本文与代码不一致时以代码为准，并顺手修正本文。
 
 ## 1. 通用约定
@@ -33,6 +37,8 @@
 
 ### 2.1 认证与用户（B · `modules/auth`）
 
+头像（`User.avatarUrl`）：`preset:<id>` 指 Web 静态资源 `avatars/<id>.svg`（176 个，由 `tools/avatars/generate.mjs` 生成，来源与许可证见 `apps/web/public/avatars/CREDITS.md`）；`upload:<文件名>` 指 `GET /avatars/<文件名>`；null 为首字母 + `avatarColor`。新注册用户默认分到一个人物/萌物头像。前端统一用 `avatarImageUrl()` 换成图片地址。
+
 | 方法  | 路径                           | 请求                                                                   | 响应                                                                                      |
 | ----- | ------------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | POST  | `/auth/register`               | `RegisterInput`                                                        | `User`（并设置 Cookie）；带 `inviteToken` 时同时加入项目                                  |
@@ -41,9 +47,13 @@
 | POST  | `/auth/password/request-reset` | `PasswordResetRequestInput { email }`                                  | 202 `{ ok: true }`；邮箱是否注册都一样，注册过才发重置邮件（见 §6「找回密码」）           |
 | POST  | `/auth/password/reset`         | `PasswordResetInput { token, password }`                               | `{ ok: true }`；令牌无效 / 过期 / 已用 400；成功后该用户所有会话失效                      |
 | GET   | `/auth/me`                     | —                                                                      | `{ user: User, projects: (Project & { role })[] }`                                        |
-| PATCH | `/auth/me`                     | `UpdateMeInput`                                                        | `User`                                                                                    |
+| PATCH | `/auth/me`                     | `UpdateMeInput`                                                        | `User`；`avatarUrl` 只接受 `preset:<id>`（预置头像）或 null（首字母），传回当前值视为不变 |
+| POST  | `/auth/me/avatar`              | multipart `file`（PNG/JPEG/WebP/GIF，≤2 MB，按文件头识别）             | `User`（`avatarUrl = upload:<文件名>`，换头像时删旧文件）                                 |
+| GET   | `/avatars/:file`               | —（不需要登录，文件名随机）                                            | 上传的头像图片，`Cache-Control: immutable`                                                |
 | GET   | `/auth/me/pins`                | —                                                                      | `MyPins`（`{ [projectId]: id[] }`，我的置顶，跟账号走；只含我仍是成员的项目，空的不返回） |
 | PUT   | `/auth/me/pins/:projectId`     | `PinsUpdateInput { ids }`（≤ 50 个，整组替换，越靠前越新，服务端去重） | `{ projectId, ids }`；要求是项目成员（含 guest），否则 404；只属于本人，不发事件          |
+| GET   | `/auth/me/ui-prefs`            | —                                                                      | `UiPrefs { panelViews }`：辅助面板标签顺序与显隐，null = 默认                             |
+| PUT   | `/auth/me/ui-prefs`            | `UiPrefsUpdateInput { panelViews? }`（null 清空）                      | `UiPrefs`；去重，`threads` 总是显示；只给网页会话                                         |
 
 ### 2.2 项目、成员、邀请（B · `modules/projects`）
 
@@ -84,13 +94,15 @@
 
 ### 2.5 Agent 透明度（B · `modules/agents`）
 
-| 方法 | 路径                         | 请求                     | 响应 / 说明                                                                                                                 |
-| ---- | ---------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| GET  | `P/agents`                   | —                        | `AgentSession[]`（协调者 + 各线程 agent 的状态、正在做什么、为谁工作）                                                      |
-| GET  | `P/agents/:sessionId`        | —                        | `AgentSession`                                                                                                              |
-| GET  | `P/agents/:sessionId/steps`  | `PageQuery` + `?turnId=` | `Page<AgentStep>`（导师查看“思路”）                                                                                         |
-| POST | `P/agents/:sessionId/stop`   | —                        | `AgentStopResult` = `AgentSession & { stopped: 'turn' \| 'queued' \| 'none' }`（中止当前 turn，并取消排队、还没开始的唤醒） |
-| POST | `P/agents/:sessionId/resume` | —                        | `AgentSession`（让停下或空闲的 agent 接着做，状态变 `queued`）                                                              |
+| 方法 | 路径                                             | 请求                     | 响应 / 说明                                                                                                                 |
+| ---- | ------------------------------------------------ | ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| GET  | `P/agents`                                       | —                        | `AgentSession[]`（协调者 + 各线程 agent 的状态、正在做什么、为谁工作）                                                      |
+| GET  | `P/agents/:sessionId`                            | —                        | `AgentSession`                                                                                                              |
+| GET  | `P/agents/:sessionId/steps`                      | `PageQuery` + `?turnId=` | `Page<AgentStep>`（导师查看“思路”）                                                                                         |
+| POST | `P/agents/:sessionId/stop`                       | —                        | `AgentStopResult` = `AgentSession & { stopped: 'turn' \| 'queued' \| 'none' }`（中止当前 turn，并取消排队、还没开始的唤醒） |
+| POST | `P/agents/:sessionId/resume`                     | —                        | `AgentSession`（让停下或空闲的 agent 接着做，状态变 `queued`）                                                              |
+| GET  | `P/agents/:sessionId/subagents`                  | —                        | `Subagent[]`（这个会话派出的子 agent，最新在前，最多 50 个；进度经 `agent.subagent` 事件实时推送）                          |
+| POST | `P/agents/:sessionId/subagents/:subagentId/stop` | —                        | `Subagent`（写权限；停下一个还在跑的子 agent，主 agent 会收到一条说明）                                                     |
 
 ### 2.6 记忆、认领、定时、文件、收件箱（B）
 
@@ -114,7 +126,7 @@
 | GET            | `P/outputs`                 | `?kind=` + `PageQuery`                                              | `Page<OutputRef & { threadId, messageId, createdAt }>`（资料库） |
 | GET            | `/inbox`                    | `?projectId=&done=false`                                            | `InboxItem[]`（按优先级、时间排序）                              |
 | PATCH          | `/inbox/:itemId`            | `{ read?: boolean, done?: boolean }`                                | `InboxItem`                                                      |
-| GET            | `P/events`                  | `?afterSeq=&limit=`                                                 | `AnyProjectEvent[]`（WS 不可用时的补拉）                         |
+| GET            | `P/events`                  | `?afterSeq=&beforeSeq=&types=&limit=`                               | `AnyProjectEvent[]`（WS 不可用时的补拉）                         |
 
 ### 2.7 协同文档（C · `modules/documents`）
 
@@ -410,14 +422,35 @@ agent 作为 actor 的差异：文档编辑时在 awareness 里短暂显示（§
 | `GET P/skills`                          | view                   | 内置 + 项目 + 我的个人，**不合并**（设置页要看到被覆盖的那条）                                                                                                                                                 |
 | `POST P/skills`                         | write（项目级 manage） | `SkillCreateInput { scope, slug, name, description, body, attachments[{ path, content }], enabled, userInvocable, modelInvocable }`；同作用域同 slug → 409                                                     |
 | `POST P/skills/import`                  | 同上                   | `{ scope, markdown, slug?, attachments }`：解析 `SKILL.md` frontmatter（`name`、`description` 必填；`disable-model-invocation`、`user-invocable`）                                                             |
-| `PATCH` / `DELETE P/skills/:id`         | 同上                   | `SkillUpdateInput` 各字段可选                                                                                                                                                                                  |
-| `GET P/commands`                        | view                   | `SlashCommand[]`：内置在前（goal、plan、skill、model、effort、profile、clear、compact、forward、stop、help），再是项目与我的自定义                                                                             |
+| `PATCH` / `DELETE P/skills/:id`         | 同上                   | `SkillUpdateInput` 各字段可选（含 `meta`）；改了 `name / description / body / attachments / meta` 时 `version` +1，只切开关不变                                                                                |
+| `GET P/skills/:id`                      | view                   | 单个 skill 全文（`id` 可为 `builtin:<slug>`），带 `usageCount`、`lastUsedAt`；404 = 不存在或不可见                                                                                                             |
+| `POST P/skills/:id/fork`                | write（项目级 manage） | 存为组内方法：`SkillForkInput { scope = project, slug?, name? }`，复制正文与 `meta`，`origin { slug, name, scope, version }` 记来源，版本从 1 起；不传 slug 沿用原 slug（覆盖内置）；同作用域已有 → 409 → 201  |
+| `GET P/commands`                        | view                   | `SlashCommand[]`：内置在前（goal、plan、skill、model、effort、profile、clear、compact、forward、stop、mute、unmute、help），再是项目与我的自定义                                                               |
 | `POST P/commands`                       | write（项目级 manage） | `{ scope, name, description, argumentHint, template }`；`$ARGUMENTS` 替换为 `/name` 后面的文字；与内置同名 → 409                                                                                               |
 | `PATCH` / `DELETE P/commands/:id`       | 同上                   |                                                                                                                                                                                                                |
-| `POST P/commands/run`                   | write                  | 会话类指令：`{ threadId \| null, name: clear\|compact\|goal, args }` → `CommandRunResult { ok, text, messageId }`；`threadId = null` 指协调者；agent 正在跑时 `ok=false`                                       |
+| `POST P/commands/run`                   | write                  | 会话类指令：`{ threadId \| null, name: clear\|compact\|goal\|mute\|unmute, args }` → `CommandRunResult { ok, text, messageId }`；`threadId = null` 指协调者；agent 正在跑时 `ok=false`                         |
 | `GET P/profiles`                        | view                   | 内置 11 个科研 profile + 项目 + 我的个人（不合并）                                                                                                                                                             |
 | `POST` / `PATCH` / `DELETE P/profiles…` | write（项目级 manage） | `ProfileCreateInput { scope, slug, name, description, icon, prompt, skills[], starters[], effort }`                                                                                                            |
 | `PATCH P/agents/:sessionId/settings`    | write，且能看到该会话  | `SessionSettingsInput { model?, effort?, profile? }`（`null` = 回到默认）→ `AgentSession`；模型或 profile 不存在 → 422；别人的个人会话 → 404                                                                   |
+
+- **Skill 库字段**（追加，均可选）：`Skill.version`、`meta: SkillMeta { summary, category, group, disciplines[], stages[], examples[{ title, prompt, output }] }`、`nameEn`、`summaryEn`、`credit`、`origin`、`usageCount`、`lastUsedAt`、`bodyOmitted`。`GET P/harness` 与 `GET P/skills` 里内置 skill 省略正文（`body = ''`、`bodyOmitted = true`）、`examples` 只带第一条，全文用 `GET P/skills/:id`。分类 `category ∈ workflow | literature | data | compute | life | social | humanities | writing | presenting | lab`；学科 `disciplines ∈ general | cs | eng | life | social | econ | humanities`。
+- **使用次数**：表 `skill_usages(project_id, slug, source = member | agent, ref, skill_id, version)`，`(project_id, slug, ref)` 唯一。成员 `/slug`、`/skill slug` 点名记一次（`ref` = 消息 id，同一消息重复展开不重复计）；agent `load_skill` 记一次（`ref` = `turn:<turnId>`）。按 slug 汇总，组内方法与被它覆盖的内置 skill 合并计数。
+- **agent 工具**：`find_skill(query, category?)` 在可自选的 skill 里按关键词返回最多 8 个 `{ slug, name, summary, when, category, version }`；`<skills>` 系统目录只逐条列 profile 默认 skill 与组内方法，其余给分类索引。内置的审阅、核对类 skill `modelInvocable = false`，只能由成员点名。
+
+### 持续目标、课题默认模型、对线程禁言协调者（对齐 DSH Projects）
+
+| 方法与路径                                   | 权限                  | 说明                                                                                                                                                                                                                                                       |
+| -------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PATCH P/agents/:sessionId/goal`             | write，且能看到该会话 | `GoalUpdateInput { text?, status?: active\|paused\|blocked, note?, clear?: true }`（至少一项，空对象 422）→ `AgentSession`；改写目标文字回到 `active`、清掉 `note`；没有目标时改状态 → 409；广播 `agent.updated`，agent 下次醒来读到一条说明（不单独唤醒） |
+| `GET P/agent-settings`                       | view                  | `ProjectAgentSettings { coordinatorModel?, coordinatorEffort?, threadModel?, threadEffort? }`（存在 `projects.settings`；`Project.agentSettings` 同值）                                                                                                    |
+| `PATCH P/agent-settings`                     | manage                | 同上，`null` = 删除该键（回到部署默认）；未知模型 / 强度 → 422；广播 `project.updated`，并把没固定模型（`modelPinned=false`）的协调者 / 项目线程会话改成新默认（各发 `agent.updated`）。个人会话不受影响                                                   |
+| `PATCH P/threads/:threadId/coordinator-mute` | write，能看到该线程   | `CoordinatorMuteInput { muted }` → `Thread`（`coordinatorMutedAt`、`coordinatorMutedBy`）；个人会话 → 400；线程里留一条系统说明；解除时给协调者补一次唤醒通知                                                                                              |
+
+- `AgentSession.goalState { text, status, note, setBy, setAt }`（没有目标为 null）与 `modelPinned`。`update_goal(blocked)` 记下原因并标为受阻，`complete` 清除目标；只有 `active` 的目标会自动续跑（最多 3 轮）。`/goal pause`、`/goal resume`、`/goal clear` 走 `commands/run`。
+- 常驻规则：`GET P/boundaries`（view）、`POST P/boundaries { text, block[], threadId|null }`（write，只限成员，重复的返回原条）、`DELETE P/boundaries/:id`（write，只限成员；agent 与 API 令牌 403）。存在 `Project.agentSettings.boundaries`，改动广播 `project.updated`；`PATCH P/agent-settings` 不收也不清除它。agent 工具 `record_boundary(message_id, rule, block?, scope?, thread_id?)` 只认成员消息。协调者遵守课题规则，项目线程遵守课题 + 本线程规则，个人会话不受约束；规则每轮写进系统提示 `<boundaries>`，工具参数含拦截词（不区分大小写，含拼接）时调用被拒绝。
+- `AgentSession.context { used, window, limit, parts { system, tools, messages }, summarized, at, stale? }`：上下文占用快照，每次模型调用后写入（`used` 取模型返回的 prompt tokens，没有时用估算；`parts` 为估算拆分；`limit` = 自动压缩线 = 窗口 − 输出预留）。手动 `/compact`、`/clear` 后标 `stale: true`，下一次调用刷新。前端输入框工具栏显示占用环，`/context` 打开明细，`/usage` 跳课题用量页。
+- 模型：新项目线程用 `threadModel / threadEffort`，协调者用 `coordinatorModel / coordinatorEffort`；`modelPinned=false` 的会话每次调用都按当前课题默认走。`PATCH …/settings` 传模型 → `modelPinned=true`；`model: null` → 回到课题默认并 `modelPinned=false`。
+- 禁言期间协调者的 `message_thread` 返回 `{ ok:false, delivered:false, coordinator_muted:true, error }`，除非 `context_message_ids` 引用了成员在禁言之后发的消息（成员明确让它转话）；`list_threads` 与唤醒信封的 `<thread-state>` / 消息标 `coordinator_muted` / `coordinator-muted="true"`；不给协调者发停滞 / 交付提醒。线程 agent 的 system prompt 写明「成员禁言了协调者，不用等它」。`/mute`、`/unmute` 走 `commands/run`（需要 `threadId`）。
 
 **指令怎么生效**：`prompt` 类（/goal、/plan、/skill、/<skill slug>、自定义）前端照原样作为消息发出，服务端在唤醒信封里该消息后追加 `<command-expansion>`；`session` 类（/clear、/compact、/goal clear）调 `commands/run`；`client` 类（/model、/effort、/profile、/forward、/stop、/help）前端自己处理（调会话设置、转发、停止等已有端点）。`AgentSession` 新增 `effort`、`profile`、`goal`。`agent_steps.data.model` / `effort` 记录每次调用实际走的路由。
 
@@ -520,23 +553,27 @@ agent 作为 actor 的差异：文档编辑时在 awareness 里短暂显示（§
 
 每个实验记录的主体是一本 Jupyter notebook。单元格内容走 `/collab/<notebookId>`（Yjs，多人同时编辑；按 id 前缀分到 notebooks 模块）；REST 只管元数据、导入导出和内核。请求体类型在 `@srh/shared` 的 `notebooks.ts`。
 
-| 方法   | 路径                                   | 权限         | 说明                                                                                                                                      |
-| ------ | -------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `P/notebooks?experimentId=`            | view         | 列表                                                                                                                                      |
-| POST   | `P/notebooks`                          | write        | `NotebookCreateInput {title?, experimentId?, ipynb?}` → 201 `Notebook`；带 `ipynb` 即从 .ipynb 新建                                       |
-| GET    | `P/notebooks/:id`                      | view         | `Notebook` + `kernel.status`                                                                                                              |
-| PATCH  | `P/notebooks/:id`                      | write        | `{title?}`                                                                                                                                |
-| DELETE | `P/notebooks/:id`                      | write        | 先关内核，再删，204                                                                                                                       |
-| POST   | `P/notebooks/:id/import`               | write        | `{ipynb}` 整体替换内容（≤64 MB）                                                                                                          |
-| GET    | `P/notebooks/:id/export?format=`       | view         | `ipynb`（默认）/ `py` / `md` / `html` / `pdf` / `zip`；HTML 里单元格输出的 `text/html` 会先清洗（去掉脚本、事件属性、`javascript:` 链接） |
-| POST   | `P/notebooks/:id/execute`              | write        | `{cellIds}`（空 = 全部代码单元格）按顺序排队 → `{runs}`；没配内核 501，容量满 429                                                         |
-| POST   | `P/notebooks/:id/interrupt`            | write        | 中断；内核已经崩溃时直接重启                                                                                                              |
-| POST   | `P/notebooks/:id/restart`              | write        | `{runAll?, clearOutputs?}` → `{ok, runs}`                                                                                                 |
-| POST   | `P/notebooks/:id/shutdown`             | write        | 关内核                                                                                                                                    |
-| GET    | `P/notebooks/:id/variables`            | view         | 变量面板 `NotebookVariable[]`                                                                                                             |
-| POST   | `P/notebooks/:id/complete` · `inspect` | write · view | `{code, cursorPos}` 补全 / 查看文档                                                                                                       |
+| 方法   | 路径                                   | 权限         | 说明                                                                                                                                                     |
+| ------ | -------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `P/notebooks?experimentId=`            | view         | 列表                                                                                                                                                     |
+| POST   | `P/notebooks`                          | write        | `NotebookCreateInput {title?, experimentId?, ipynb?, env?}` → 201 `Notebook`；带 `ipynb` 即从 .ipynb 新建；不给 `env` 用课题默认环境（不认识的环境 422） |
+| GET    | `P/notebooks/:id`                      | view         | `Notebook` + `kernel.status`                                                                                                                             |
+| PATCH  | `P/notebooks/:id`                      | write        | `{title?, env?}`；换 `env` 会关闭内核（变量清空）并更新导出用的 kernelspec                                                                               |
+| DELETE | `P/notebooks/:id`                      | write        | 先关内核，再删，204                                                                                                                                      |
+| POST   | `P/notebooks/:id/import`               | write        | `{ipynb}` 整体替换内容（≤64 MB）                                                                                                                         |
+| GET    | `P/notebooks/:id/export?format=`       | view         | `ipynb`（默认）/ `py` / `md` / `html` / `pdf` / `zip`；HTML 里单元格输出的 `text/html` 会先清洗（去掉脚本、事件属性、`javascript:` 链接）                |
+| POST   | `P/notebooks/:id/execute`              | write        | `{cellIds}`（空 = 全部代码单元格）按顺序排队 → `{runs}`；没配内核 501，容量满 429                                                                        |
+| POST   | `P/notebooks/:id/interrupt`            | write        | 中断；内核已经崩溃时直接重启                                                                                                                             |
+| POST   | `P/notebooks/:id/restart`              | write        | `{runAll?, clearOutputs?}` → `{ok, runs}`                                                                                                                |
+| POST   | `P/notebooks/:id/shutdown`             | write        | 关内核                                                                                                                                                   |
+| GET    | `P/notebooks/:id/variables`            | view         | 变量面板 `NotebookVariable[]`                                                                                                                            |
+| POST   | `P/notebooks/:id/complete` · `inspect` | write · view | `{code, cursorPos}` 补全 / 查看文档                                                                                                                      |
+| GET    | `P/notebook-envs`                      | view         | `NotebookEnvList {defaultEnv, envs: NotebookEnv[]}`：七个计算环境、自检状态（`selfTest`）、主要包和版本                                                  |
+| GET    | `P/notebook-envs/:env`                 | view         | `NotebookEnvDetail`：完整包清单、自检项、自检图（data URL）；不认识的环境 404                                                                            |
+| PUT    | `P/notebook-envs/default`              | manage       | `{env}` 改课题默认环境 → `NotebookEnvList`                                                                                                               |
 
-- **内核**：每本 notebook 一个 Python 内核，跑在项目自己的隔离容器里（`KERNEL_MEMORY_MB`，生产 2048），空闲一段时间自动回收。内核意外退出（含内存超限被杀）时：正在跑的单元格得到一条中文错误输出说明原因，排队的单元格全部失败而不是一直等，内核自动重启，下一次运行直接可用；状态变化随 `notebook.updated` 推送。`input()` 交互输入不支持，会给出中文提示。
+- **计算环境**：`NotebookEnvId = general | social | text | bio | chem | ml | r`（`packages/shared/src/notebook-envs.ts`）。每个环境一个镜像 `<KERNEL_IMAGE_PREFIX>-<env>:latest`，锁文件固定版本、构建后自检，自检报告存在镜像标签 `srh.env.report`；`selfTest.status` 为 `passed` / `failed` / `unknown`（镜像在、无报告）/ `missing`（服务器没有这个镜像）。`r` 环境用 IRkernel（内核名 `ir`），`Notebook.language = 'r'`。
+- **内核**：每本 notebook 一个内核，跑在项目自己的隔离容器里（每个用到的计算环境一个容器）（`KERNEL_MEMORY_MB`，生产 2048），空闲一段时间自动回收。内核意外退出（含内存超限被杀）时：正在跑的单元格得到一条中文错误输出说明原因，排队的单元格全部失败而不是一直等，内核自动重启，下一次运行直接可用；状态变化随 `notebook.updated` 推送。`input()` 交互输入不支持，会给出中文提示。
 - **指标**：代码里 `srh.log_param` / `srh.log_metric` / `srh.log` 输出 `application/vnd.srh.metrics+json`，服务端写进实验记录的 params / metrics。
 - **项目删除**：归档项目时关掉它的内核和云电脑并删除容器；后台还会定期清掉已归档或已不存在项目的残留容器。
 - **agent 工具**：`read_notebook`、`edit_notebook`、`run_notebook_cells`（画了图却没有图像输出时，该单元格的结果带 `warning`，提示去掉 `matplotlib.use("Agg")` 或调用 `plt.show()`）。
@@ -772,11 +809,16 @@ Hocuspocus（Yjs）协议。前端 `@hocuspocus/provider`：`url = ws(s)://<host
 | `decision.created` / `decision.updated`                            | `Decision`                                                            | threads、agent 工具                            |
 | `agent.updated`                                                    | `AgentSession`（状态、activity 变化）                                 | agent 运行时                                   |
 | `agent.step`                                                       | `AgentStep`                                                           | agent 运行时                                   |
+| `agent.subagent`                                                   | `Subagent`                                                            | agent 运行时（子 agent 派出、进度、结束）      |
 | `memory.updated`                                                   | `MemoryFile`                                                          | memory                                         |
 | `memory.deleted`                                                   | `{ path }`                                                            | memory                                         |
 | `claim.created` / `claim.updated`                                  | `WorkClaim`                                                           | claims                                         |
 | `claim.conflict`                                                   | `{ claim, conflictsWith: WorkClaim[] }`                               | claims                                         |
 | `routine.created` / `routine.updated` / `routine.deleted`          | `Routine` / `{ id }`                                                  | routines                                       |
+| `project_todo.created` / `project_todo.updated`                    | `ProjectTodo`（threadId = 待办所属线程）                              | project-todos、agent 工具（§2.27）             |
+| `project_todo.deleted`                                             | `{ id, threadId }`                                                    | project-todos                                  |
+| `result.created` / `result.updated`                                | `ResearchResult`                                                      | results、agent 工具 `publish_result`（§2.29）  |
+| `result.deleted`                                                   | `{ id }`                                                              | results                                        |
 | `file.created` / `file.updated` / `file.deleted`                   | `FileObject` / `{ id }`                                               | files、agent 工具                              |
 | `inbox.created` / `inbox.updated`                                  | `InboxItem`（只推给对应用户）                                         | inbox；协作模块（指派、审阅）                  |
 | `document.created` / `document.updated`                            | `DocumentMeta`                                                        | documents、collab、reports                     |
@@ -873,7 +915,7 @@ realtime.on('event', ({ event }) => { if (event.type === 'message.created') … 
 - **文件**：上传字段名 `file`，可选 `path`（不传则存为 `uploads/<原文件名>`，重名自动加 ` (1)`；传了同名路径则覆盖并推 `file.updated`）。单文件 ≤ 20 MB。路径不分大小写：与已有文件只差大小写时视为同一个文件，原地覆盖并沿用原路径（默认路径的 ` (1)` 后缀也按不分大小写判断）。路径里含 `<>:"|?*` 或控制字符、某段以点或空格结尾、或是 Windows 保留名（CON、PRN、AUX、NUL、COM1–9、LPT1–9，带不带扩展名都算）→ 400；不传 `path` 时这些字符会在文件名里换成 `_`。`GET P/files/:id?download=1` 以附件下载；不带时只有白名单类型内联打开：png / jpeg / gif / webp、pdf，以及 text/plain、text/markdown、text/csv（以 `text/plain; charset=utf-8` 返回），其他一律按附件返回。文件内容响应都带 `X-Content-Type-Options: nosniff` 和 `Content-Security-Policy: sandbox`（内联 PDF 除外，否则 Chrome 无法显示）。
 - **资料库**：`GET P/outputs` → `Page<OutputItem>`，按时间新到旧；同一对象（kind+ref）只出现一次。
 - **收件箱**：`GET /inbox?done=false` 只返回仍是成员的项目里的条目，按优先级再按时间排序；`PATCH /inbox/:id { read?, done? }`。决策卡被回答后对应条目自动 done。
-- **事件补拉**：`GET P/events?afterSeq=&limit=` 与 `/ws` 使用同一可见性过滤（个人线程事件只给主人、`inbox.*` 只给本人、个人待办只给主人）。被移出项目的成员立刻收不到该项目的任何事件。
+- **事件补拉**：`GET P/events?afterSeq=&limit=` 与 `/ws` 使用同一可见性过滤（个人线程事件只给主人、`inbox.*` 只给本人、个人待办只给主人）。被移出项目的成员立刻收不到该项目的任何事件。可选 `types=a.b,c.d` 只返回这些类型；传 `beforeSeq` 时返回其之前最新的 `limit` 条（仍按 seq 升序），响应头 `X-Prev-Event-Seq` 为下一页的 `beforeSeq`，`0` 表示已到最早（动态面板“加载更早”）。
 - **本地调试**：`REALTIME_DEV_ANON=true`（仅非生产）时，只有没有 Cookie 的 `/ws` 握手以匿名访客放行；匿名访客看不到个人线程、个人待办和收件箱事件。REST 与 `/collab` 不受这个开关影响，未登录一律 401。带了有效 Cookie 的连接照常按成员身份过滤。
 - **消息频道分页**：`GET P/timeline` 和 `GET P/threads/:threadId/messages` 的 `MessageListQuery` 可带 `channel=all|agent|team`，默认 `all`；`agent` 仅返回 `agentVisible=true`，`team` 仅返回 `agentVisible=false`。先筛频道再按 `order`、`cursor`、`limit` 分页；权限与原接口相同，无效频道返回 422。
 - **个人会话首轮设置**：`POST P/threads` 可同时传 `model`、`effort`、`profile`（字段校验与 `SessionSettingsInput` 一致）。模型须是本项目启用的完整模型 id；显式选择的强度优先于 profile 建议强度，之后使用系统默认强度，并按模型支持的档位适配。`null` 模型回到项目默认，`null` 强度保留 profile / 默认回退。配置无效返回 422，且不创建线程；设置在首轮唤醒前写入会话。
@@ -1232,25 +1274,27 @@ B 为个人 `/library/papers/:paperId/annotations` 或项目 `P/library/papers/:
 
 契约在 `@srh/shared` 的 `feedback.ts`。工单编号对外显示为 `YX-<no>`（`ticketCode` / `parseTicketCode`），路径里的 `:no` 接受 `12` 或 `YX-12`。以下路由全部只认网页会话：已在接入目录逐条登记为 `interactive`（`catalog-feedback-interactive.ts`），API 令牌调用返回 403。`/admin/*`、更新日志写操作只限管理员（`users.is_admin`），其他人 403。
 
-| 方法           | 路径                                         | 请求 → 响应                                                                                                                  |
-| -------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| POST           | `/feedback/tickets`                          | `CreateTicketInput`（JSON 或 multipart：截图字段 `files` ≤5×8MB，日志字段 `logs` ≤3×1MB 纯文本）→ 201 `TicketDetail`         |
-| GET            | `/feedback/tickets`                          | `TicketListQuery`（`scope=mine\|waiting\|all`、status、kind、roadmap、q、assignee、`sort=recent\|votes`）→ `TicketSummary[]` |
-| GET / PATCH    | `/feedback/tickets/:no`                      | `TicketDetail` / `UpdateTicketInput` → `TicketDetail`；提交人只能 `{status:'closed'}`，其余字段限管理员                      |
-| POST           | `/feedback/tickets/:no/messages`             | `CreateTicketMessageInput`（JSON 或 multipart，可带 `files`）→ 201 `TicketDetail`                                            |
-| POST           | `/feedback/tickets/:no/read`                 | 标记已读 → `{ ok: true }`                                                                                                    |
-| POST / DELETE  | `/feedback/tickets/:no/vote`                 | 建议 +1 / 取消 → `TicketVoteResponse { voteCount, voted }`                                                                   |
-| GET            | `/feedback/tickets/:no/attachments/:id`      | 附件下载；诊断日志只给提交人和管理员（其他人 403）                                                                           |
-| GET / POST     | `/changelog`                                 | 登录可读 `ChangelogEntry[]`（非管理员不含草稿） / 管理员 `CreateChangelogInput` → 201 `ChangelogEntry`                       |
-| PATCH / DELETE | `/changelog/:id`                             | 管理员 `UpdateChangelogInput`（`publish:true` 发布草稿）→ `ChangelogEntry` / 204                                             |
-| GET            | `/me/notifications`                          | `UserNotificationQuery` → `UserNotificationList { items, unread }`                                                           |
-| POST           | `/me/notifications/read`                     | `MarkNotificationsReadInput`（`ids` 或全部）→ `UserNotificationList`                                                         |
-| POST           | `/feedback/client-errors`                    | `ClientErrorInput` → 204；写入运维事件（source=web）                                                                         |
-| GET            | `/admin/overview`                            | `AdminOverview`（服务器、磁盘、数据库、模型、agent 24h/7d 统计、计数）                                                       |
-| GET / PATCH    | `/admin/users`、`/admin/users/:id`           | `AdminUserRow[]` / `AdminUpdateUserInput { isAdmin }` → `AdminUserRow`；撤销自己或 `ADMIN_EMAILS` 指定者 409                 |
-| GET            | `/admin/projects`                            | `AdminProjectRow[]`                                                                                                          |
-| GET / DELETE   | `/admin/ops-events`、`/admin/ops-events/:id` | `OpsEventListQuery` → `OpsEvent[]` / 204                                                                                     |
-| POST           | `/admin/ops-events/:id/ticket`               | 转成工单（source=ops）→ 201 `TicketDetail`；已转过 409（`details.ticketNo`）                                                 |
+| 方法           | 路径                                         | 请求 → 响应                                                                                                                                             |
+| -------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST           | `/feedback/tickets`                          | `CreateTicketInput`（JSON 或 multipart：截图字段 `files` ≤5×8MB，日志字段 `logs` ≤3×1MB 纯文本）→ 201 `TicketDetail`                                    |
+| GET            | `/feedback/tickets`                          | `TicketListQuery`（`scope=mine\|waiting\|all`、status、kind、roadmap、q、assignee、`sort=recent\|votes`）→ `TicketSummary[]`                            |
+| GET / PATCH    | `/feedback/tickets/:no`                      | `TicketDetail` / `UpdateTicketInput` → `TicketDetail`；提交人只能 `{status:'closed'}`，其余字段限管理员                                                 |
+| POST           | `/feedback/tickets/:no/messages`             | `CreateTicketMessageInput`（JSON 或 multipart，可带 `files`）→ 201 `TicketDetail`                                                                       |
+| POST           | `/feedback/tickets/:no/read`                 | 标记已读 → `{ ok: true }`                                                                                                                               |
+| POST / DELETE  | `/feedback/tickets/:no/vote`                 | 建议 +1 / 取消 → `TicketVoteResponse { voteCount, voted }`                                                                                              |
+| GET            | `/feedback/tickets/:no/attachments/:id`      | 附件下载；诊断日志只给提交人和管理员（其他人 403）                                                                                                      |
+| GET / POST     | `/changelog`                                 | 登录可读 `ChangelogEntry[]`（非管理员不含草稿） / 管理员 `CreateChangelogInput` → 201 `ChangelogEntry`                                                  |
+| PATCH / DELETE | `/changelog/:id`                             | 管理员 `UpdateChangelogInput`（`publish:true` 发布草稿）→ `ChangelogEntry` / 204                                                                        |
+| GET            | `/public/changelog`                          | **免登录**：已发布条目 `PublicChangelogEntry[] { id, version, title, body, tags, publishedAt, updatedAt }`，新到旧；`Cache-Control: public, max-age=15` |
+| GET            | `/public/changelog/stream`                   | **免登录** SSE：`event: ready`、写操作后 `event: changed`（`data: {kind,id}`），25s 心跳；同时最多 500 条连接，满了 503 + `Retry-After`                 |
+| GET            | `/me/notifications`                          | `UserNotificationQuery` → `UserNotificationList { items, unread }`                                                                                      |
+| POST           | `/me/notifications/read`                     | `MarkNotificationsReadInput`（`ids` 或全部）→ `UserNotificationList`                                                                                    |
+| POST           | `/feedback/client-errors`                    | `ClientErrorInput` → 204；写入运维事件（source=web）                                                                                                    |
+| GET            | `/admin/overview`                            | `AdminOverview`（服务器、磁盘、数据库、模型、agent 24h/7d 统计、计数）                                                                                  |
+| GET / PATCH    | `/admin/users`、`/admin/users/:id`           | `AdminUserRow[]` / `AdminUpdateUserInput { isAdmin }` → `AdminUserRow`；撤销自己或 `ADMIN_EMAILS` 指定者 409                                            |
+| GET            | `/admin/projects`                            | `AdminProjectRow[]`                                                                                                                                     |
+| GET / DELETE   | `/admin/ops-events`、`/admin/ops-events/:id` | `OpsEventListQuery` → `OpsEvent[]` / 204                                                                                                                |
+| POST           | `/admin/ops-events/:id/ticket`               | 转成工单（source=ops）→ 201 `TicketDetail`；已转过 409（`details.ticketNo`）                                                                            |
 
 - **可见性**：管理员看全部；普通用户看自己提交的工单和所有「建议」（idea 公开、可投票）。诊断上下文与日志只给提交人和管理员，其他人只拿到 `hiddenLogCount`。对话只有提交人与管理员能发，管理员一方统一显示为「研协支持」。
 - **状态**：`open / doing / done / closed`；`scope=waiting` = 对方最后发言、等我回复。提交人在 done / closed 工单上回复会重开为 open。建议的路线图 `planned / building / shipped` 由管理员设置。
@@ -1283,3 +1327,223 @@ B 为个人 `/library/papers/:paperId/annotations` 或项目 `P/library/papers/:
 - **验签**：`X-Kyren-Signature = 'sha256=' + hex(HMAC-SHA256(KYREN_WEBHOOK_SECRET, `${X-Kyren-Timestamp}.${rawBody}`))`，时间戳毫秒、偏差 > 5 分钟拒绝，原始请求体定长比较。
 - **入账**：只处理 `order.paid`（以及 `order.refunded`、`order.closed`），按 `data.metadata.ref` 找订单；订单状态 created、金额（整数分）、币种、`product_id` 全部一致才在一个事务里置 paid 并入账，否则记 `review_note` 留人工复核。事件 id 去重（`kyren_events`），业务写入完成后才回 2xx。绝不凭成功页 URL 本身入账。
 - **退款**：按退款金额占原价比例扣回积分（向上取整），流水 ref `refund:<refund_id>`，余额可以为负。
+
+#### 2.24.1 团队积分与个人积分（2026-11-06）
+
+两个钱包：个人积分（`credit_balances`，按用户）和团队积分（`project_credit_balances`，按项目）。流水加 `wallet`（`personal` | `team`）与 `turnRef`；团队流水的 `userId` 记付款 / 使用的成员，`projectId` 必填。
+
+| 方法 | 路径                                        | 请求 → 响应                                                                                                                                                                  |
+| ---- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET  | `/billing/me`                               | 追加 `teams: TeamWalletSummary[]`（我所在、未归档，且团队余额不为 0、给我设了上限或我可管理的项目：`{ projectId, projectName, canManage, balance, monthUsed, monthlyCap }`） |
+| POST | `/billing/topup`                            | `TopupInput` 追加 `wallet?`（默认 `personal`）、`projectId?`；`wallet:'team'` 必须带 `projectId` 且有 manage 权限（否则 422 / 403）                                          |
+| GET  | `/billing/projects/:id`                     | `ProjectBillingView { …TeamWalletSummary, enabled, exempt, personalBalance, source, members }`；`source` 为这次会扣的钱包；`members` 只给可管理者（其余 null）               |
+| POST | `/billing/projects/:id/transfer`            | 可管理者 `CreditTransferInput { credits }` → `{ personalBalance, teamBalance }`；个人不够 402 `insufficient_credits`，非正整数 422，非成员 404，无 manage 403                |
+| PUT  | `/billing/projects/:id/members/:userId/cap` | 可管理者 `MemberCapInput { monthlyCap: number \| null }`；null = 不限                                                                                                        |
+| GET  | `/billing/projects/:id/turns?ids=a,b`       | `TurnCredits[] { turnId, credits, inputTokens, outputTokens }`（一轮内所有 usage 流水按 `turn_ref` 求和；最多 100 个 id）                                                    |
+
+- **赠送**：`BILLING_SIGNUP_CREDITS` 默认改为 2800（约 ¥20）。已按旧值领过的账号首次读余额时一次性补足差额，流水 ref `signup-topup:<userId>`、kind `signup`，幂等。
+- **扣哪个钱包**：项目内的调用先扣团队积分——团队余额 > 0 且该成员本月团队用量未到月上限；否则扣个人积分。个人库、个人会话始终扣个人积分。后台任务先扣团队，再扣项目创建者个人。管理员免扣费、项目自配 provider 不收费，规则不变。
+- **月上限**：按 (项目, 成员) 设置，月份按 UTC；本月用量 = 本月该成员团队 usage 流水之和。没有设置 = 不限。
+- **转入**：个人 → 团队一个事务两条流水，kind `transfer`，ref `transfer:<id>:out` / `transfer:<id>:in`。
+- **团队充值**：`pay_orders` 追加 `wallet`、`project_id`，入账时进对应钱包；项目已删除时进付款人个人积分。团队退款可以把团队余额扣成负数。
+
+#### 2.24.2 课题用量（2026-11-24）
+
+| 方法 | 路径                                   | 请求 → 响应                                                                                                                                                                |
+| ---- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET  | `P/usage?range=7d\|30d\|all&tz=<分钟>` | 成员（含访客）可看。`ProjectUsageQuery { range = 30d, tz = 0 }` → `ProjectUsage`；`range` 非法 422，非成员 404。`tz` 为本地相对 UTC 的分钟数（东八区 480），只影响按天分桶 |
+
+`ProjectUsage { projectId, range, since, generatedAt, billingEnabled, membersDetailed, totals, models, threads, members, days }`，类型在 `@srh/shared` 的 `billing.ts`。每组数字都是 `UsageAmounts { input, output, cached, tokens, hitRate, credits, requests }`：`tokens = input + output`，`cached` 是 `input` 里命中上游缓存的部分，`hitRate = cached / 已知缓存情况的 input`（没有可算数据时 `null`），`credits` 为消耗的积分（计费关闭、管理员免扣时为 0）。
+
+- **totals**：再加 `threads`（有用量的项目线程数）、`coordinatorShare`（协调者占总 tokens，0–1 或 `null`）、`creditsTeam` / `creditsPersonal`（团队钱包 vs 个人钱包付的积分）。
+- **threads**：`UsageThreadRow { key, kind, threadId, title, note, model, lastActiveAt, sessions, share, …UsageAmounts }`，按 tokens 倒序。`kind`：`coordinator`（始终有一行）/ `thread`（项目线程，`threadId`、`title` 可点进线程）/ `personal`（本人的个人会话合并成一行，`title` 为 null，`sessions` 为会话数）/ `other`（不属于会话的调用，按 `note` 分行：`library`、`docs-ai`、`research`、`report`、`vision`、`translation`、`agent`（已删除会话）等）。`share` 占总 tokens 的比例。
+- **models**：`UsageModelRow { model, share, …UsageAmounts }`，`model` 为 `<provider>/<model>`，只按记账流水算。
+- **members**：`UsageMemberRow { userId, name, avatarColor, avatarUrl, isMe, members, creditsTeam, creditsPersonal, share, …UsageAmounts }`，即「谁的请求花了多少」（付款成员 = 流水 `user_id`）。可管理者（owner / advisor，`membersDetailed: true`）看到每个人；其他成员只看到自己 + 一行 `userId: null` 的「其他成员」合并行（`members` 为人数），与 `/billing/projects/:id` 的成员明细权限一致。`share` 有积分时按积分，否则按 tokens。
+- **days**：`UsageDay { date, tokens, credits }`，本地日期；7d / 30d 各 7 / 30 天，all 从第一条流水起、至少 7 天、最多 90 天。
+
+数据与归属：
+
+- 流水（`credit_ledger`，kind `usage`）追加 `session_id`（发起调用的 agent 会话，无外键）、`cached_tokens`、`scope`（`project` | `personal`；个人会话、个人库等为 personal）。agent 一轮的计费上下文带 `sessionId`。
+- 旧流水没有 `session_id`：按 `turn_ref` → `agent_steps.turn_id`（再退到 `agent_wakeups.consumed_turn_id`）找回会话；旧流水 `cached_tokens` 为空，不参与命中率。推断不到会话的 agent 调用（会话已删除，只有个人会话能删）：`scope = project` 归 `other/agent`，否则算作付款人的个人会话。其余非会话调用归「其他」。
+- **隐私**：个人会话（`threads.kind = personal`）的用量只出现在主人自己的视图里，合并为一行、不返回标题或内容；别人的个人会话和别人 `scope = personal` 的调用不出现、也不计入总数、模型、成员与走势。因此不同成员看到的总数可能不同。
+- **all 范围**：会话的 token 取 `agent_sessions.token_usage` 与该会话流水之和的较大者（`token_usage` 是会话完整累计，含项目自配模型等不记账的调用）；积分、模型、成员、走势仍只按流水。7d / 30d 只按流水。项目自配 provider 不记账，所以不出现在 7d / 30d 里。
+
+### 2.25 混合 AI：本机模型 + 云端（`modules/hybrid`，2026-11-07，ARCHITECTURE.md §7.7）
+
+| 方法 | 路径                       | 说明                                                                                                                                                                                                                  |
+| ---- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET  | `/hybrid/status?refresh=1` | `HybridStatus`：本机端（地址、模型、设备、在线、延迟）、云端模型、隐私护栏开关、各任务分流规则与次数、汇总（本地占比、回退、脱敏数、本地 tokens/s、省下的云端费用）、最近 50 次调用。`refresh=1` 立即重新探活。需登录 |
+| POST | `/hybrid/redact-preview`   | `{ text }`（≤ 20000 字）→ `HybridRedactPreview { redacted, items[{placeholder, original, kind}], usedLocalModel }`：看云端实际会收到什么。识别只在本机完成。需登录                                                    |
+
+- **文档内嵌 AI**（§2.7 `POST /projects/:id/docs/:docId/ai`）新增可选字段 `privacy: 'auto' | 'local_only'`；`local_only` 时本机不可用直接返回 503，不回退云端。响应头 `x-srh-ai-route: local|cloud`、`x-srh-ai-fallback: 1`（本该走本机但回退了云端）、`x-srh-ai-redacted: <n>`（发往云端前脱敏的片段数）。
+- 本机调用不计费，`usage` 流水不记。
+
+### 2.26 整篇 PDF 保版式翻译（`modules/pdf-translate`，2026-11-07，ARCHITECTURE.md §7.8）
+
+`P` = `/library`（个人文献库）或 `/projects/:projectId/library`（项目文献库）。服务端未配置 `PDF_TRANSLATE_URL` 时以下路由都返回 404；`GET /hybrid/status` 的 `pdfTranslate` 字段告诉前端功能是否开启。
+
+| 方法 | 路径                                                              | 说明                                                                                                                                                                                                                                       |
+| ---- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST | `P/papers/:paperId/pdf-translate`                                 | `PdfTranslateInput { pages?: "1-4,7", mode?: 'both'\|'mono'\|'dual' = 'both', localOnly?: false }` → `PdfTranslateJob`。立即返回，后台翻译；同一 PDF + 同样参数直接返回已缓存结果（`cached: true`）。项目访客 403，论文没有 PDF 404        |
+| GET  | `P/papers/:paperId/pdf-translate`                                 | 最近一次任务 `PdfTranslateJob { status: idle\|queued\|running\|done\|failed, progress 0–100, stage, error, target: local\|cloud\|null, fallback, cached, pages, mode, files[], startedAt, finishedAt }`。需查看权限，前端进行中每 2 秒轮询 |
+| GET  | `P/papers/:paperId/pdf-translate/file?kind=mono\|dual&download=1` | 译文 PDF 流（`mono` 仅译文、`dual` 双语对照）；`download=1` 时 `Content-Disposition: attachment`。还没有译文 404                                                                                                                           |
+
+- `localOnly: true` 时本机模型不可用，任务以 `failed` 结束、`error` 说明原因，内容不发往云端；否则本机失败会整篇改用云端，`fallback: true`。
+- 本机翻译不计费。
+
+### 2.27 项目待办账本（B · `modules/project-todos`，2026-11-24）
+
+待办是成员被欠下的结果，不是进度清单：线程的进度清单（`update_status`）规划手头的工作，待办一直留到成员拿到结果。账本存在对话之外，线程 agent 每轮的会话上下文都带着本线程的待办（未完成的全部、最近完成的 5 条），协调者带着整个项目的，所以上下文压缩后也不会丢。与 §2.8 已下线的 `P/todos` 无关。
+
+| 方法   | 路径                      | 权限  | 请求                                                                                       | 响应 / 说明                                                                                                                                                           |
+| ------ | ------------------------- | ----- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `P/project-todos`         | view  | `?threadId=<thr_…\|none>&status=all\|open\|done`（`open` = open/doing/blocked）            | `ProjectTodo[]`，按创建时间正序                                                                                                                                       |
+| POST   | `P/project-todos`         | write | `ProjectTodoCreateInput { text ≤ 300, threadId?, note? }`                                  | `201 ProjectTodo`（`requestedBy` = 操作者）；同一线程已有同样文字的未完成待办时返回 `200` 和那一条；线程须是本项目的项目线程，否则 404；未完成的最多 300 条，超出 422 |
+| PATCH  | `P/project-todos/:todoId` | write | `ProjectTodoUpdateInput { status?, text?, note?, evidence? }`（`""` 清空 note / evidence） | `ProjectTodo`；改成 `done` 必须有完成依据（本次或原有），否则 422；进入 `done` 写 `doneAt`，离开清空；没有变化不发事件                                                |
+| DELETE | `P/project-todos/:todoId` | write | —                                                                                          | 204；只有成员能删（agent 没有删除工具）                                                                                                                               |
+
+- `ProjectTodo { id, projectId, threadId, text, status: open\|doing\|blocked\|done\|dropped, note, evidence, requestedBy, createdBy: ActorRef, auto, messageId, createdAt, updatedAt, doneAt }`。线程删除时连同它的待办一起删除。
+- 事件 `project_todo.created` / `project_todo.updated`（payload `ProjectTodo`）、`project_todo.deleted`（`{ id, threadId }`），`threadId` 为待办所属线程，按线程可见性推送。
+- agent 工具（协调者与线程 agent，个人会话没有）：`todo_list { status?, thread_id? }`、`todo_add { text, message_id?, thread_id?, status?, note? }`、`todo_update { id, status?, text?, note?, evidence?, thread_id? }`。`done` 必须带 `evidence`（成员拿到了什么），agent 改成 `dropped` 必须带 `note`（为什么不再欠）。线程 agent 只能改本线程和不属于线程的待办，`thread_id` 只给协调者（`"none"` = 整个项目）。
+- 协调者 `start_thread` 的锚点是成员消息或转发卡片时，以 `title` 自动记一条 `auto = true` 的待办（`messageId` = 锚点，`requestedBy` = 消息作者或转发人），返回里多一个 `todo_id`；同一锚点重复调用（`already_running`）不再记。
+
+### 2.28 算力网络：算力节点与调度（`modules/compute`，2026-11-25，docs/compute.md）
+
+服务端 `COMPUTE_NODES_ENABLED=false`（默认）时以下路由全部 404，混合 AI 行为不变。全部只给网页会话用（API 令牌 403，见 `catalog-compute-interactive.ts`）。完整说明、节点协议与调度规则见 [docs/compute.md](docs/compute.md)。
+
+| 方法   | 路径                          | 说明                                                                                                                                             |
+| ------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/compute/nodes`              | `{ nodes: ComputeNode[], enabled: true }`：本人的 + 所在课题共享的节点；配置了本机模型时第一项是内置节点 `env-local`                             |
+| POST   | `/compute/nodes`              | `ComputeNodeCreateInput { name, projectId?, tier? }` → `201 ComputeNodeCreated { node, token, installCommand, installCommands }`，令牌只返回一次 |
+| DELETE | `/compute/nodes/:id`          | 吊销令牌并断开 → `{ ok: true }`；只有创建者能删，`env-local` 400                                                                                 |
+| GET    | `/compute/node.mjs`           | 节点程序文件（公开代码），供安装命令下载                                                                                                         |
+| GET    | `/compute/decisions?limit=50` | `{ decisions: ComputeDecision[] }`，新的在前，≤ 500，进程内                                                                                      |
+| GET    | `/compute/policy`             | `{ policy: ComputePolicyView }`                                                                                                                  |
+| PUT    | `/compute/policy`             | `{ preferLocal, allowCloudFallback, maxCloudSpendPerDay? }` → `{ policy }`，按用户持久化（`compute_policies`）                                   |
+| GET    | `/compute/jobs`               | `{ jobs: ComputeJob[] }`                                                                                                                         |
+| POST   | `/compute/jobs`               | `ComputeJobCreateInput { nodeId?, template, params }` → `201 { job }`；模板 / 参数不在节点声明的白名单 422，节点离线 409                         |
+| GET    | `/compute/jobs/:id`           | `{ job, log: string }`                                                                                                                           |
+| POST   | `/compute/jobs/:id/cancel`    | `{ job }`                                                                                                                                        |
+| GET    | `/compute/ws`                 | 节点 WebSocket，`Authorization: Bearer <节点令牌>`，协议 v1（docs/compute.md §2）                                                                |
+
+- `HybridCall` 追加可选字段 `via`：经算力节点中继的本地调用为节点名。
+- 新表 `compute_nodes`（令牌只存 sha256，吊销写 `revoked_at`）、`compute_policies`（迁移 0034）。
+
+### 2.29 研究成果（B · `modules/results`，2026-11-25）
+
+课题组把自己真实跑出来的结果发布成成果卡：任务名、原始指令、主图、论文式图注、运行信息、方法依据、附件。发布时主图、附件和方法依据引用的文件逐个复制成快照（`<STORAGE_DIR>/.research-results/<projectId>/<resultId>/<index>`），记下 SHA-256；之后原文件改动、删除都不影响卡片，读快照时重新校验，对不上 409。快照发布后不能替换。没有自动审核，成员手动标「已核对」。卡片版式参考 tsingyuai/scientify（MIT）。
+
+| 方法   | 路径                                 | 权限                    | 请求                                                                                                                                                                                           | 响应 / 说明                                                                                                                                                                                              |
+| ------ | ------------------------------------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `P/results`                          | view                    | `ResultListQuery ?cursor&limit(1–100，默认 50)`                                                                                                                                                | `Page<ResearchResult>`，新到旧                                                                                                                                                                           |
+| POST   | `P/results`                          | write                   | `ResultCreateInput { title ≤ 80, prompt ≤ 1000, caption ≤ 1000, figure?, attachments[] ≤ 10, meta, method, source { kind, id? } }`；文件引用 `{ fileId \| path \| artifactId, label? }` 三选一 | `201 ResearchResult`；文件不存在 404，主图不是 PNG/JPEG/WebP/GIF 422，单个 > 20 MB、合计 > 60 MB 或固定文件超过 20 个 400；只能引用课题共享文件和本课题研究空间产物；失败时不留快照；发 `result.created` |
+| GET    | `P/results/:resultId`                | view                    | —                                                                                                                                                                                              | `ResearchResult`                                                                                                                                                                                         |
+| PATCH  | `P/results/:resultId`                | write                   | `ResultUpdateInput { baseVersion, title?, prompt?, caption?, meta? }`（至少一项）                                                                                                              | `ResearchResult`；版本不符 409（`details.current`）；内容变化时清空 `checked`、换 `contentHash`；没有变化不发事件                                                                                        |
+| POST   | `P/results/:resultId/check`          | write                   | `ResultCheckInput { checked }`                                                                                                                                                                 | `ResearchResult`；`checked = { by, at }` 或 `null`                                                                                                                                                       |
+| POST   | `P/results/:resultId/visibility`     | manage                  | `ResultVisibilityInput { visibility: project\|public }`                                                                                                                                        | `ResearchResult`；首次公开生成 `publicSlug`，改回课题内后保留，再公开沿用                                                                                                                                |
+| DELETE | `P/results/:resultId`                | write + 发布人或 manage | —                                                                                                                                                                                              | 204；快照一并删除；发 `result.deleted`                                                                                                                                                                   |
+| GET    | `P/results/:resultId/files/:index`   | view                    | `?download=1`                                                                                                                                                                                  | 快照字节；PNG/JPEG/WebP/GIF、PDF、文本内联，其余（含 SVG）按附件下载；`nosniff`、`CSP sandbox`、`ETag = sha256`                                                                                          |
+| GET    | `/public/results`                    | 免登录                  | —                                                                                                                                                                                              | `PublicResult[]`：公开且上了精选的，新到旧最多 12 条；`Cache-Control: public, max-age=60`；官网「真实成果」用                                                                                            |
+| GET    | `/public/results/:slug`              | 免登录                  | —                                                                                                                                                                                              | `PublicResult`；未公开、不存在或课题已归档 404                                                                                                                                                           |
+| GET    | `/public/results/:slug/files/:index` | 免登录                  | `?download=1`                                                                                                                                                                                  | 快照字节，`Cache-Control: public, max-age=300`                                                                                                                                                           |
+| PUT    | `/admin/results/:slug/featured`      | 平台管理员              | `ResultFeaturedInput { featured }`                                                                                                                                                             | `PublicResult`；只对公开的成果生效，否则 404                                                                                                                                                             |
+
+- `ResearchResult { id(res_…), projectId, title, prompt, caption, meta { software?, scale?, duration?, keyNumbers? }, method { baseModel?\|methodSource?\|paramSource?\|rationale?\|values?\|convergence?: { text, attachment: index\|null } }, figure: index\|null, attachments: ResultAttachment[], source { kind: thread\|timeline\|research\|file\|manual, id, title }, checked, visibility, publicSlug, featured, contentHash, version, createdBy, ownerUserId, createdAt, updatedAt }`；`ResultAttachment { index, name, label, mime, size, sha256, role: figure\|method\|file, origin }`。来源线程是个人会话时不写标题。
+- `PublicResult` 只含 `slug, title, prompt, caption, meta, method, figure, attachments（origin 置空）, contentHash, featured, projectName, checked: boolean, publishedAt`：不含成员账号、项目 id、来源和文件在课题里的路径。
+- 事件 `result.created` / `result.updated`（payload `ResearchResult`）、`result.deleted`（`{ id }`）。
+- 免登录与精选开关（`/public/results*`、`/admin/results/:slug/featured`）只给网页用，不开放给令牌（`catalog-results-interactive.ts`）。
+- agent 工具 `publish_result`（协调者与线程 agent，个人会话没有）：`{ title, prompt, caption, figure?, attachments?[{ file, label? }], software?, scale?, duration?, key_numbers?, method?{ base_model…convergence: { text?, file? } } }`，文件写路径、`fil_…` 或 `rart_…`。只在成员明确要求时调用；不是成员发起的一轮拒绝；`ownerUserId` = 请求人，线程里发布时 `source = thread`。返回 `{ result_id, link, files[], note }`。
+
+## 从材料开始的会话与交接
+
+- 时间线、线程消息与个人会话首轮接受空正文及最多 20 个附件。正文和附件至少提供一项。`POST /projects/:projectId/files?attachment=personal|project` 使用原 multipart 格式，返回带 `visibility` 的文件。每次创建固定副本。个人附件仅该项目内的所有者及其个人助手可读，课题列表和公开消息只接受课题文件。
+- `POST /projects/:projectId/threads/:threadId/forward` 接受 `{note?, requestId?, selection: {messageId, text, fileIds?, outputIds?}}`。text 是该消息的连续原文，可以只选附件或成果链接。outputIds 可选该消息已有的外部网址、课题文档、组会稿及研究记录。链接沿用目标权限。只发送附言的旧客户端只发布附言。权限校验通过后创建新时间线消息和所选文件的项目副本，同一次操作重试返回原消息。课题成员可打开 `/p/:projectId#消息ID`。个人会话返回最近分享的 `lastForwardMessageId`。
+- 课题创建与 `GET /projects/:projectId/boards` 只返回已有状态。需要排期时通过创建看板或建卡接口明确启用。
+
+以下路径以 `/api/v1/projects/:projectId` 为前缀。
+
+| 操作                                  | 请求与结果                                                                                                                                                                                                             |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /threads`                       | 个人首轮消息可带 `fileIds` 和 `requestId`。创建会话、消息、附件引用一起提交。同一成员重试相同请求会拿到原会话。                                                                                                        |
+| `POST /files/:fileId/attachment`      | `{scope: "personal" 或 "project"}` 将选中的课题文件固定为聊天附件，返回 `201` 和带可见范围的文件。已有固定课题副本可以复用。                                                                                           |
+| `POST /messages/:messageId/follow-up` | `{assigneeId?}` 返回 `201 Todo`。省略或填自己得到个人提醒。请其他课题成员跟进时要有权分享原消息。同一来源的个人提醒或同一来源指派给同一成员的请求重试会返回已有事项。                                                  |
+| `GET /threads/:threadId`              | `recentDeliveries` 按时间返回最近两次带产出的交付，包含 `messageId`、摘要、输出引用和时间。新交付的 `sources.requests` 和 `sources.files` 可定位当轮的成员原话、固定输入和所引用的代码。完整历史仍在该线程消息列表里。 |
+| `POST /reviews`                       | 文档确认可带 `versionId`，服务端校验所属课题、文档与版本，审阅快照固定到所选版本。可带 `threadId` 将正式结论带回相关线程。                                                                                             |
+| `GET /reports/materials?q=`           | 返回可取材的课题文件、文档和讨论，包含 `kind`、`id`、`title`、`href`、`revision`。成员专用讨论仅在网页登录会话内可选。                                                                                                 |
+| `POST /reports`                       | `materials?: {kind: "file" 或 "document" 或 "message", id}[]`，一次可选 1–20 项。按材料整理的汇报会关联一份可继续编辑和导出的团队文档，`stats.materials` 保留取材引用。`generate: false` 使用带出处的草稿。            |
+| `POST /reports/:reportId/todos`       | 单条跟进可带 `items[].entryKey`。同一条计划重复提交返回已建事项。                                                                                                                                                      |
+
+## 模拟出版（2026-11-19）
+
+所有路径以 `/api/v1/publishing` 开头。刊会规则、阶段、稿件和公开文章类型见 `packages/shared/src/publishing.ts`。公开目录和作品可匿名读取。私有入口使用网页登录会话，只授予本稿署名作者和已通过邀请绑定账号的合作者权限。 首次正式送审通过时签发刊会年度流水号 `manuscriptNumber`（如 `FF-2026-0001`），单稿、作者列表、回执及公开目录使用同一稿号；草稿尚无稿号，稳定资源地址继续使用 `id`。编辑初筛也可返回转刊建议，稿件阶段为 `transfer_offered`，来信的 `suggestedVenue` 指定接收本稿语言的另一刊会，作者可据此自行开启新稿。上传正文原件时，预检和正式冻结同时核对 PDF 文字层、匿名与正文版本的一致性。
+
+| 路径                                                                                                                | 用途                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /submissions?projectId=…&venue=…`                                                                              | 返回当前作者或已绑定合著者有权访问的稿件。跨刊仅列已正式提交的稿件，指定刊会时还可恢复已有正文或实质提案的投稿。                                                                                                            |
+| `GET /submissions/:id`                                                                                              | 返回草稿、冻结版本、署名、逐席报告、信件、个人邮箱的投递状态与下次处理时间。                                                                                                                                                |
+| `PUT /submissions/:id/draft`、`PUT /submissions/:id/authors`                                                        | 提交 `{baseVersion, draft}` 或 `{baseVersion, authors}`。署名数组顺序即刊发顺序。并发写入过期返回 409。                                                                                                                     |
+| `POST /invitations/:token/accept`                                                                                   | 一次性合著邀请与当前登录邮箱绑定。邀请有效期七天。                                                                                                                                                                          |
+| `POST /submissions/:id/preflight`                                                                                   | 返回可定位的格式、署名及引文问题。Crossref 著录匹配和来源摘录支持程度分别展示。                                                                                                                                             |
+| `POST /submissions/:id/pdf`、`POST /submissions/:id/assets?baseVersion=N&slot=main`                                 | multipart 上传。前者从 PDF 导入文字，后者保存原件。`slot` 也可指定已保存附件的零起始序号。单件上限 12 MiB。                                                                                                                 |
+| `GET /submissions/:id/assets/:assetId`                                                                              | 下载当前稿或冻结版本的原件。                                                                                                                                                                                                |
+| `POST /submissions/:id/actions`                                                                                     | `{baseVersion, action, text?, newEvidence?}`。支持摘要登记、名单调整与确认、送审、答辩或修回、滚动评审承诺、生成校样、全员确认、发布、撤下及重投。无权操作返回 403，当前阶段不可操作返回 409，预检错误返回 422 和定位信息。 |
+| `POST /submissions/:id/assist`                                                                                      | 用 `{question}` 请求材料整理与提纲。启用联网且作者要求检索时查询文献。                                                                                                                                                      |
+| `POST /submissions/:id/letters/:entryId/translate`、`POST /submissions/:id/reviews/:entryId/translate`              | `{language: "zh" 或 "en"}` 返回辅助译文。评审报告使用列表中的零起始序号。                                                                                                                                                   |
+| `GET /venues/:venue/articles`、`GET /venues/:venue/articles/:id`、`GET /venues/:venue/articles/:id/assets/:assetId` | 已发表目录、公开终稿及获准公开的原件。撤下后返回 404。                                                                                                                                                                      |
+
+### 独立刊会投稿规则（2026-11-20）
+
+隔墙有声（`wall-acoustics`）、有卷为凭（`archival-evidence`）、Subject to Recall（`subject-to-recall`）、The Spare Comma（`spare-comma`）、Token Gesture（`token-gesture`）和街谈巷史（`street-history`）使用独立的刊会标识、稿号和投稿规则。旧稿件的刊名、版本、已发表作品地址和原投稿流程继续按原合同读取。
+
+- 新投稿从 `POST /venues/:venue/intake` 交入原件、授权来源文档或符合稿型的提案。旧 `POST /submissions` 和 `POST /venues/:venue/submissions` 对帐号返回 422，附刊会投稿页与 `intake` 端点。
+- 首次交材料使用 multipart 的 `metadata`（JSON）和 `file`（主稿原件），或发送 JSON 导入可编辑课题文档（`projectId`、`docId`）或提交公共史提案。元数据包含 `track` 及可选 `title`、`starting.{abstract,fields,anonymity,program,language}`。同一请求只接收一个主稿来源。后台接收首份材料后返回 201；相同作者在相同刊会重复发送带同一 `Idempotency-Key`（UUID）的同一材料返回 200 和原记录，改变载荷返回 409。收到首份材料后可在该刊会继续；正式提交时签发稿号、冻结作者核准的送审副本并投递回执。
+- `POST /submissions/:id/adopt-venue` 接收 `{baseVersion}`。旧刊会未送过审的草稿由投稿联系人显式采纳新刊规，保留原稿资源 ID、正文、署名与已有文件。进入过正式投稿流程的历史稿件继续用原规则。
+- `PUT /submissions/:id/draft` 的新刊规资料保存在 `draft.venueData`，包括 `track`、`anonymity`、刊会定义的 `fields` 及街谈巷史的 `program`。结构化字段、稿型、附件用途和批次日历来自 `packages/shared/src/publishing-venues.ts`。首次送审锁定稿型及匿名方式。预检和正式提交都检查相应字段、文件角色、作者名单与当前阶段，正式送审冻结作者核准的 PDF 和原件清单。
+- Subject to Recall 的 Registered Report 在阶段 `in_principle` 记录原则录用版本。联系人更新 Stage 2 成果、偏离与材料说明，用同一个 `submit` 操作在原稿号上送审。Stage 2 的审稿材料附带冻结的 Stage 1 协议。
+- Token Gesture 在当前批次截止前收全文，首投同时收摘要。作者确认的稿件锁定后，由三席独立评阅。 `official-comment` 接收 `{baseVersion, seat, text}`，只在该轮回复窗口内接受。综合评审后列出已评版本与改分历史。 `commit` 接收 `{baseVersion, reviewedVersion, batchId}`，只在同一批次的承诺窗口内提交当前已评版本，之后进入独立会方裁决。逾期可参加下一开放轮次，原稿号、材料与历史评阅继续保留。批次日历公布各窗口和预计最迟日期，外审、作者回应结束后的综合评审，以及承诺后的裁决通常各在约 24 小时后处理。
+- 街谈巷史收专题和个人海报。专题含组织者、主席和分报告发言人。程序委员评分和内部意见仅留在编辑记录中，作者收到决定和议程校样。会议和论坛确认后，`GET /venues/:venue/articles` 及作品详情通过 `program` 返回已公开的批次、日期、展示类型以及适用的议程字段。
+
+#### 投稿文件与作者核准
+
+以下路径以 `/api/v1/publishing` 为前缀。修改文件、生成及核准操作成功时返回更新后的稿件及 `revision`。并发提交旧的 `baseVersion` 返回 409。
+
+| 方法与路径                                         | 输入与结果                                                                                                                                      |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /venues/:venue/template?track=…`              | 公开下载当前稿型的 Word 模板或含 LaTeX 源文件的 ZIP。                                                                                           |
+| `POST /submissions/:id/files?role=…&baseVersion=N` | 单文件 multipart，每份上限 12 MiB。文件用途、格式与可交阶段来自本刊规。由作者操作。                                                             |
+| `PUT /submissions/:id/files`                       | `{baseVersion, entries:[{id,publish}]}`。按给定顺序保存已上传的文件，缺席项从工作稿移除。可公开的附件需逐项授权，署名页与授权凭据仅存于稿件内。 |
+| `GET /submissions/:id/files/:assetId`              | 仅稿件成员可读取当前或历史版本实际引用的文件。                                                                                                  |
+| `POST /submissions/:id/packet`                     | `{baseVersion}`，生成当前材料的送审 PDF 或校样，返回指纹、页数和文件。排版期间材料有改动时须重新生成。                                          |
+| `GET /submissions/:id/packet/:fingerprint`         | 在浏览器中打开该稿件当前或冻结的 PDF。                                                                                                          |
+| `POST /submissions/:id/packet/approve`             | `{baseVersion,fingerprint}`，由投稿联系人核准同一份 PDF。最终发表仍需全体署名作者逐人确认同版校样。                                             |
+
+旧建稿请求的 422 包含所选刊会的 `href` 和材料入口 `endpoint`。稿件保存刊规版本，每次正式提交一并写入冻结记录。已有的稿件、邀请、回信和引文链接继续按原稿号处理。
+
+## 学术检索漏斗卡与回复引用（feat/scholar-search，2026-11-25）
+
+不新增 REST 端点和事件；用已有的 `message.created` 与文献库导入。
+
+**检索漏斗卡**。agent 在线程或个人会话里调用 `paper_search` 后，服务器以该 agent 的身份写一条 `kind = 'widget'` 的消息：
+
+| 字段          | 内容                                                                                                                                                                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `body`        | 一行纯文本摘要「检索文献「…」：检索到 N 篇 → 去重后 M 篇 → 纳入 K 篇 → 已在文献库 J 篇」，给不渲染卡片的地方看                                                                                                                                                                                               |
+| `meta.widget` | `'scholar_funnel'`（`SCHOLAR_FUNNEL_WIDGET`）                                                                                                                                                                                                                                                                |
+| `meta.funnel` | `ScholarFunnel`（`packages/shared/src/scholar.ts`）：`queries`、`sources`（各源 `{ok:true,count}` 或 `{ok:false,error}`）、`filters`、`retrieved`、`unique`、`included`、`inLibrary`、`papers[]`（`title, authors, year, venue, doi, arxiv, url, oaPdf, citations, abstract, libraryPaperId`）、`searchedAt` |
+
+- `widget` 消息不唤醒任何 agent（`agents/runtime/router.ts`），不进外发通知（`modules/notify/pump.ts`），不能编辑。读取时用 `readScholarFunnel(meta)`，格式不对返回 null，前端退回显示 `body`。
+- 卡上「已入库」按当前文献库实时对照（小写 DOI、arXiv 号，`10.48550/arXiv.*` 视同 arXiv 号）；「加入」调用已有的 `POST P/library/papers`，参数依次取 `{arxiv}`、`{doi}`、`{url: oaPdf}`，PDF 下载与解析走文献库原有的多源流水线（§2 文献库）。访客（guest）只读。
+- 检索来源：OpenAlex、Crossref、arXiv（全进程串行，两次请求至少隔 3 秒，文献库取 arXiv 元数据共用同一个闸门）、Europe PMC。OpenAlex / Crossref / Europe PMC 带礼貌邮箱 `RESEARCH_CONTACT_EMAIL`，留空时用 `ops@thinkloft.io`。Semantic Scholar 的 API 许可限非商业用途，学术检索不再调用；`SEMANTIC_SCHOLAR_API_KEY` 不再读取。
+
+**回复引用**。agent 回复（`author.kind = 'agent'` 的 `text` 消息）里两种写法会渲染成编号引用 `[1] [2]`，悬停或点按弹出来源摘要，再跳到原处：
+
+| 写法                       | 来源与跳转                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `[citekey, p.4 ¶2]`        | 文献库段落（`parseCitationMarkers`）：摘要显示该段原文，跳到阅读页并定位到段落（`?seq=`） |
+| `[[简称]](#ppr_…)`         | 文献库论文：摘要显示标题、作者、摘要，跳到阅读页                                          |
+| `[[简称]](#fil_…)`         | 项目文件：显示文件名、路径、类型与大小，打开文件                                          |
+| `[[简称]](#msg_…/#dec_…)`  | 消息：显示作者与正文摘录；在当前页面就滚动并闪烁，否则经 `/p/:pid/go/:id` 跳转            |
+| `[[简称]](#doc_…/#thr_……)` | 站内对象：按 `internalHref` 打开                                                          |
+| `[[简称]](https://…)`      | 网页、DOI、arXiv：显示网址，新标签页打开                                                  |
+
+工具结果相应地带上现成写法 `cite`：`paper_search` 每条结果、`web_search` 每条结果、`fetch_url`、`list_files` / `read_file`、`fetch_timeline` / `fetch_thread` / `fetch_messages` 的每条消息。普通对象链接 `[标题](#thr_…)` 仍是链接，不编号；代码块里的内容不处理。

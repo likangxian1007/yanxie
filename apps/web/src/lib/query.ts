@@ -3,6 +3,7 @@ import { toast } from '@/components/ui/toast-store';
 import { tr } from '@/lib/i18n';
 import { ApiRequestError } from './api';
 import { withBase } from './base-path';
+import { collectAvatarsFrom } from './avatar';
 
 let lastCreditsToast = 0;
 
@@ -51,6 +52,8 @@ export function createQueryClient(): QueryClient {
 }
 
 export const queryClient = createQueryClient();
+// 成员与当前用户的头像收进全局索引，<Avatar userId> 用
+collectAvatarsFrom(queryClient);
 
 /** 查询键集中管理，避免各处拼字符串。 */
 export const queryKeys = {

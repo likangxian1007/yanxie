@@ -179,4 +179,33 @@ describe('SessionControls', () => {
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('跟随课题默认时显示标记与范围说明；单独选过时提供「回到课题默认」', () => {
+    const onReset = vi.fn();
+    const base = {
+      catalog: CATALOG,
+      profiles: [],
+      view: { model: MODEL, effort: 'high' as const, profile: null },
+      open: true,
+      onOpenChange: () => {},
+      focus: 'model' as const,
+      onSelectModel: () => {},
+      onSelectEffort: () => {},
+      onSelectProfile: () => {},
+      defaultModelName: 'Pro',
+      onResetModel: onReset,
+    };
+    const view = render(<SessionControls {...base} scope="coordinator" pinned={false} />);
+    expect(screen.getByText('协调者的模型，只影响协调者')).toBeInTheDocument();
+    expect(screen.getByText('课题默认')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /回到课题默认/ })).not.toBeInTheDocument();
+    view.rerender(<SessionControls {...base} scope="thread" pinned />);
+    expect(screen.getByText('只影响这个线程')).toBeInTheDocument();
+    expect(screen.queryByText('课题默认')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '回到课题默认（Pro）' }));
+    expect(onReset).toHaveBeenCalledTimes(1);
+    view.rerender(<SessionControls {...base} scope="personal" pinned={undefined} />);
+    expect(screen.queryByText('只影响这个线程')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /回到课题默认/ })).not.toBeInTheDocument();
+  });
 });

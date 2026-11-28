@@ -12,6 +12,8 @@ export const FEEDBACK_INTERACTIVE_ROUTES = new Set([
   'GET /feedback/tickets/:no',
   'GET /feedback/tickets/:no/attachments/:id',
   'GET /me/notifications',
+  'GET /public/changelog',
+  'GET /public/changelog/stream',
   'PATCH /admin/users/:id',
   'PATCH /changelog/:id',
   'PATCH /feedback/tickets/:no',

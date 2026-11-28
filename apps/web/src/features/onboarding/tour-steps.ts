@@ -17,15 +17,7 @@ export interface TargetSpec {
 }
 
 export type StepIcon =
-  | 'coordinator'
-  | 'threads'
-  | 'workspace'
-  | 'docs'
-  | 'reviews'
-  | 'reports'
-  | 'inbox'
-  | 'search'
-  | 'phone';
+  'coordinator' | 'threads' | 'workspace' | 'docs' | 'reports' | 'inbox' | 'search' | 'phone';
 
 export interface TourStep {
   id: string;
@@ -51,7 +43,7 @@ const nav = (to: string): TargetSpec => ({
   selector: `nav[aria-label="${tr('主导航')}"] a[href="${BASE}/p/{pid}${to ? `/${to}` : ''}"]`,
 });
 
-/** 手机底部标签栏（协作台 · 线程 · 待我处理 · 审阅 · 更多）；桌面上它是 display:none，自然跳过 */
+/** 手机底部标签栏（协作台 · 文档 · 待我处理 · 项目文献库 · 更多）；桌面上它是 display:none，自然跳过 */
 const tab = (to: string): TargetSpec => ({
   selector: `nav[aria-label="${tr('底部导航')}"] a[href="${BASE}/p/{pid}${to ? `/${to}` : ''}"]`,
 });
@@ -98,15 +90,15 @@ const MEMBER_STEPS: TourStep[] = [
     body: tr(
       '每个线程是一项具体工作。点进去能看到进度清单（✓ 已完成、✱ 进行中、○ 未开始），产出的文档、代码和图表也挂在这里。',
     ),
-    targets: [nav('threads'), tab('threads')],
+    targets: [nav('threads')],
     fallbacks: [MORE, MENU],
-    where: tabWhere(tr('线程')),
+    where: navWhere(tr('线程')),
   },
   {
     id: 'workspace',
     icon: 'workspace',
     title: tr('我的工作区：先自己想清楚'),
-    body: tr('只属于你的私人会话，别人看不到。适合查文献、试思路，想让团队接手时一键转给协调者。'),
+    body: tr('新建私人会话查文献或试思路。需要团队接手时，点「分享到协作台」并确认分享内容。'),
     targets: [nav('workspace')],
     fallbacks: [MORE, MENU],
     where: navWhere(tr('我的工作区')),
@@ -115,30 +107,17 @@ const MEMBER_STEPS: TourStep[] = [
     id: 'docs',
     icon: 'docs',
     title: tr('文档：多人实时一起写'),
-    body: tr(
-      '富文本、表格、幻灯片和 LaTeX 论文都在这里，成员和 agent 可以同时编辑。agent 改动前会先认领段落，和你撞车时会出冲突预警。',
-    ),
-    targets: [nav('docs')],
+    body: tr('新建协作文档、表格、幻灯片或 LaTeX 论文。在富文本中可选中文字添加评论。'),
+    targets: [nav('docs'), tab('docs')],
     fallbacks: [MORE, MENU],
-    where: navWhere(tr('文档')),
-  },
-  {
-    id: 'reviews',
-    icon: 'reviews',
-    title: tr('审阅：请人把关'),
-    body: tr(
-      '文档、研究空间或计划写好后点「请求审阅」。审阅人逐条评论，最后给 LGTM 或要求修改，结论会回到原来的线程。',
-    ),
-    targets: [nav('reviews'), tab('reviews')],
-    fallbacks: [MORE, MENU],
-    where: tabWhere(tr('审阅')),
+    where: tabWhere(tr('文档')),
   },
   {
     id: 'reports',
     icon: 'reports',
     title: tr('组会汇报：从上下文里生成'),
     body: tr(
-      '选一个时间段，协调者会把这期间的线程、研究空间、审阅和文档改动整理成汇报草稿，你改完就能讲。',
+      '选一个时间段，协调者会把这期间的线程、研究空间和文档改动整理成汇报草稿，你改完就能讲。',
     ),
     targets: [nav('reports')],
     fallbacks: [MORE, MENU],
@@ -148,9 +127,7 @@ const MEMBER_STEPS: TourStep[] = [
     id: 'inbox',
     icon: 'inbox',
     title: tr('待我处理'),
-    body: tr(
-      '需要你拍板的决策、请你审阅的内容、@你的消息和冲突预警都集中在这里，处理完就从列表里消失。',
-    ),
+    body: tr('需要你拍板的决策、@你的消息和冲突预警都集中在这里，处理完就从列表里消失。'),
     targets: [nav('inbox'), BELL, tab('inbox')],
     fallbacks: [MORE, MENU],
     where: tr('右上角的铃铛也能打开它。'),
@@ -180,10 +157,8 @@ const ADVISOR_STEPS: TourStep[] = [
   {
     id: 'coordinator',
     icon: 'coordinator',
-    title: tr('协作台：学生的计划都在这'),
-    body: tr(
-      '学生在这里向协调者提需求、讨论方案。往上翻就是整个课题的来龙去脉，你也可以直接在这里提意见。',
-    ),
+    title: tr('协作台：查看课题讨论'),
+    body: tr('在共享会话中查看成员向协调者提出的问题，也可以直接回复。'),
     targets: [nav(''), COMPOSER, tab('')],
     fallbacks: [MORE, MENU],
     where: tabWhere(tr('协作台')),
@@ -195,40 +170,25 @@ const ADVISOR_STEPS: TourStep[] = [
     body: tr(
       '每个线程一项工作。状态点看整体，点进去的进度清单写着完成了什么、卡在哪里、产出了什么。',
     ),
-    targets: [nav('threads'), tab('threads')],
+    targets: [nav('threads')],
     fallbacks: [MORE, MENU],
-    where: tabWhere(tr('线程')),
+    where: navWhere(tr('线程')),
   },
   {
     id: 'inbox',
     icon: 'inbox',
     title: tr('待我处理：等你拍板的事'),
-    body: tr(
-      '学生请你审阅的内容、需要你做决定的问题、@你的消息都会出现在这里。平时只看这一页就不会漏。',
-    ),
+    body: tr('打开决策和提及，直接回到对应讨论。'),
     targets: [nav('inbox'), BELL, tab('inbox')],
     fallbacks: [MORE, MENU],
     where: tr('右上角的铃铛也能打开它。'),
     touch: { where: TOUCH_INBOX_WHERE },
   },
   {
-    id: 'reviews',
-    icon: 'reviews',
-    title: tr('审阅：给 LGTM 或要求修改'),
-    body: tr(
-      '打开一条审阅，在「你的结论」卡片里点 LGTM 表示通过，或点「要求修改」并写一句原因。结论会回到对应的线程里。',
-    ),
-    targets: [nav('reviews'), tab('reviews')],
-    fallbacks: [MORE, MENU],
-    where: tabWhere(tr('审阅')),
-  },
-  {
     id: 'reports',
     icon: 'reports',
     title: tr('组会汇报'),
-    body: tr(
-      '组会前学生会在这里生成汇报，内容来自这段时间的线程、研究空间和审阅。你可以提前看，学生请你审阅时也能逐条评论。',
-    ),
+    body: tr('打开组会汇报，查看本期进展和行动项。'),
     targets: [nav('reports')],
     fallbacks: [MORE, MENU],
     where: navWhere(tr('组会汇报')),
@@ -238,7 +198,7 @@ const ADVISOR_STEPS: TourStep[] = [
     icon: 'phone',
     title: tr('手机上也能看'),
     body: tr(
-      '用手机浏览器打开同一个地址就行，不用装 App。底部标签栏切换页面，审阅和待我处理都能在手机上完成。',
+      '用手机浏览器打开同一个地址就行，不用装 App。底部标签栏切换页面，可以直接查看文档和待处理事项。',
     ),
     targets: [],
   },
@@ -251,7 +211,7 @@ const GUEST_STEPS: TourStep[] = [
     id: 'coordinator',
     icon: 'coordinator',
     title: tr('协作台'),
-    body: tr('课题的讨论和计划都在这里。你是访客，可以查看全部内容，但不能发言或编辑。'),
+    body: tr('这里显示课题的共享讨论。访客可以阅读会话。'),
     targets: [nav(''), COMPOSER, tab('')],
     fallbacks: [MORE, MENU],
     where: tabWhere(tr('协作台')),
@@ -261,9 +221,9 @@ const GUEST_STEPS: TourStep[] = [
     icon: 'threads',
     title: tr('线程'),
     body: tr('每项工作的进度清单和产出都在线程里，点进去就能看到做到哪一步。'),
-    targets: [nav('threads'), tab('threads')],
+    targets: [nav('threads')],
     fallbacks: [MORE, MENU],
-    where: tabWhere(tr('线程')),
+    where: navWhere(tr('线程')),
   },
   {
     id: 'docs',
@@ -272,9 +232,9 @@ const GUEST_STEPS: TourStep[] = [
     body: tr(
       '文档、研究空间记录和组会汇报都可以打开阅读。需要参与编辑时，请课题负责人把你的角色改成成员。',
     ),
-    targets: [nav('docs')],
+    targets: [nav('docs'), tab('docs')],
     fallbacks: [MORE, MENU],
-    where: navWhere(tr('文档')),
+    where: tabWhere(tr('文档')),
   },
   {
     id: 'search',

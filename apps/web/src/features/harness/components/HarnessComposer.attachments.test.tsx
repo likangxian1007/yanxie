@@ -110,7 +110,7 @@ afterEach(() => {
 });
 
 describe('HarnessComposer 附件', () => {
-  it('尚未建立的个人会话不显示附件入口', () => {
+  it('个人首条消息提供仅本人可读的附件入口', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(harnessKeys.summary('attachment-project'), summary);
     client.setQueryData(qk.me, {
@@ -132,6 +132,7 @@ describe('HarnessComposer 附件', () => {
         />
       </QueryClientProvider>,
     );
+    expect(screen.getByRole('button', { name: '添加个人附件' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: '添加课题共享文件' })).not.toBeInTheDocument();
   });
 

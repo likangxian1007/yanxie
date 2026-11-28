@@ -108,6 +108,85 @@ describe('AgentLiveActivity', () => {
     expect(late.error?.title).toBe('协调者还没开始处理');
   });
 
+  it('本机时钟比服务器快：一轮已经跑完并回复，不误报还没开始处理', () => {
+    // 本机快 9 秒：服务器上消息 08:01:00 发出，本机记的 sentAt 是 08:01:09
+    const serverSent = T0 + 60_000;
+    const sentAt = serverSent + 9000;
+    const at = (d: number) => new Date(serverSent + d).toISOString();
+    const msg = (over: Record<string, unknown>) =>
+      ({
+        id: 'm',
+        projectId: 'prj_1',
+        threadId: null,
+        kind: 'text',
+        body: '',
+        meta: {},
+        agentVisible: true,
+        reactions: [],
+        outputs: [],
+        rootOfThreadId: null,
+        editedAt: null,
+        ...over,
+      }) as unknown as Message;
+    const state = deriveLiveState({
+      agent: agent({ status: 'idle' }),
+      steps: [
+        step('tool_call', {
+          name: 'reply',
+          content: '{}',
+          data: { callId: 'x1' },
+          createdAt: at(2000),
+        }),
+        step('tool_result', {
+          name: 'reply',
+          content: '{"ok":true}',
+          data: { callId: 'x1', ok: true },
+          createdAt: at(3000),
+        }),
+      ],
+      messages: [
+        msg({ id: 'u1', author: { kind: 'user', id: 'usr_1', name: '我' }, createdAt: at(0) }),
+        msg({
+          id: 'a1',
+          author: { kind: 'agent', id: 'agt_1', name: '协调者' },
+          createdAt: at(3000),
+        }),
+      ],
+      sentAt,
+      now: sentAt + IDLE_HINT_MS + 10_000,
+    });
+    expect(state.error).toBeNull();
+    expect(state.live).toBe(false);
+  });
+
+  it('协调者给刚发的消息点了表情：算已回应，不再提示还没开始处理', () => {
+    const sentAt = T0 + 60_000;
+    const mine = {
+      id: 'msg_1',
+      projectId: 'prj_1',
+      threadId: null,
+      author: { kind: 'user', id: 'usr_1', name: '我' },
+      kind: 'text',
+      body: '给我的这条消息点个爱心',
+      meta: {},
+      agentVisible: true,
+      reactions: [{ emoji: '❤️', actors: [{ kind: 'agent', id: 'agt_1', name: '协调者' }] }],
+      outputs: [],
+      rootOfThreadId: null,
+      editedAt: null,
+      createdAt: new Date(sentAt).toISOString(),
+    } as unknown as Message;
+    const state = deriveLiveState({
+      agent: agent({ status: 'idle' }),
+      steps: BUSY_STEPS,
+      messages: [mine],
+      sentAt,
+      now: sentAt + IDLE_HINT_MS + 30_000,
+    });
+    expect(state.error).toBeNull();
+    expect(state.live).toBe(false);
+  });
+
   it('折叠后记住选择；结束后收成「已完成 · N 步 · 用时」并可再展开', () => {
     const now = T0 + 5000;
     const live = deriveLiveState({
@@ -198,6 +277,92 @@ describe('AgentLiveActivity', () => {
       now: T0 + 30_000,
     });
     expect(noReply.error?.kind).toBe('noReply');
+  });
+
+  it('只点了表情或说明不需要回复就结束，不算「没有给出回复」', () => {
+    for (const name of ['react', 'no_reply_needed', 'update_status']) {
+      const state = deriveLiveState({
+        agent: agent({ status: 'idle' }),
+        steps: [
+          step('tool_call', {
+            name,
+            content: '{"message_id":"msg_1","emoji":"❤️"}',
+            data: { callId: `ack_${name}` },
+            createdAt: '2026-10-26T08:00:02Z',
+          }),
+          step('tool_result', {
+            name,
+            content: '{"ok":true}',
+            data: { callId: `ack_${name}`, ok: true },
+            createdAt: '2026-10-26T08:00:03Z',
+          }),
+        ],
+        messages: [],
+        sentAt: T0 - 1000,
+        now: T0 + 30_000,
+      });
+      expect(state.error, name).toBeNull();
+    }
+
+    // 点表情失败了，仍然提示没有回应
+    const failedReact = deriveLiveState({
+      agent: agent({ status: 'idle' }),
+      steps: [
+        step('tool_call', {
+          name: 'react',
+          content: '{}',
+          data: { callId: 'r1' },
+          createdAt: '2026-10-26T08:00:02Z',
+        }),
+        step('tool_result', {
+          name: 'react',
+          content: '{"error":"找不到这条消息"}',
+          data: { callId: 'r1', ok: false },
+          createdAt: '2026-10-26T08:00:03Z',
+        }),
+        step('text', { content: '', createdAt: '2026-10-26T08:00:04Z' }),
+      ],
+      messages: [],
+      sentAt: T0 - 1000,
+      now: T0 + 30_000,
+    });
+    expect(failedReact.error?.kind).toBe('noReply');
+  });
+
+  it('工作过程不露出原始消息头和给 agent 的内部提醒', () => {
+    const steps = [
+      step('note', {
+        name: 'wake',
+        content:
+          '<wake reason="mention" current-time="2026-10-26T16:00:00+08:00">\n' +
+          '<message from="human" trust="principal" id="msg_01M8ABC" author="LEE KA HO" sent-at="x" where="timeline">' +
+          '你能看到我租用的云主机吗</message>\n</wake>',
+        data: { reason: 'mention', round: 0 },
+      }),
+      step('text', { content: 'I can check that.' }),
+      // 历史记录：没有 data.internal 的必须用工具结束提醒
+      step('note', {
+        name: 'nudge',
+        content:
+          '<system-note>工具之外写的文字没有人能看到。这一轮还没有对外可见的工具调用：请用 reply / post_message / update_status / react / no_reply_needed 之一结束本轮。</system-note>',
+        data: { round: 1 },
+      }),
+      step('note', {
+        name: 'goal_reminder',
+        content: '<system-note>提醒：你的任务只有这一件。</system-note>',
+        data: { round: 8, internal: true },
+      }),
+      ...BUSY_STEPS,
+    ];
+    const now = T0 + 10_000;
+    const state = deriveLiveState({ agent: agent(), steps, messages: [], sentAt: null, now });
+    renderView(<AgentLiveActivityView state={state} now={now} />);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('收到');
+    expect(text).toContain('你能看到我租用的云主机吗');
+    expect(text).not.toMatch(/<message|trust=|msg_01M8|LEE KA HO/u);
+    expect(text).not.toContain('工具之外写的文字');
+    expect(text).not.toContain('你的任务只有这一件');
   });
 
   it('出错已由页面横幅处理时不重复「重试」按钮', () => {

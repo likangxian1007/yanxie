@@ -25,15 +25,7 @@ export function safeFileName(name: string, fallback = tr('未命名')): string {
   return cleaned.slice(0, 120) || fallback;
 }
 
-/** 复制文本到剪贴板，失败时返回 false。 */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
+export { copyText } from '@/lib/clipboard';
 
 export interface ElementSize {
   width: number;

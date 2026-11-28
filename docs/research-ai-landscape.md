@@ -1,7 +1,7 @@
 # 科研 AI 工具调研与科研 Profile 设计
 
 > 目的：了解现有科研 AI 产品和开源研究 agent 怎么组织"科研对话"，总结研究者和 AI 打交道的常见模式，挑出值得集成的论文读取/拆分开源项目，并说明我们预置的科研 Profile 和 Skill 是怎么设计的。
-> 配套种子数据：`apps/server/src/modules/harness/profiles.seed.json`（11 个 Profile）、`apps/server/src/modules/harness/skills.seed.json`（14 个 Skill）。
+> 配套种子数据：`apps/server/src/modules/harness/profiles.seed.json`（11 个 Profile）、内置 Skill 库 `apps/server/skill-library/`（220 个，按 10 类整理）。
 > 调研时间：2026-10。许可证信息于同月通过 GitHub API 核对，集成前请再确认一次。
 
 ---
@@ -147,7 +147,7 @@ arXiv 论文 ──► 优先 arXiv HTML (arxiv.org/html/<id>) / LaTeX 源 (arxi
 | 层          | 是什么                                                                                                                                                   | 存放                 | 用户能否编辑                                                        |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------- |
 | **Profile** | 角色 prompt + 默认 Skill 列表 + 开场建议（starters）+ 推荐推理档位                                                                                       | `profiles.seed.json` | 可以。按项目或会话选用，可复制后修改                                |
-| **Skill**   | 一套具体规程，包括步骤、清单、输出模板和红线；`description` 写明"何时加载"                                                                               | `skills.seed.json`   | 可以。agent 先只看目录（slug、name、description），需要时才加载正文 |
+| **Skill**   | 一套具体规程，包括步骤、清单、输出模板和红线；`description` 写明"何时加载"                                                                               | `skill-library/`     | 可以。agent 先只看目录（slug、name、description），需要时才加载正文 |
 | **工具**    | web_search（arXiv）、fetch_url、read_file、write_file、list_files、create_document / edit_document、MCP（将来接入论文解析、Zotero、Semantic Scholar 等） | 运行时               | 由部署方配置                                                        |
 
 这样设计的理由：

@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useReportMaterials } from '@/features/reports/api';
+import { withBase } from '@/lib/base-path';
+import { Link, useSearchParams } from 'react-router';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from '@/components/ui';
 import { HarnessComposer } from '@/features/harness';
-import { clearSubmittedDraft, useConversationDraft } from '@/components/chat/conversation-drafts';
+import {
+  clearSubmittedDraft,
+  restoreFailedDraft,
+  useConversationDraft,
+} from '@/components/chat/conversation-drafts';
+import { FileMaterialMenu } from '@/components/chat/MaterialActions';
 import { MessageFeed } from '@/components/chat/MessageFeed';
 import { Page } from '@/components/layout/Page';
 import { projectPath } from '@/components/layout/nav-items';
@@ -35,6 +42,7 @@ export function CoordinatorPage() {
   const [sentAt, setSentAt] = useState<number | null>(null);
   const threads = useThreads(projectId, { kind: 'project' });
   const coordinator = useCoordinator(projectId);
+  const recent = useReportMaterials(projectId);
   const send = useSendMessage(projectId, null, me);
   const onTyping = useTypingReporter(projectId);
   const stop = useMutation({
@@ -61,6 +69,41 @@ export function CoordinatorPage() {
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <Page width="feed" className="flex-1 pb-4">
+        {/* 原来这里的「找资料 / 和组员讨论 / 问 AI」三个链接已并进辅助面板的标签栏（团队讨论是一个标签，
+            「+」里能打开）；文献库在侧栏，问 AI 就是下面的输入框，不再重复。 */}
+        {recent.data?.length ? (
+          <section
+            aria-label={tr('最近的材料和讨论')}
+            className="mb-4 rounded-lg border border-line p-3"
+          >
+            <h2 className="mb-1 text-small font-semibold">{tr('最近的材料和讨论')}</h2>
+            {recent.data.slice(0, 4).map((item) =>
+              item.kind === 'file' ? (
+                <div className="flex min-w-0 items-center justify-between gap-2" key={item.id}>
+                  <a
+                    href={withBase(item.href)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block truncate py-1 text-small text-accent-text"
+                  >
+                    {item.title}
+                  </a>
+                  {writable && (
+                    <FileMaterialMenu pid={projectId} resourceId={item.id} title={item.title} />
+                  )}
+                </div>
+              ) : (
+                <Link
+                  key={item.id}
+                  to={item.href}
+                  className="block truncate py-1 text-small text-accent-text"
+                >
+                  {item.title}
+                </Link>
+              ),
+            )}
+          </section>
+        ) : null}
         <MessageFeed
           projectId={projectId}
           threadId={null}
@@ -104,12 +147,14 @@ export function CoordinatorPage() {
         sendDisabled={send.isPending}
         onSubmit={(m) => {
           const submitted = draft;
+          // 先清空：输入框里的字直接飞成气泡（lib/send-flight.ts）；失败再放回去
+          clearSubmittedDraft(projectId, null, me?.id, 'agent', submitted);
           send.mutate(m, {
             onSuccess: () => {
-              clearSubmittedDraft(projectId, null, me?.id, 'agent', submitted);
               if (m.agentVisible) setSentAt(Date.now());
             },
             onError: (e) => {
+              restoreFailedDraft(projectId, null, me?.id, 'agent', submitted);
               toast.error(tr('消息没发出去'), e.message);
             },
           });

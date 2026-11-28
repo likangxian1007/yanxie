@@ -295,7 +295,7 @@ export async function readCapped(
 }
 
 /**
- * 调用受信任的 API（SearXNG、OpenAlex、Crossref、Semantic Scholar、arXiv）。
+ * 调用受信任的 API（SearXNG、OpenAlex、Crossref、arXiv、Europe PMC，以及文献库取 PDF 时的 Semantic Scholar）。
  * 这些地址来自配置而不是模型，SearXNG 本身就在内网，所以不走公网守卫；只加超时与体积上限。
  */
 export async function fetchApi(

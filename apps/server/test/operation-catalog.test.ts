@@ -6,13 +6,13 @@ const route = (method: string, path: string) => ({ method, url: `/api/v1${path}`
 describe('external operation catalog', () => {
   it('only exposes explicitly classified routes and reports unknown additions', () => {
     const catalog = createOperationCatalog();
-    catalog.registerRoute(route('GET', '/projects/:projectId/todos'));
-    catalog.registerRoute(route('POST', '/projects/:projectId/todos'));
-    catalog.registerRoute(route('POST', '/projects/:projectId/todos/unreviewed'));
-    expect(catalog.get('GET /projects/:projectId/todos')?.access).toBe('open');
-    expect(catalog.get('POST /projects/:projectId/todos')?.effect).toBe('write');
-    expect(catalog.get('POST /projects/:projectId/todos/unreviewed')?.access).toBe('unclassified');
-    expect(catalog.coverage().unclassified).toEqual(['POST /projects/:projectId/todos/unreviewed']);
+    catalog.registerRoute(route('GET', '/projects/:projectId/docs'));
+    catalog.registerRoute(route('POST', '/projects/:projectId/docs'));
+    catalog.registerRoute(route('POST', '/projects/:projectId/docs/unreviewed'));
+    expect(catalog.get('GET /projects/:projectId/docs')?.access).toBe('open');
+    expect(catalog.get('POST /projects/:projectId/docs')?.effect).toBe('write');
+    expect(catalog.get('POST /projects/:projectId/docs/unreviewed')?.access).toBe('unclassified');
+    expect(catalog.coverage().unclassified).toEqual(['POST /projects/:projectId/docs/unreviewed']);
   });
 
   it('keeps sensitive routes interactive while retaining semantic read operations', () => {
@@ -21,7 +21,7 @@ describe('external operation catalog', () => {
       ['DELETE', '/projects/:projectId'],
       ['PATCH', '/projects/:projectId/members/:userId'],
       ['POST', '/projects/:projectId/providers'],
-      ['POST', '/projects/:projectId/reviews/:reviewId/verdict'],
+      ['POST', '/projects/:projectId/proposals/:proposalId/merge'],
       ['POST', '/projects/:projectId/research/records/:recordId/runs/:runId/steps/:stepId/confirm'],
       ['POST', '/projects/:projectId/notebooks/:notebookId/inspect'],
     ];
@@ -36,12 +36,12 @@ describe('external operation catalog', () => {
 
   it('exposes concrete input contracts for shared and route-local schemas', () => {
     const catalog = createOperationCatalog();
-    catalog.registerRoute(route('POST', '/projects/:projectId/todos'));
+    catalog.registerRoute(route('POST', '/projects/:projectId/docs'));
     catalog.registerRoute(route('POST', '/projects/:projectId/notebooks/:notebookId/inspect'));
-    const todo = catalog.get('POST /projects/:projectId/todos');
+    const doc = catalog.get('POST /projects/:projectId/docs');
     const inspect = catalog.get('POST /projects/:projectId/notebooks/:notebookId/inspect');
-    expect(todo?.input.query).toMatchObject({ type: 'object', properties: {} });
-    expect(todo?.input.body).toMatchObject({
+    expect(doc?.input.query).toMatchObject({ type: 'object', properties: {} });
+    expect(doc?.input.body).toMatchObject({
       type: 'object',
       properties: { title: { type: 'string' } },
     });

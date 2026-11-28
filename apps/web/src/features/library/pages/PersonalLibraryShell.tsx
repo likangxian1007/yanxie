@@ -34,7 +34,7 @@ export function PersonalLibraryShell() {
     if (isUnauthorized(me.error))
       return (
         <Navigate
-          to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
+          to={`/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`}
           replace
         />
       );
@@ -56,6 +56,14 @@ export function PersonalLibraryShell() {
         >
           <LibraryBig size={18} strokeWidth={1.75} aria-hidden />
           <span className="max-[389px]:sr-only">{tr('我的资料')}</span>
+        </Link>
+        <Link
+          to="/press"
+          aria-label={tr('期刊与会议')}
+          className="inline-flex min-h-11 shrink-0 items-center text-small font-medium text-fg"
+        >
+          <span className="sm:hidden">{tr('刊会')}</span>
+          <span className="hidden sm:inline">{tr('期刊与会议')}</span>
         </Link>
         <div className="ml-auto flex min-w-0 items-center gap-2">
           {projects.length > 0 ? (
@@ -92,6 +100,12 @@ export function PersonalLibraryShell() {
               </IconButton>
             }
           >
+            <MenuItem
+              icon={<LibraryBig strokeWidth={1.75} aria-hidden />}
+              onSelect={() => navigate('/publishing')}
+            >
+              {tr('我的稿件')}
+            </MenuItem>
             <MenuItem
               icon={<Plus strokeWidth={1.75} aria-hidden />}
               onSelect={() => navigate('/new')}

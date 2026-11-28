@@ -1,0 +1,559 @@
+.press-site.ed-acoustics,
+.dir-entry.ed-acoustics {
+  --ed-accent: color-mix(in oklab, var(--palette-2) 48%, var(--fg) 52%);
+  --ed-solid: color-mix(in oklab, var(--palette-2) 63%, var(--ed-button-shade));
+  --ed-tint: color-mix(in oklab, var(--palette-2) 9%, var(--surface));
+}
+
+.press-site.ed-archives,
+.dir-entry.ed-archives {
+  --ed-accent: color-mix(in oklab, var(--palette-6) 52%, var(--fg) 48%);
+  --ed-solid: color-mix(in oklab, var(--palette-6) 77%, var(--ed-button-shade));
+  --ed-tint: color-mix(in oklab, var(--warning) 9%, var(--surface));
+}
+
+.press-site.ed-recall,
+.dir-entry.ed-recall {
+  --ed-accent: color-mix(in oklab, var(--palette-3) 48%, var(--fg) 52%);
+  --ed-solid: color-mix(in oklab, var(--palette-3) 67%, var(--ed-button-shade));
+  --ed-tint: color-mix(in oklab, var(--palette-3) 12%, var(--surface));
+}
+
+.press-site.ed-comma,
+.dir-entry.ed-comma {
+  --ed-paper: color-mix(in oklab, var(--warning) 4%, var(--surface));
+  --ed-accent: color-mix(in oklab, var(--warning-text) 75%, var(--fg) 25%);
+  --ed-solid: color-mix(in oklab, var(--warning) 58%, var(--ed-button-shade));
+  --ed-tint: color-mix(in oklab, var(--warning) 13%, var(--surface));
+}
+
+.journal-mast,
+.meeting-mast {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  min-height: 6.5rem;
+  padding-block: 1rem;
+}
+
+.journal-identity,
+.meeting-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  line-height: 1.1;
+  min-width: 0;
+}
+
+.journal-titles,
+.journal-identity strong,
+.meeting-identity strong,
+.journal-identity small,
+.meeting-identity small {
+  display: block;
+}
+.journal-identity strong,
+.meeting-identity strong {
+  font-size: clamp(1.375rem, 4vw, 2.375rem);
+}
+.journal-identity small,
+.meeting-identity small {
+  margin-top: 0.375rem;
+  color: var(--ed-quiet);
+  line-height: 1.4;
+}
+
+.edition-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  background: var(--ed-tint);
+  color: var(--ed-accent);
+  border-radius: var(--radius-sm);
+}
+.edition-mark i {
+  font: 700 3rem / 1 var(--font-serif);
+  margin-top: -1rem;
+}
+
+.edition-nav {
+  border-block: 1px solid var(--ed-line);
+}
+.edition-nav .ed-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.375rem;
+}
+.edition-nav a {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+  padding-inline: 0.25rem;
+}
+.edition-nav a[aria-current='page'] {
+  border-bottom-color: currentColor;
+  color: var(--ed-accent);
+}
+
+.ed-acoustics .journal-titles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+.journal-alternate {
+  color: var(--ed-accent);
+  font: 600 0.8125rem var(--font-mono);
+}
+.ed-acoustics .journal-header .edition-nav {
+  background: var(--ed-tint);
+  border-top-color: var(--ed-accent);
+}
+.acoustics-feature {
+  background: var(--ed-tint);
+  border-bottom: 1px solid var(--ed-line);
+  padding-block: clamp(2rem, 5vw, 4rem);
+}
+.acoustics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr);
+  align-items: center;
+  gap: clamp(1rem, 6vw, 5rem);
+}
+.acoustics-grid > div > * + *,
+.recall-split > div:first-child > * + *,
+.archival-feature > div > * + *,
+.comma-feature-text > * + * {
+  margin-top: 0.75rem;
+}
+.acoustics-grid p:not(.ed-label) {
+  max-width: 52ch;
+}
+.acoustics-diagram {
+  position: relative;
+  aspect-ratio: 2;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--ed-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--ed-line) 1px, transparent 1px), var(--ed-paper);
+  background-size: 1.375rem 1.375rem;
+  border: 1px solid var(--ed-line);
+  color: var(--ed-accent);
+}
+.acoustics-floor {
+  position: absolute;
+  top: 41%;
+  left: 8%;
+  width: 83%;
+  height: 0.875rem;
+  background: repeating-linear-gradient(138deg, var(--ed-accent) 0 1px, var(--ed-tint) 2px 8px);
+  border-block: 1px solid var(--ed-accent);
+}
+.acoustics-source {
+  position: absolute;
+  top: 16%;
+  left: 33%;
+  width: 16%;
+  height: 25%;
+  border: 1px solid var(--ed-accent);
+  border-bottom: 0;
+  background: var(--ed-tint);
+}
+.acoustics-source::after {
+  content: 'S ↓';
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font: 1.125rem var(--font-mono);
+}
+.acoustics-contours {
+  position: absolute;
+  inset: 51% 6% 5% 6%;
+  overflow: hidden;
+}
+.acoustics-contours i {
+  position: absolute;
+  left: 41%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  display: block;
+}
+.acoustics-contours .contour-inner {
+  width: 19%;
+  height: 50%;
+}
+.acoustics-contours .contour-middle {
+  width: 38%;
+  height: 100%;
+  border-style: dashed;
+}
+.acoustics-contours .contour-outer {
+  width: 67%;
+  height: 152%;
+  opacity: 0.72;
+}
+.acoustics-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  position: absolute;
+  top: 65%;
+  font: 0.75rem var(--font-mono);
+}
+.acoustics-meter::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--ed-accent);
+}
+.acoustics-meter.meter-a {
+  left: 15%;
+}
+.acoustics-meter.meter-b {
+  left: 44%;
+  top: 80%;
+}
+.acoustics-meter.meter-c {
+  left: 72%;
+  top: 66%;
+}
+.acoustics-wave {
+  position: absolute;
+  top: 2%;
+  right: 5%;
+}
+.acoustics-wave svg {
+  height: 4.25rem;
+  width: min(14vw, 6rem);
+}
+.acoustics-plate figcaption {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.625rem;
+}
+.acoustics-grid .acoustics-alternate {
+  color: var(--ed-accent);
+  font: 600 0.9375rem var(--font-mono);
+}
+
+.acoustics-index {
+  display: grid;
+  gap: 1rem 2rem;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 15rem);
+}
+.acoustics-tools {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.acoustics-tools form {
+  flex: 1;
+  max-width: 28rem;
+  min-width: min(100%, 15rem);
+}
+.acoustics-issues {
+  padding: 1rem;
+  background: var(--ed-section);
+}
+.acoustics-issues h2 {
+  margin-bottom: 0.5rem;
+}
+.acoustics-issues a {
+  display: block;
+  color: var(--ed-accent);
+  padding-block: 0.375rem;
+}
+
+.ed-archives .journal-identity strong,
+.ed-comma .journal-identity strong {
+  font-family: var(--font-serif);
+}
+.ed-archives .journal-header {
+  border-top: 4px solid var(--ed-accent);
+  background: var(--ed-tint);
+}
+.ed-archives .journal-identity small {
+  color: var(--ed-accent);
+}
+.ed-archives .edition-nav {
+  background: var(--ed-paper);
+}
+.ed-archives .edition-mark {
+  border: 1px solid var(--ed-accent);
+}
+.archival-home {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: 2rem;
+}
+.archival-sidebar {
+  align-self: start;
+  padding: 1rem;
+  background: var(--ed-tint);
+  border-block: 1px solid var(--ed-line);
+}
+.archival-sidebar h2 {
+  border-bottom: 1px solid var(--ed-line);
+  padding-bottom: 0.625rem;
+}
+.archival-sidebar a {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+}
+.archival-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.7fr);
+  align-items: center;
+  gap: 1.5rem;
+}
+.press-site .archival-feature h1,
+.press-site .comma-feature h1 {
+  font-family: var(--font-serif);
+}
+.archival-feature figure {
+  padding: 0.5rem;
+  border: 1px solid var(--ed-line);
+  background: var(--ed-tint);
+}
+.archival-feature img {
+  width: 100%;
+  aspect-ratio: 1.3;
+  object-fit: cover;
+}
+.archival-feature figcaption {
+  margin-top: 0.375rem;
+}
+.archival-series {
+  margin-block: 1.5rem 2rem;
+  border-top: 2px solid var(--ed-accent);
+  padding-top: 0.75rem;
+}
+.archival-series .ed-tracks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.archival-series .ed-tracks li {
+  padding-block: 0.75rem;
+}
+
+.ed-recall .journal-header {
+  background: var(--ed-tint);
+}
+.ed-recall .edition-nav {
+  background: var(--ed-paper);
+  border-top: 1px solid var(--ed-accent);
+}
+.ed-recall .journal-identity .edition-mark {
+  border-radius: 50%;
+  border: 1px solid var(--ed-accent);
+  background: var(--ed-paper);
+}
+.ed-recall .journal-identity small {
+  color: var(--ed-accent);
+  font-weight: 600;
+}
+.recall-feature {
+  background: var(--ed-tint);
+  padding-block: clamp(1.875rem, 5vw, 4.5rem);
+}
+.recall-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(12rem, 0.7fr);
+  align-items: center;
+  gap: clamp(1.5rem, 6vw, 5rem);
+}
+.recall-split p:not(.ed-label) {
+  max-width: 54ch;
+}
+.recall-sequence {
+  display: grid;
+  grid-template-columns: minmax(0, auto) 1fr minmax(0, auto) 1fr minmax(0, auto);
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--ed-accent);
+}
+.recall-sequence span {
+  border-block: 2px solid currentColor;
+  padding-block: 0.625rem;
+  font: 0.875rem var(--font-mono);
+}
+.recall-sequence i {
+  border-top: 1px dashed currentColor;
+}
+.recall-index {
+  display: grid;
+  grid-template-columns: minmax(17rem, 0.85fr) minmax(0, 1.15fr);
+  align-items: start;
+  gap: clamp(1.5rem, 5vw, 4.25rem);
+}
+.recall-index > section:first-child {
+  padding: 1.25rem;
+  background: var(--ed-section);
+  border-top: 3px solid var(--ed-accent);
+}
+
+.ed-comma .journal-mast {
+  justify-content: center;
+  position: relative;
+  min-height: 7.75rem;
+}
+.ed-comma .journal-identity {
+  text-align: center;
+  padding: 0.5rem 1rem 0.65rem;
+  border-block: 1px solid var(--ed-accent);
+}
+.ed-comma .journal-identity small {
+  font: italic 0.875rem / 1.4 var(--font-serif);
+  color: var(--ed-accent);
+}
+.ed-comma .journal-mast > .ed-action {
+  position: absolute;
+  right: 2rem;
+}
+.ed-comma .edition-nav .ed-wrap {
+  justify-content: center;
+}
+.ed-comma .edition-nav {
+  border-top: 3px double var(--ed-accent);
+}
+.comma-home {
+  max-width: 66rem;
+  padding-block: 2rem;
+}
+.comma-feature {
+  display: grid;
+  grid-template-columns: minmax(14rem, 0.55fr) minmax(0, 1fr);
+  gap: clamp(1.25rem, 5vw, 4.25rem);
+  align-items: center;
+  padding-bottom: 1.75rem;
+  border-bottom: 3px double var(--ed-line);
+}
+.comma-feature figure {
+  padding: 0.75rem;
+  background: var(--ed-tint);
+  border: 1px solid var(--ed-line);
+}
+.comma-feature img {
+  width: 100%;
+  max-height: 19rem;
+  object-fit: contain;
+}
+.comma-feature figcaption {
+  margin-top: 0.5rem;
+  text-align: center;
+}
+.comma-feature-text > p:not(.ed-label),
+.comma-note > p {
+  font-family: var(--font-serif);
+}
+.comma-contents {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 17rem);
+  gap: 2rem;
+  padding-top: 1.5rem;
+}
+.comma-note {
+  border-inline-start: 1px solid var(--ed-line);
+  padding-inline-start: 1rem;
+}
+.comma-note p {
+  margin-block: 0.625rem;
+}
+
+@media (max-width: 900px) {
+  .archival-home {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .archival-sidebar {
+    display: flex;
+    gap: 0.5rem 1rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .archival-sidebar h2 {
+    width: 100%;
+  }
+  .archival-sidebar a {
+    width: auto;
+  }
+  .ed-comma .journal-mast {
+    justify-content: space-between;
+  }
+  .ed-comma .journal-mast > .ed-action {
+    position: static;
+  }
+}
+@media (max-width: 767px) {
+  .archival-sidebar {
+    display: none;
+  }
+
+  .acoustics-grid,
+  .acoustics-index,
+  .archival-feature,
+  .recall-split,
+  .recall-index,
+  .comma-feature,
+  .comma-contents {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .journal-mast {
+    min-height: 4.375rem;
+    gap: 0.5rem;
+  }
+  .journal-mast .ed-action {
+    flex-shrink: 0;
+    max-width: 9rem;
+  }
+  .edition-nav .ed-wrap {
+    gap: 0 0.65rem;
+  }
+  .edition-nav a {
+    min-height: 2.5rem;
+    font-size: 0.8125rem;
+  }
+  .journal-identity .edition-mark {
+    display: none;
+  }
+  .ed-recall .journal-identity .edition-mark {
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  .ed-recall .journal-identity .edition-mark svg {
+    width: 1rem;
+  }
+  .ed-comma .journal-mast {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.625rem 1rem;
+  }
+  .acoustics-index .acoustics-tools form {
+    max-width: 100%;
+  }
+  .archival-feature img {
+    aspect-ratio: 1.6;
+    object-fit: contain;
+  }
+  .comma-feature figure {
+    grid-row: 2;
+  }
+  .comma-feature img {
+    max-height: 14rem;
+  }
+}

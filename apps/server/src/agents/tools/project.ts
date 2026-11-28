@@ -32,6 +32,8 @@ function brief(m: Awaited<ReturnType<typeof toMessages>>[number]) {
     ...(m.kind === 'forward' ? { forward: m.meta } : {}),
     ...(m.kind === 'decision' ? { decision: (m.meta as { decision?: unknown }).decision } : {}),
     agent_visible: m.agentVisible,
+    /** 回复里引用这条消息的写法，前端渲染成可点的引用标记 */
+    cite: `[[${m.author.name.replace(/[[\]]/gu, '')}的消息]](#${m.id})`,
     thread_id: m.threadId,
     root_of_thread_id: m.rootOfThreadId,
     reactions: m.reactions.map((r) => `${r.emoji}×${r.actors.length}`),
@@ -98,11 +100,12 @@ export const projectTools = [
     description: '列出项目线程及其状态（分栏、进度清单首行、为谁工作、标签、是否已解决）。',
     roles: ALL_ROLES,
     schema: z.object({
-      bucket: z
-        .enum(['idle', 'working', 'blocked', 'review_ready', 'completed', 'failed'])
-        .optional(),
+      bucket: z.enum(['idle', 'working', 'blocked', 'completed', 'failed']).optional(),
       resolved: z.boolean().optional(),
-      label: z.string().optional(),
+      label: z
+        .string()
+        .optional()
+        .describe('只看这个标签（含它的子标签，如「文献」也包含「文献/综述」）'),
       ...PageArgs,
     }),
     async run(tc, args) {
@@ -116,7 +119,12 @@ export const projectTools = [
       const names = await memberNames(tc);
       return {
         threads: page.items
-          .filter((t) => !args.label || t.label === args.label)
+          .filter(
+            (t) =>
+              !args.label ||
+              t.label === args.label ||
+              Boolean(t.label?.startsWith(`${args.label}/`)),
+          )
           .map((t) => ({
             id: t.id,
             title: t.title,
@@ -127,7 +135,9 @@ export const projectTools = [
             status: t.statusText.split('\n').slice(0, 12).join('\n'),
             replies: t.replyCount,
             last_activity_at: t.lastActivityAt,
+            idle_days: Math.floor((Date.now() - Date.parse(t.lastActivityAt)) / 86_400_000),
             root_message_id: t.rootMessageId,
+            ...(t.coordinatorMutedAt ? { coordinator_muted: true } : {}),
           })),
         next_cursor: page.nextCursor,
       };
@@ -445,7 +455,7 @@ export const projectTools = [
     roles: ALL_ROLES,
     schema: z.object({
       status: z.enum(['active', 'released', 'expired']).optional(),
-      resource_kind: ClaimResourceKind.optional(),
+      resource_kind: ClaimResourceKind.exclude(['card']).optional(),
       resource_ref: z.string().optional(),
       thread_id: z.string().optional(),
     }),
@@ -470,7 +480,7 @@ export const projectTools = [
       resources: z
         .array(
           z.object({
-            resource_kind: ClaimResourceKind.exclude(['experiment']),
+            resource_kind: ClaimResourceKind.exclude(['experiment', 'card']),
             resource_ref: z.string().min(1),
             mode: ClaimMode.optional(),
           }),
@@ -513,10 +523,10 @@ export const projectTools = [
   defineTool({
     name: 'claim',
     description:
-      '动手改共享资源之前先认领。resource_ref：document=doc_xxx；doc_section=doc_xxx#<read_document 大纲里的标题原文>；file=路径或 glob；experiment=exp_xxx；research=研究空间ID（创建时用new）；card=crd_xxx；topic=自由文本。默认 exclusive、30 分钟。认领只在这一轮里有效：本轮结束（回复完、出错或被中止）时运行时会自动全部放开，下一轮要改再重新认领；自动续跑时会续期。',
+      '动手改共享资源之前先认领。resource_ref：document=doc_xxx；doc_section=doc_xxx#<read_document 大纲里的标题原文>；file=路径或 glob；experiment=exp_xxx；research=研究空间ID（创建时用new）；topic=自由文本。默认 exclusive、30 分钟。认领只在这一轮里有效：本轮结束（回复完、出错或被中止）时运行时会自动全部放开，下一轮要改再重新认领；自动续跑时会续期。',
     roles: WORKER_ROLES,
     schema: z.object({
-      resource_kind: ClaimResourceKind.exclude(['experiment']),
+      resource_kind: ClaimResourceKind.exclude(['experiment', 'card']),
       resource_ref: z.string().min(1).max(500),
       mode: ClaimMode.optional(),
       intent: z.string().min(1).max(300),

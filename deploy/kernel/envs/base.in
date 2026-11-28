@@ -1,0 +1,13 @@
+# 所有环境共用的底层：内核网关 + 常用科学计算栈。
+# 单独一层安装，七个环境镜像共享这一层（磁盘上只占一份）。
+jupyter_kernel_gateway
+ipykernel
+ipywidgets
+numpy
+pandas
+scipy
+matplotlib
+seaborn
+tqdm
+pyarrow
+openpyxl

@@ -211,7 +211,7 @@ describe('结构化内容与固定版本', () => {
     }>();
     expect(page.items.find((entry) => entry.id === item.id)?.preview).toContain('修改后的素材内容');
   });
-  it('审阅捕获工作簿固定快照，协作编辑改变摘要而旧审阅与旧数据不漂移', async () => {
+  it('工作簿协作编辑产生新快照，旧数据保持固定', async () => {
     const item = await createItem({
       kind: 'table',
       title: '审阅表',
@@ -235,15 +235,6 @@ describe('结构化内容与固定版本', () => {
     expect(unchanged.contentHash).toBe(first.contentHash);
     expect(unchanged.currentTables.find((entry) => entry.itemId === item.id)).toEqual(captured);
 
-    const createdReview = await owner.req('POST', `/projects/${projectId}/reviews`, {
-      targetKind: 'research_record',
-      targetId: recordId,
-      title: '表格审阅',
-      reviewerIds: [owner.user.id],
-    });
-    expect(createdReview.statusCode, createdReview.body).toBe(201);
-    const review = createdReview.json<{ id: string; snapshot: string }>();
-    expect(review.snapshot).toContain(captured.artifactId);
     expect(
       (
         await owner.req('POST', `/projects/${projectId}/docs/${item.resource!.id}/edit`, {
@@ -264,9 +255,6 @@ describe('结构化内容与固定版本', () => {
       `/projects/${projectId}/research/artifacts/${next.artifactId}/download`,
     );
     expect(Object.values(JSON.parse(currentSnapshot.body).rows[0].cells)).toEqual([9]);
-    const oldReview = await owner.req('GET', `/projects/${projectId}/reviews/${review.id}`);
-    expect(oldReview.json<{ snapshot: string }>().snapshot).toBe(review.snapshot);
-    expect(review.snapshot).not.toContain(next.artifactId);
 
     expect(
       (await owner.req('DELETE', `/projects/${projectId}/docs/${item.resource!.id}`)).statusCode,

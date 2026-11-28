@@ -27,7 +27,7 @@ export function helpPaletteCommands(
       id: 'help-center',
       group: tr('跳转'),
       label: tr('帮助中心'),
-      hint: tr('各模块怎么用、快捷键、常见问题'),
+      hint: tr('操作指南'),
       icon: CircleHelp,
       keywords: tr('help faq 帮助 文档 快捷键 shortcut ?'),
       run: go(projectPath(projectId, 'help')),

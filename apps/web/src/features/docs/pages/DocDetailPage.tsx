@@ -1,13 +1,14 @@
+import { MaterialActions } from '@/components/chat/MaterialActions';
+import { useSaveVersion } from '@/features/versioning/api';
 import { PageTitle } from '@/components/layout/Page';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
   ArchiveRestore,
   Download,
   FileQuestion,
-  GitPullRequest,
   History,
   Link2,
   ListTree,
@@ -39,7 +40,6 @@ import { cn } from '@/lib/cn';
 import { useMotionPreset } from '@/lib/motion';
 import { canWrite, useMyRole } from '@/lib/project';
 import { useMeUser } from '@/lib/session';
-import { RequestReviewDialog } from '@/features/reviews';
 import { effectiveAccess, useShareEvents } from '@/features/sharing/api';
 import { SharePanel } from '@/features/sharing/SharePanel';
 import { SpaceBadge } from '@/features/sharing/SpaceBadge';
@@ -147,8 +147,7 @@ function DocWorkspace({
         collab={collab}
         editable={editable}
         canArchive={accessAtLeast(access, 'edit')}
-        // 审阅人要能打开文档：个人文档先移到团队空间再发起审阅
-        canReview={canWrite(role) && teamDoc}
+        canShareMaterials={canWrite(role) && teamDoc}
         back={back}
         outlineToggle={
           hasOutline ? (
@@ -179,7 +178,11 @@ function DocWorkspace({
         peers={collab?.peers ?? []}
         onJump={(index) => setJumpTo({ index, nonce: Date.now() })}
       />
-      <div ref={editorArea} className="flex min-h-0 flex-1 border-t border-line">
+      <div
+        id={`document-body-${meta.id}`}
+        ref={editorArea}
+        className="flex min-h-0 flex-1 border-t border-line"
+      >
         <AnimatePresence initial={false}>
           {hasOutline && outlineOpen && outline.length > 0 && (
             <OutlinePanel
@@ -232,7 +235,7 @@ function DocHeader({
   collab,
   editable,
   canArchive,
-  canReview,
+  canShareMaterials,
   back,
   outlineToggle,
 }: {
@@ -241,15 +244,17 @@ function DocHeader({
   collab: CollabDoc | null;
   editable: boolean;
   canArchive: boolean;
-  /** 发起审阅需要 write 角色（API §2.10），访客不显示入口 */
-  canReview: boolean;
+  canShareMaterials: boolean;
   back: React.ReactNode;
   outlineToggle: React.ReactNode;
 }) {
   const navigate = useNavigate();
   const patch = usePatchDoc(pid, meta.id);
+  const [params, setParams] = useSearchParams();
+  const requestedVersion = params.get('version');
   const [versionsOpen, setVersionsOpen] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const saveVersion = useSaveVersion(pid, 'document', meta.id);
+  const docPath = projectPath(pid, `docs/${meta.id}`);
   const [shareOpen, setShareOpen] = useState(false);
   const personal = meta.space === 'personal';
 
@@ -345,17 +350,6 @@ function DocHeader({
           <IconButton label={tr('版本历史')} onClick={() => setVersionsOpen(true)}>
             <History size={16} strokeWidth={1.75} />
           </IconButton>
-          {canReview && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="hidden sm:inline-flex"
-              leftIcon={<GitPullRequest size={14} strokeWidth={1.75} aria-hidden />}
-              onClick={() => setReviewOpen(true)}
-            >
-              {tr('请求审阅')}
-            </Button>
-          )}
           <Button
             variant={personal && meta.access === 'manage' ? 'primary' : 'secondary'}
             size="sm"
@@ -375,14 +369,36 @@ function DocHeader({
               </IconButton>
             }
           >
-            {canReview && (
+            {editable && (
               <MenuItem
-                className="sm:hidden"
-                icon={<GitPullRequest size={14} strokeWidth={1.75} />}
-                onSelect={() => setReviewOpen(true)}
+                onSelect={() =>
+                  navigate(
+                    `/p/${pid}/press?${new URLSearchParams({ projectId: pid, docId: meta.id })}`,
+                  )
+                }
               >
-                {tr('请求审阅')}
+                {tr('以此稿投稿')}
               </MenuItem>
+            )}
+            {!personal && canShareMaterials && (
+              <MaterialActions
+                inMenu
+                pid={pid}
+                title={meta.title}
+                href={docPath}
+                resourceId={meta.id}
+                revision={meta.updatedAt}
+                scopeId={`document-body-${meta.id}`}
+                reportSource="document"
+                {...(editable && !meta.archivedAt
+                  ? {
+                      pinVersion: async () => {
+                        const v = await saveVersion.mutateAsync(tr('讨论引用的版本'));
+                        return { href: `${docPath}?version=${v.id}`, revision: v.id };
+                      },
+                    }
+                  : {})}
+              />
             )}
             <MenuItem
               icon={<Download size={14} strokeWidth={1.75} />}
@@ -433,21 +449,23 @@ function DocHeader({
         onClose={() => setShareOpen(false)}
       />
       <VersionHistorySheet
-        open={versionsOpen}
-        onOpenChange={setVersionsOpen}
+        key={requestedVersion ?? 'versions'}
+        open={versionsOpen || Boolean(requestedVersion)}
+        initialVersionId={requestedVersion}
+        onOpenChange={(open) => {
+          setVersionsOpen(open);
+          if (!open && requestedVersion) {
+            const next = new URLSearchParams(params);
+            next.delete('version');
+            setParams(next, { replace: true });
+          }
+        }}
         pid={pid}
         targetKind="document"
         targetId={meta.id}
         title={meta.title}
         editable={editable && !meta.archivedAt}
       />
-      {canReview && (
-        <RequestReviewDialog
-          open={reviewOpen}
-          onOpenChange={setReviewOpen}
-          defaultTarget={{ kind: 'document', id: meta.id, title: meta.title }}
-        />
-      )}
     </header>
   );
 }

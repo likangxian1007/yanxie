@@ -24,9 +24,9 @@ export const hybridModule: ModuleDef = {
     );
 
     app.post('/hybrid/redact-preview', async (req): Promise<HybridRedactPreview> => {
-      await requireUser(req);
+      const user = await requireUser(req);
       const { text } = parse(HybridRedactPreviewInput, req.body);
-      return redactPreview(ctx.config, text);
+      return redactPreview(ctx.config, text, { userId: user.id, projectId: null });
     });
   },
 };

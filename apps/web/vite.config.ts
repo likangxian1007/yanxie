@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { buildInfoPlugin, readBuildInfo } from './tooling/build-info';
 import { directUiImports } from './tooling/direct-ui-imports';
 
 const API_TARGET = 'http://localhost:8787';
@@ -23,16 +24,21 @@ const APP_VERSION = (
   }
 ).version;
 
+const BUILD_INFO = readBuildInfo();
+
 export default defineConfig({
   base: process.env.VITEST ? '/' : basePath(process.env.VITE_BASE_PATH),
   define: {
     // 反馈诊断与前端报错上报带上构建版本
     __APP_VERSION__: JSON.stringify(APP_VERSION),
+    // 左上角版本徽标与「有新版本」检测
+    __BUILD_INFO__: JSON.stringify(BUILD_INFO),
   },
   plugins: [
     directUiImports(readFileSync(new URL('./src/components/ui/index.ts', import.meta.url), 'utf8')),
     react(),
     tailwindcss(),
+    buildInfoPlugin(BUILD_INFO),
   ],
   resolve: {
     dedupe: ['react', 'react-dom', 'react-router'],
@@ -44,7 +50,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': { target: API_TARGET, changeOrigin: true },
+      // ws: true 让算力节点（/api/v1/compute/ws）也能经开发服务器连上
+      '/api': { target: API_TARGET, ws: true, changeOrigin: true },
       '/ws': { target: WS_TARGET, ws: true, changeOrigin: true },
       '/collab': { target: WS_TARGET, ws: true, changeOrigin: true },
     },

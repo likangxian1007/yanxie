@@ -403,10 +403,13 @@ export function fitEffort(m: ProviderModelRow, wanted: string): ReasoningEffort 
 }
 
 const clients = new Map<string, OpenAI>();
-/** OpenRouter 要求的来源标识（展示在它的排行榜 / 账单里） */
-const OPENROUTER_HEADERS = {
+/**
+ * OpenRouter 要求的来源标识（展示在它的排行榜 / 账单里）。
+ * HTTP 头只能是 ASCII：写中文会让 undici 在发请求前抛 ByteString 错，所有 OpenRouter 回合直接失败。
+ */
+export const OPENROUTER_HEADERS = {
   'HTTP-Referer': 'https://co.thinkloft.io', // i18n-ignore
-  'X-Title': '研协', // i18n-ignore
+  'X-Title': 'Yanxie', // i18n-ignore
 };
 
 export function isOpenRouterUrl(url: string) {

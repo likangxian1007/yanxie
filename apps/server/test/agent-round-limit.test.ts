@@ -123,6 +123,20 @@ describe('步数用尽：自动续跑、如实停下、可继续', () => {
     expect(
       steps.some((s) => s.name === 'goal_reminder' && s.content.includes('线程「无穷检索」')),
     ).toBe(true);
+    // 给 agent 的提醒标成内部步骤（工作过程不显示），内容原样保留给历史重放
+    const reminders = steps.filter((s) => s.name === 'nudge' || s.name === 'goal_reminder');
+    expect(reminders.length).toBeGreaterThan(0);
+    expect(reminders.every((s) => s.data.internal === true)).toBe(true);
+    expect(reminders.every((s) => s.content.startsWith('<system-note>'))).toBe(true);
+
+    // 协调者的唤醒步骤：content 仍是给模型的信封，summary 只有成员原话
+    const coord = agents.find((a) => a.role === 'coordinator')!;
+    const coordSteps = (await owner.req('GET', `${P}/agents/${coord.id}/steps?limit=100`)).json<
+      Page<AgentStep>
+    >().items;
+    const wake = coordSteps.find((s) => s.name === 'wake')!;
+    expect(wake.content).toContain('<message from="human" trust="principal"');
+    expect(wake.data.summary).toBe('帮我调研一下相关工作');
 
     const t1 = (await owner.req('GET', `${P}/threads/${thread.id}`)).json<Thread>();
     expect(t1.statusBucket).toBe('idle');
@@ -149,7 +163,7 @@ describe('步数用尽：自动续跑、如实停下、可继续', () => {
     >().items;
     expect(msgs2.at(-1)!.body).toBe('接着做完了。');
     expect((await owner.req('GET', `${P}/threads/${thread.id}`)).json<Thread>().statusBucket).toBe(
-      'review_ready',
+      'idle',
     );
   }, 120_000);
 });

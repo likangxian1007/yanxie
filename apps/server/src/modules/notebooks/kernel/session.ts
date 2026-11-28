@@ -170,6 +170,8 @@ export class KernelSession {
   constructor(
     readonly client: KernelGatewayClient,
     readonly kernelId: string,
+    /** 内核语言：只有 Python 内核注入 srh 模块和 matplotlib 设置（R 内核的设置在镜像的 Rprofile.site 里） */
+    private readonly opts: { language?: 'python' | 'r' } = {},
   ) {}
 
   async connect(): Promise<void> {
@@ -196,7 +198,7 @@ export class KernelSession {
     // 等内核就绪（kernel_info 有回复即就绪）
     await this.request('kernel_info_request', {}, 60_000);
     this.setStatus('idle');
-    await this.runSilent(KERNEL_STARTUP_CODE);
+    if ((this.opts.language ?? 'python') === 'python') await this.runSilent(KERNEL_STARTUP_CODE);
   }
 
   get alive() {

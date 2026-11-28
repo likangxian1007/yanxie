@@ -14,7 +14,6 @@ import type {
   ResearchRecord,
   ResearchRun,
   Thread,
-  Todo,
 } from '@srh/shared';
 import { startAgentRuntime } from '../src/agents/runtime';
 import type { ChatModel, ChatRequest, ChatResult } from '../src/agents/llm/complete';
@@ -93,7 +92,7 @@ async function write<T>(
   });
 }
 
-it('官方 MCP 客户端独立完成文档、文件与待办工作流', async () => {
+it('官方 MCP 客户端独立完成文档与文件工作流', async () => {
   const original = await owner.req('POST', `/projects/${project.id}/docs`, {
     title: '个人研究资料',
     kind: 'doc',
@@ -187,16 +186,6 @@ it('官方 MCP 客户端独立完成文档、文件与待办工作流', async ()
     expect(Buffer.from(download.data.base64, 'base64')).toEqual(bytes);
     expect(download.data.sha256).toBe(sha(bytes));
     expect(download.data.nextOffset).toBeNull();
-    const todo = await write<Todo>(client, 'POST /projects/:projectId/todos', params(), {
-      title: '检查外部分析',
-    });
-    const completed = await write<Todo>(
-      client,
-      'PATCH /projects/:projectId/todos/:todoId',
-      params({ todoId: todo.data.id }),
-      { done: true },
-    );
-    expect(completed.data.done).toBe(true);
   } finally {
     await client.close();
   }

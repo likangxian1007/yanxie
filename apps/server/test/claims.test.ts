@@ -79,7 +79,7 @@ describe('overlap helpers', () => {
         { resourceKind: 'topic', resourceRef: 'baseline 复现' },
       ),
     ).toBe(true);
-    expect(overlap({ resourceKind: 'card', resourceRef: 'crd_1' }, doc)).toBe(false);
+    expect(overlap({ resourceKind: 'research', resourceRef: 'rrc_1' }, doc)).toBe(false);
   });
 });
 
@@ -252,10 +252,10 @@ describe('claims service semantics', () => {
 
   it('same thread never conflicts', async () => {
     const input = {
-      resourceKind: 'card' as const,
-      resourceRef: 'crd_1',
+      resourceKind: 'research' as const,
+      resourceRef: 'rrc_1',
       mode: 'exclusive' as const,
-      intent: '更新卡片',
+      intent: '更新研究空间',
       ttlSec: 1800,
       threadId: 'thr_same',
     };
@@ -312,8 +312,8 @@ describe('claims service semantics', () => {
 
   it('expiry marks claims expired and frees the resource; renew of expired → 409', async () => {
     const c = await createClaim(ctx(), agent(10), project.id, {
-      resourceKind: 'card',
-      resourceRef: 'card_1',
+      resourceKind: 'research',
+      resourceRef: 'rrc_expiry',
       mode: 'exclusive',
       intent: '跑实验',
       ttlSec: 60,
@@ -338,8 +338,8 @@ describe('claims service semantics', () => {
       error: { code: 'conflict', message: '认领已过期，请重新认领' },
     });
     const other = await createClaim(ctx(), agent(11), project.id, {
-      resourceKind: 'card',
-      resourceRef: 'card_1',
+      resourceKind: 'research',
+      resourceRef: 'rrc_expiry',
       mode: 'exclusive',
       intent: '接着跑',
       ttlSec: 60,
@@ -349,8 +349,8 @@ describe('claims service semantics', () => {
 
   it('thread heartbeat and release', async () => {
     const c = await createClaim(ctx(), agent(12), project.id, {
-      resourceKind: 'card',
-      resourceRef: 'crd_hb',
+      resourceKind: 'research',
+      resourceRef: 'rrc_hb',
       mode: 'exclusive',
       intent: '心跳',
       ttlSec: 60,

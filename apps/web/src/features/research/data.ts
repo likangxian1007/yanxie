@@ -170,7 +170,6 @@ export function useResearchEvents(pid: string) {
     if (event.type.startsWith('research.')) {
       void qc.invalidateQueries({ queryKey: researchKey(pid) });
       void qc.invalidateQueries({ queryKey: ['p', pid, 'outputs'] });
-      void qc.invalidateQueries({ queryKey: ['p', pid, 'reviews'] });
     }
   });
 }

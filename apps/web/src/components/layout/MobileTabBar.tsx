@@ -11,7 +11,7 @@ import { projectPath, type NavItem } from './nav-items';
 import { tr } from '@/lib/i18n';
 
 /**
- * 手机底部标签栏（< 768px）：协作台 · 线程 · 待我处理 · 审阅 · 更多。
+ * 手机底部标签栏（< 768px）：协作台 · 文档 · 待我处理 · 项目文献库 · 更多。
  * - 放在外壳的纵向 flex 里、滚动区下面，所以内容和吸底的 Composer 天然停在它上方，不会被挡住；
  * - 选中项的胶囊底色用 layoutId 在标签之间滑动（spring.snappy）；
  * - 输入框获得焦点（软键盘弹起）时整条收起，把高度让给键盘上方的输入区；

@@ -1,0 +1,3 @@
+# R 统计（社科）：Python 部分只用共用底层；R 与 R 包由 apt.lock（Debian 快照）固定
+-c ../base.lock
+-r ../base.in

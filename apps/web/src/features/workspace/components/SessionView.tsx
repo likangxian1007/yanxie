@@ -1,4 +1,8 @@
-import { clearSubmittedDraft, useConversationDraft } from '@/components/chat/conversation-drafts';
+import {
+  clearSubmittedDraft,
+  restoreFailedDraft,
+  useConversationDraft,
+} from '@/components/chat/conversation-drafts';
 import { useState } from 'react';
 import { Navigate, useNavigate, useLocation } from 'react-router';
 import { CloudOff, MessagesSquare, SearchX } from 'lucide-react';
@@ -14,7 +18,7 @@ import { useSendMessage } from '@/lib/messages';
 import { isAgentBusy, useThread, useThreadAgent } from '@/lib/project';
 import { useMeUser } from '@/lib/session';
 import { useStopAgent } from '../workspace-api';
-import { ForwardDialog } from './ForwardDialog';
+import { ForwardDialog, type ShareSelection } from './ForwardDialog';
 import { SessionHeader } from './SessionHeader';
 import { SessionPlan } from './SessionPlan';
 import { tr } from '@/lib/i18n';
@@ -70,6 +74,11 @@ export function SessionView({ projectId, threadId, writable }: SessionViewProps)
   const send = useSendMessage(projectId, threadId, me);
   const stop = useStopAgent(projectId);
   const [draft, setDraft] = useConversationDraft(projectId, threadId, me?.id);
+  const [selection, setSelection] = useState<ShareSelection>();
+  const openShare = () => {
+    setSelection(undefined);
+    setForwardOpen(true);
+  };
   const [forwardOpen, setForwardOpen] = useState(false);
   const navigate = useNavigate();
   const backLink = (
@@ -136,7 +145,7 @@ export function SessionView({ projectId, threadId, writable }: SessionViewProps)
           thread={thread}
           agent={agent}
           writable={writable}
-          onForward={() => setForwardOpen(true)}
+          onForward={openShare}
         />
         <AgentHaltedBanner
           projectId={projectId}
@@ -148,6 +157,10 @@ export function SessionView({ projectId, threadId, writable }: SessionViewProps)
         <SessionPlan thread={thread} agent={agent} className="mb-5" />
         <MessageFeed
           channel="all"
+          onShare={(message, text) => {
+            setSelection({ message, text });
+            setForwardOpen(true);
+          }}
           projectId={projectId}
           threadId={thread.id}
           me={me}
@@ -167,7 +180,7 @@ export function SessionView({ projectId, threadId, writable }: SessionViewProps)
         agent={agent}
         personal
         writable={writable}
-        onForward={() => setForwardOpen(true)}
+        onForward={openShare}
         value={draft}
         onChange={setDraft}
         label={tr('给个人助手的消息')}
@@ -184,16 +197,19 @@ export function SessionView({ projectId, threadId, writable }: SessionViewProps)
         sendDisabled={send.isPending}
         onSubmit={(m) => {
           const submitted = draft;
+          // 先清空：输入框里的字直接飞成气泡（lib/send-flight.ts）；失败再放回去
+          clearSubmittedDraft(projectId, thread.id, me?.id, 'agent', submitted);
           send.mutate(m, {
-            onSuccess: () => clearSubmittedDraft(projectId, thread.id, me?.id, 'agent', submitted),
             onError: (e) => {
+              restoreFailedDraft(projectId, thread.id, me?.id, 'agent', submitted);
               toast.error(tr('消息没发出去'), e.message);
             },
           });
         }}
       />
-      {writable && (
+      {writable && forwardOpen && (
         <ForwardDialog
+          initial={selection}
           projectId={projectId}
           thread={thread}
           open={forwardOpen}

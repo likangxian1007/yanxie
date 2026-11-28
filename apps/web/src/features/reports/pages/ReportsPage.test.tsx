@@ -109,20 +109,20 @@ describe('ReportsPage', () => {
     ]);
     expect(within(items[1] as HTMLElement).getByText('定稿')).toBeInTheDocument();
     expect(
-      within(items[1] as HTMLElement).getByText('整理了 12 个线程 · 5 个实验 · 3 个审阅'),
+      within(items[1] as HTMLElement).getByText('整理了 12 个线程 · 5 个实验'),
     ).toBeInTheDocument();
     expect(within(items[0] as HTMLElement).getByText('生成中')).toBeInTheDocument();
     expect(within(items[0] as HTMLElement).getByText('正在整理这一期的上下文')).toBeInTheDocument();
     expect(
       within(items[2] as HTMLElement).getByText(/生成失败：模型服务暂时不可用/u),
     ).toBeInTheDocument();
+    expect(within(items[0] as HTMLElement).getByRole('link', { name: '预览' })).toHaveAttribute(
+      'href',
+      '/p/p1/reports?preview=report%3Ab',
+    );
     expect(
       within(items[0] as HTMLElement).getByRole('link', { name: '第 9 周组会' }),
-    ).toHaveAttribute('href', '/p/p1/reports?preview=report%3Ab');
-    expect(within(items[0] as HTMLElement).getByRole('link', { name: '完整页面' })).toHaveAttribute(
-      'href',
-      '/p/p1/reports/b?returnTo=%2Fp%2Fp1%2Freports',
-    );
+    ).toHaveAttribute('href', '/p/p1/reports/b?returnTo=%2Fp%2Fp1%2Freports');
   });
 
   it('从 URL 恢复搜索状态，预览保留其他参数，完整页入口仍可达', async () => {
@@ -131,13 +131,13 @@ describe('ReportsPage', () => {
       report('b', { title: '基线周报' }),
     ];
     renderPage('/p/p1/reports?q=消融&status=final&other=keep');
-    expect(await screen.findByRole('link', { name: '消融结果' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: '预览' })).toHaveAttribute(
       'href',
       '/p/p1/reports?q=%E6%B6%88%E8%9E%8D&status=final&other=keep&preview=report%3Aa',
     );
     expect(screen.getByRole('searchbox', { name: '搜索汇报' })).toHaveValue('消融');
     expect(screen.queryByRole('link', { name: '基线周报' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('link', { name: '完整页面' }));
+    fireEvent.click(screen.getByRole('link', { name: '消融结果' }));
     expect(await screen.findByRole('heading', { name: '汇报详情' })).toBeInTheDocument();
   });
 
@@ -150,6 +150,7 @@ describe('ReportsPage', () => {
     const title = within(dialog).getByLabelText('标题') as HTMLInputElement;
     expect(title.value).toMatch(/^组会汇报 · \d+月\d+日–\d+月\d+日$/u);
 
+    fireEvent.click(within(dialog).getByRole('radio', { name: '本期课题记录' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '上周' }));
     fireEvent.change(within(dialog).getByLabelText(/额外要求/u), {
       target: { value: '重点讲消融实验' },
@@ -169,6 +170,7 @@ describe('ReportsPage', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: '生成汇报' }));
     const dialog = await screen.findByRole('dialog', { name: '生成汇报' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: '本期课题记录' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '自定义' }));
     fireEvent.change(within(dialog).getByLabelText('开始日期'), {
       target: { value: '2026-10-27' },

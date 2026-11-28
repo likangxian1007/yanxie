@@ -8,10 +8,10 @@ describe('手机底部标签栏：纯逻辑', () => {
   it('按路由第一段判断当前标签，协作台只认项目根', () => {
     expect(activeTabKey(`/p/${PID}`, PID)).toBe('timeline');
     expect(activeTabKey(`/p/${PID}/`, PID)).toBe('timeline');
-    expect(activeTabKey(`/p/${PID}/threads/thr_1`, PID)).toBe('threads');
+    expect(activeTabKey(`/p/${PID}/threads/thr_1`, PID)).toBe('more');
     expect(activeTabKey(`/p/${PID}/inbox`, PID)).toBe('inbox');
-    expect(activeTabKey(`/p/${PID}/reviews/rev_1`, PID)).toBe('reviews');
-    expect(activeTabKey(`/p/${PID}/docs/doc_1`, PID)).toBe('more');
+    expect(activeTabKey(`/p/${PID}/reviews/rev_1`, PID)).toBeNull();
+    expect(activeTabKey(`/p/${PID}/docs/doc_1`, PID)).toBe('docs');
     expect(activeTabKey(`/p/${PID}/help`, PID)).toBe('more');
     expect(activeTabKey(`/p/other/threads`, PID)).toBeNull();
     expect(activeTabKey('/login', PID)).toBeNull();
@@ -20,13 +20,22 @@ describe('手机底部标签栏：纯逻辑', () => {
   it('「更多」里是标签栏以外的页面，含设置和帮助，不重复标签栏里的', () => {
     const labels = MORE_NAV.map((i) => i.label);
     expect(labels).toEqual(
-      expect.arrayContaining(['文档', '任务', '研究空间', '组会汇报', '设置', '帮助']),
+      expect.arrayContaining([
+        '线程',
+        '技能库',
+        '项目记忆',
+        '定时任务',
+        '研究空间',
+        '组会汇报',
+        '设置',
+        '帮助',
+      ]),
     );
     expect(labels).not.toContain('实验');
     expect(labels).not.toContain('云电脑');
     expect(labels).not.toContain('协作台');
-    expect(labels).not.toContain('线程');
-    expect(labels).not.toContain('审阅');
+    expect(labels).not.toContain('文档');
+    expect(labels).not.toContain('项目文献库');
   });
 
   it('只有可输入的元素才算会弹软键盘', () => {
@@ -61,7 +70,7 @@ describe('手机底部标签栏：外壳里', () => {
   it('五个入口齐全，协作台高亮', async () => {
     renderShell();
     const bar = await screen.findByRole('navigation', { name: TABBAR_LABEL });
-    for (const name of ['协作台', '线程', '待我处理', '审阅']) {
+    for (const name of ['协作台', '文档', '待我处理', '项目文献库']) {
       expect(within(bar).getByRole('link', { name })).toBeInTheDocument();
     }
     expect(within(bar).getByRole('link', { name: '协作台' })).toHaveAttribute(

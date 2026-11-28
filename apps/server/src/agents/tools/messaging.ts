@@ -1,6 +1,9 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { getPageRow } from '../../modules/pages/service';
+import { and, eq, gt, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { OutputKind } from '@srh/shared';
+import { getConversationFile, snapshotSharedFile } from '../../modules/files/service';
+import { agentViewer } from './viewer';
+import { isId, OutputKind } from '@srh/shared';
 import { agentSessions, decisions, messages, threads } from '../../db/schema';
 import {
   createDecision,
@@ -16,6 +19,8 @@ import {
   getMessageRow,
   setReaction,
 } from '../../modules/timeline/service';
+import { createProjectTodo, startThreadTodos } from '../../modules/project-todos/service';
+import { proposeTidy } from '../../modules/threads/tidy';
 import { enqueueWake } from '../runtime/wake';
 import { ALL_ROLES, defineTool, ToolError, WORKER_ROLES, type ToolContext } from './types';
 
@@ -34,7 +39,61 @@ const Outputs = z
   )
   .max(10)
   .optional()
-  .describe('本条消息交付的产出（文件 id、链接 URL、文档 id、汇报 id），会进资料库');
+  .describe(
+    '本条消息交付的产出（文件 id、链接 URL、文档 id、汇报 id、交互页面 page_id），会进资料库',
+  );
+
+async function pinFile(tc: ToolContext, id: string) {
+  const owner = (await agentViewer(tc)).userId;
+  const file = await getConversationFile(tc.ctx, tc.project.id, id, owner);
+  if (!file) throw new ToolError('引用的文件不在当前会话的可见范围');
+  if (file.ownerUserId || (!owner && file.path.startsWith('attachments/'))) return file;
+  return snapshotSharedFile(tc.ctx, tc.project.id, file.id, owner, tc.actor);
+}
+
+async function delivery(
+  tc: ToolContext,
+  selected: z.infer<typeof Outputs>,
+  references: string[] = [],
+) {
+  const outputs = [];
+  for (const o of selected ?? []) {
+    if (o.kind === 'file' && isId('file', o.ref)) {
+      const pinned = await pinFile(tc, o.ref);
+      outputs.push({ ...o, ref: pinned.id });
+    } else if (o.kind === 'page') {
+      // 交互页面：ref 必须是本课题里真实发布过的页面，否则消息上会出现打不开的卡片
+      const page = await getPageRow(
+        tc.ctx,
+        tc.project.id,
+        o.ref,
+        (await agentViewer(tc)).userId,
+      ).catch(() => null);
+      if (!page)
+        throw new ToolError(`页面 ${o.ref} 不存在：先用 publish_page 发布，再附上它返回的 page_id`);
+      outputs.push({ ...o, title: o.title || page.title });
+    } else {
+      outputs.push(o);
+    }
+  }
+  const meta: Record<string, unknown> = { agentSessionId: tc.session.id };
+  if (outputs.length) {
+    const files = [];
+    const automatic = tc.sources?.files ?? [];
+    for (const id of new Set([...references, ...automatic.map((f) => f.id)])) {
+      const pinned = await pinFile(tc, id);
+      files.push({ id: pinned.id, title: pinned.name });
+    }
+    meta.deliverySources = { files, requests: tc.sources?.requests ?? [] };
+  }
+  return { outputs, meta };
+}
+
+const sourceFiles = z
+  .array(z.string().min(1))
+  .max(12)
+  .optional()
+  .describe('用于这次结果的数据、脚本或配置文件 id。本轮成员消息附件会自动关联。');
 
 function ownThread(tc: ToolContext) {
   if (!tc.thread) throw new ToolError('这个会话没有线程');
@@ -49,6 +108,11 @@ function activityFromStatus(text: string): string | null {
   return line ? line.slice(1).trim().slice(0, 80) : null;
 }
 
+/** 成员对线程禁言了协调者时 message_thread 的回复（对齐 DSH 的 QUIET_TO_THREAD） */
+export const MUTED_THREAD_ERROR =
+  '成员对这个线程禁言了你：他们在直接和它协作，你不要插手。这次什么都没发出去。不要催促、改派、打断或重启它，也不要替它做决定。' +
+  '如果成员在协作台明确要你转话给它，调用 message_thread 并把成员那条消息放进 context_message_ids。';
+
 /** 消息必须属于本项目，且对这个 agent 可见（个人会话只对它自己的个人 agent 可见） */
 async function visibleMessage(tc: ToolContext, messageId: string) {
   const row = await getMessageRow(tc.ctx, tc.project.id, messageId);
@@ -61,6 +125,30 @@ async function visibleMessage(tc: ToolContext, messageId: string) {
   return row;
 }
 
+/** start_thread 为成员的请求自动记的待办：锚点是成员消息（或转发卡片）时才记 */
+async function autoTodo(
+  tc: ToolContext,
+  threadId: string,
+  anchor: { id: string; authorKind: string; authorId: string | null; kind: string },
+  title: string,
+  workingFor: string | null,
+) {
+  if (anchor.authorKind !== 'user' && anchor.kind !== 'forward') return null;
+  try {
+    const { todo } = await createProjectTodo(tc.ctx, tc.actor, tc.project.id, {
+      text: title,
+      threadId,
+      messageId: anchor.id,
+      requestedBy: anchor.authorKind === 'user' ? anchor.authorId : workingFor,
+      auto: true,
+    });
+    return todo;
+  } catch (err) {
+    console.error('[start_thread] 自动记待办失败', err);
+    return null;
+  }
+}
+
 export const messagingTools = [
   defineTool({
     name: 'reply',
@@ -68,7 +156,11 @@ export const messagingTools = [
       '在你自己的线程（或个人会话）里发一条回复。只用于结果、阻塞、需要成员拍板的决定。没有 thread_id 参数。',
     roles: WORKER_ROLES,
     visible: true,
-    schema: z.object({ body: z.string().min(1).max(20_000), outputs: Outputs }),
+    schema: z.object({
+      body: z.string().min(1).max(20_000),
+      outputs: Outputs,
+      source_file_ids: sourceFiles,
+    }),
     async run(tc, args) {
       const thread = ownThread(tc);
       const msg = await createMessage(tc.ctx, {
@@ -76,8 +168,7 @@ export const messagingTools = [
         threadId: thread.id,
         author: tc.actor,
         body: args.body,
-        meta: { agentSessionId: tc.session.id },
-        outputs: args.outputs ?? [],
+        ...(await delivery(tc, args.outputs, args.source_file_ids)),
       });
       return { ok: true, message_id: msg.id };
     },
@@ -86,18 +177,21 @@ export const messagingTools = [
   defineTool({
     name: 'post_message',
     description:
-      '在项目时间线（协作台）发一条消息。协调者专用：回答项目问题、进度汇报、一行回执、拆分请求时的分项行。',
+      '在项目时间线（协作台）发一条消息。协调者专用：回答项目问题、交付结果或给拆分请求建立对应的讨论。',
     roles: ['coordinator'],
     visible: true,
-    schema: z.object({ body: z.string().min(1).max(8000), outputs: Outputs }),
+    schema: z.object({
+      body: z.string().min(1).max(8000),
+      outputs: Outputs,
+      source_file_ids: sourceFiles,
+    }),
     async run(tc, args) {
       const msg = await createMessage(tc.ctx, {
         projectId: tc.project.id,
         threadId: null,
         author: tc.actor,
         body: args.body,
-        meta: { agentSessionId: tc.session.id },
-        outputs: args.outputs ?? [],
+        ...(await delivery(tc, args.outputs, args.source_file_ids)),
       });
       return { ok: true, message_id: msg.id };
     },
@@ -118,6 +212,11 @@ export const messagingTools = [
       const updated = await updateThread(tc.ctx, thread, { statusText: args.text }, tc.actor);
       tc.thread = { ...thread, statusText: args.text };
       await tc.setActivity(activityFromStatus(args.text));
+      // 开工了：本线程自动记下、还没开始的待办转为「进行中」（失败不影响清单）
+      if (thread.kind === 'project')
+        await startThreadTodos(tc.ctx, tc.actor, tc.project.id, thread.id).catch((err) =>
+          console.error('[update_status] 待办转进行中失败', err),
+        );
       return { ok: true, status_bucket: updated.statusBucket };
     },
   }),
@@ -204,13 +303,71 @@ export const messagingTools = [
   defineTool({
     name: 'set_thread_label',
     description:
-      '设置本线程的标签（两三个字的模块名，优先复用 list_threads 里已有的标签原文）。空串清除。',
+      '设置本线程的标签（两三个字的模块名，优先复用 list_threads 里已有的标签原文；可用「父/子」两级，如「文献/综述」）。空串清除。协调者开线程时已打过标签的，不用再改。',
     roles: ['thread'],
-    schema: z.object({ label: z.string().max(20) }),
+    schema: z.object({ label: z.string().max(40) }),
     async run(tc, args) {
       const thread = ownThread(tc);
       await updateThread(tc.ctx, thread, { label: args.label.trim() || null }, tc.actor);
       return { ok: true };
+    },
+  }),
+
+  defineTool({
+    name: 'propose_tidy',
+    description:
+      '整理项目线程：发一张整理卡到协作台，列出要补的标签、要合并的近似标签、要标为已解决的线程（已完成且空闲超过 3 天）。成员勾选并点「应用」后才生效，你这一步什么都不会直接改。一次整理只发一张卡；没有可整理的就别发。',
+    roles: ['coordinator'],
+    visible: true,
+    schema: z.object({
+      summary: z
+        .string()
+        .min(1)
+        .max(300)
+        .describe(
+          '一句话说这次整理了什么，例如「补 3 个标签，合并 2 组近似标签，收起 1 个已完成线程」',
+        ),
+      labels: z
+        .array(
+          z.object({
+            thread_id: z.string(),
+            label: z.string().max(40).nullable().describe('新标签；null 清除'),
+            reason: z.string().max(120).optional(),
+          }),
+        )
+        .max(60)
+        .optional(),
+      merges: z
+        .array(
+          z.object({
+            from: z.string().min(1).max(40),
+            to: z.string().min(1).max(40),
+            reason: z.string().max(120).optional(),
+          }),
+        )
+        .max(20)
+        .optional(),
+      resolve: z
+        .array(z.object({ thread_id: z.string(), reason: z.string().max(120).optional() }))
+        .max(40)
+        .optional(),
+    }),
+    async run(tc, args) {
+      const res = await proposeTidy(tc.ctx, tc.project.id, tc.actor, args);
+      if (!res.messageId) {
+        return {
+          ok: false,
+          posted: false,
+          note: '没有需要改的，整理卡没发',
+          rejected: res.rejected,
+        };
+      }
+      return {
+        ok: true,
+        message_id: res.messageId,
+        changes: res.changes.length,
+        ...(res.rejected.length ? { rejected: res.rejected } : {}),
+      };
     },
   }),
 
@@ -335,18 +492,22 @@ export const messagingTools = [
     schema: z.object({
       anchor_message_id: z.string(),
       title: z.string().min(2).max(40).describe('4 到 12 个字，用成员自己的词'),
+      label: z
+        .string()
+        .max(40)
+        .optional()
+        .describe(
+          '线程标签：优先复用 list_threads 里已有的标签原文；需要细分时用「父/子」两级（如「文献/综述」）；都不合适才起一个两三个字的新标签',
+        ),
       brief: z.string().min(1).max(6000),
       context_message_ids: z.array(z.string()).max(8).optional(),
-      ack: z.string().min(1).max(300).describe('线程里的第一句话：先做什么'),
+      ack: z.string().min(1).max(300).optional().describe('兼容旧请求，开工状态显示在原消息上'),
       project_ack: z
         .string()
         .max(200)
         .optional()
-        .describe('时间线上一行“开始了”；同一批请求只第一条带'),
-      project_post_id: z
-        .string()
-        .optional()
-        .describe('同批后续请求：复用第一条 project_ack 的消息 id'),
+        .describe('兼容旧请求，状态由原消息上的线程卡显示'),
+      project_post_id: z.string().optional().describe('兼容旧请求，返回原问题的消息 id'),
       working_for_user_id: z.string().optional(),
     }),
     async run(tc, args) {
@@ -362,6 +523,7 @@ export const messagingTools = [
         projectId: tc.project.id,
         rootMessageId: anchor.id,
         title: args.title.trim(),
+        label: args.label ?? null,
         workingForUserId: workingFor,
         actor: tc.actor,
       });
@@ -372,26 +534,8 @@ export const messagingTools = [
           note: '这个锚点已经有线程，这次什么都没送达；用 message_thread 转过去',
         };
       }
-      let projectPostId = args.project_post_id ?? null;
-      if (args.project_ack?.trim() && !projectPostId) {
-        const post = await createMessage(tc.ctx, {
-          projectId: tc.project.id,
-          threadId: null,
-          author: tc.actor,
-          body: args.project_ack.trim(),
-          meta: { agentSessionId: tc.session.id, ackFor: res.thread.id },
-        });
-        projectPostId = post.id;
-      }
-      // 线程第一句话以线程 agent 的身份发出
-      const threadActor = { kind: 'agent' as const, id: res.sessionId, name: tc.actor.name };
-      await createMessage(tc.ctx, {
-        projectId: tc.project.id,
-        threadId: res.thread.id,
-        author: threadActor,
-        body: args.ack.trim(),
-        meta: { agentSessionId: res.sessionId },
-      });
+      // 成员的回执：为这次请求记一条待办，线程交付前一直留着（失败不影响开线程）
+      const todo = await autoTodo(tc, res.thread.id, anchor, args.title.trim(), workingFor);
       const cited = [
         ...(anchor.authorKind === 'user' || anchor.kind === 'forward' ? [anchor.id] : []),
         ...(args.context_message_ids ?? []),
@@ -407,7 +551,8 @@ export const messagingTools = [
         ok: true,
         thread_id: res.thread.id,
         link: `[${res.thread.title}](#${res.thread.id})`,
-        project_post_id: projectPostId,
+        project_post_id: anchor.id,
+        ...(todo ? { todo_id: todo.id } : {}),
       };
     },
   }),
@@ -432,6 +577,32 @@ export const messagingTools = [
         .where(eq(agentSessions.threadId, row.id));
       if (!session) throw new ToolError('这个线程没有 agent');
       const ids = args.context_message_ids ?? [];
+      if (row.coordinatorMutedAt) {
+        // 禁言期间只放行：引用了成员在禁言之后发的消息（成员明确让协调者转话）
+        const asked = ids.length
+          ? await tc.ctx.db.db
+              .select({ id: messages.id })
+              .from(messages)
+              .where(
+                and(
+                  inArray(messages.id, ids),
+                  eq(messages.projectId, tc.project.id),
+                  eq(messages.authorKind, 'user'),
+                  eq(messages.agentVisible, true),
+                  isNull(messages.deletedAt),
+                  gt(messages.createdAt, row.coordinatorMutedAt),
+                ),
+              )
+          : [];
+        if (!asked.length) {
+          return {
+            ok: false,
+            delivered: false,
+            coordinator_muted: true,
+            error: MUTED_THREAD_ERROR,
+          };
+        }
+      }
       let reopened = false;
       if (row.resolved && ids.length) {
         const userMsgs = await tc.ctx.db.db

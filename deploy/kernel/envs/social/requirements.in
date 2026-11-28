@@ -1,0 +1,15 @@
+# 社会科学定量：回归 / 面板 / 结构方程 / 因子分析 / 生存分析 / 问卷信效度，读 SPSS / Stata / SAS
+-c ../base.lock
+-r ../base.in
+statsmodels
+# factor_analyzer 0.5.1（最新版）调用 check_array(force_all_finite=…)，scikit-learn 1.8 删了这个参数；
+# 构建自检在这里失败过（2026-11-25），上游修复前锁在 1.7.x
+scikit-learn<1.8
+linearmodels
+pingouin
+semopy
+factor_analyzer
+lifelines
+pyreadstat
+scikit-posthocs
+xlrd

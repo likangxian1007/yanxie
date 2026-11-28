@@ -110,7 +110,7 @@ async function waitForQuiet(qc: QueryClient, isCancelled: () => boolean) {
 }
 
 /**
- * 空闲时要预加载代码的列表页：有首屏数据的轻量列表（看板、待办、线程……）排在前面，
+ * 空闲时要预加载代码的列表页：有首屏数据的轻量列表（线程、汇报等）排在前面，
  * 文档、文献库、设置、帮助随后；同一类里保持侧栏顺序。
  */
 export function idlePreloadQueue(groups: LazyRouteGroup[] = PROJECT_LAZY) {

@@ -1,0 +1,1 @@
+--index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Providers } from '@/app/providers';
 import { routes } from '@/app/router';
 import { useLayoutStore } from './layout-store';
+import { SECTIONS_STORAGE_KEY, useSidebarSections } from './sidebar-sections';
 
 const PID = 'prj_01JBTEST000000000000000000';
 const NOW = '2026-10-26T08:00:00.000Z';
@@ -84,7 +85,9 @@ describe('AppShell', () => {
   beforeEach(() => {
     loggedIn = true;
     healthUnavailable = false;
-    useLayoutStore.setState({ paletteOpen: false, rightPanelOpen: false });
+    useLayoutStore.setState({ paletteOpen: false, rightPanelOpen: false, sidebarCollapsed: false });
+    localStorage.removeItem(SECTIONS_STORAGE_KEY);
+    useSidebarSections.setState({ collapsed: [] });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
       const p = url.pathname;
@@ -146,52 +149,57 @@ describe('AppShell', () => {
     vi.unstubAllGlobals();
   });
 
-  it('侧栏按顺序渲染中文主导航', async () => {
+  it('侧栏按「工作 / 研究 / 资料 / 工具」两级分组渲染中文主导航', async () => {
     renderAt(`/p/${PID}`);
 
     const nav = await screen.findByRole('navigation', { name: '主导航' });
-    expect(within(nav).getByRole('button', { name: '资料' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    expect(within(nav).getByRole('button', { name: '推进' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    fireEvent.click(within(nav).getByRole('button', { name: '资料' }));
-    fireEvent.click(within(nav).getByRole('button', { name: '推进' }));
-    const links = within(nav).getAllByRole('link');
-    expect(links.map((a) => a.textContent?.replace(/\d+$/u, '').trim())).toEqual([
-      '协作台',
-      '我的工作区',
-      '个人文献库',
-      '待我处理',
-      '线程',
-      '方案与依据',
-      '文档',
-      '项目文献库',
-      '任务',
-      '研究空间',
-      '审阅',
-      '组会汇报',
-    ]);
-    expect(within(nav).getByRole('link', { name: '个人文献库' })).toHaveAttribute(
-      'href',
-      '/library',
-    );
-    expect(within(nav).getByRole('link', { name: '个人文献库' }).closest('ul')).toHaveAttribute(
-      'aria-label',
-      '我的工作区资料',
-    );
     expect(
       within(nav)
         .getAllByRole('heading')
         .map((heading) => heading.textContent),
-    ).toEqual(['资源']);
-    expect(within(nav).getByRole('link', { name: '协作台' })).toHaveAttribute(
-      'aria-current',
-      'page',
+    ).toEqual(['工作', '协作', '我的', '研究', '资料', '工具', '特色功能', '课题工具']);
+    // 默认全部展开
+    for (const name of ['工作', '协作', '我的', '研究', '资料', '工具', '特色功能', '课题工具'])
+      expect(within(nav).getByRole('button', { name })).toHaveAttribute('aria-expanded', 'true');
+    const links = within(nav).getAllByRole('link');
+    expect(links.map((a) => a.textContent?.replace(/\d+$/u, '').trim())).toEqual([
+      '协作台',
+      '线程',
+      '我的工作区',
+      '待我处理',
+      '研究空间',
+      '组会汇报',
+      '产出',
+      '文档',
+      '文献库',
+      '云主机与算力',
+      '期刊与会议',
+      '技能库',
+      '项目记忆',
+      '定时任务',
+    ]);
+    expect(within(nav).queryByRole('link', { name: '个人文献库' })).toBeNull();
+    expect(within(nav).queryByRole('heading', { name: '资源' })).toBeNull();
+    expect(within(nav).getByRole('link', { name: '云主机与算力' })).toHaveAttribute(
+      'href',
+      '/compute/plans',
     );
+    expect(within(nav).getByRole('link', { name: '文献库' })).toHaveAttribute(
+      'href',
+      `/p/${PID}/library`,
+    );
+    expect(within(nav).getByRole('link', { name: '期刊与会议' })).toHaveAttribute(
+      'href',
+      `/p/${PID}/press`,
+    );
+    expect(
+      within(within(nav).getByRole('list', { name: '特色功能' })).getAllByRole('link'),
+    ).toHaveLength(2);
+    const home = within(nav).getByRole('link', { name: '协作台' });
+    expect(home).toHaveAttribute('aria-current', 'page');
+    // 选中项在分组竖线上有强调色短条
+    expect(home.querySelector('[data-rail-marker]')).not.toBeNull();
+    expect(nav.querySelectorAll('[data-rail-marker]')).toHaveLength(1);
     expect(within(nav).getByRole('link', { name: /^线程/u })).toHaveAttribute(
       'href',
       `/p/${PID}/threads`,
@@ -202,31 +210,154 @@ describe('AppShell', () => {
     );
   });
 
-  it('当前资料路由自动展开资料组，推进保持折叠', async () => {
-    renderAt(`/p/${PID}/docs`);
-    const nav = await screen.findByRole('navigation', { name: '主导航' });
-    expect(within(nav).getByRole('button', { name: '资料' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-    expect(within(nav).getByRole('button', { name: '推进' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    expect(within(nav).getByRole('link', { name: '文档' })).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).queryByRole('link', { name: '看板' })).toBeNull();
+  it('分区和小组可以折叠，折叠状态记在 localStorage；收起后下方换成可点的图标条', async () => {
+    // 收起后只剩图标条里的那一个入口（带 data-nav-icon），竖线列表里的消失
+    const onlyIcon = async (nav: HTMLElement, name: string) => {
+      await waitFor(() => expect(within(nav).getAllByRole('link', { name })).toHaveLength(1));
+      const link = within(nav).getByRole('link', { name });
+      expect(link).toHaveAttribute('data-nav-icon');
+      return link;
+    };
+    const first = renderAt(`/p/${PID}/threads`);
+    let nav = await screen.findByRole('navigation', { name: '主导航' });
     fireEvent.click(within(nav).getByRole('button', { name: '资料' }));
     expect(within(nav).getByRole('button', { name: '资料' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
-    expect(within(nav).queryByRole('link', { name: '文档' })).toBeNull();
+    const strip = within(nav).getByRole('list', { name: '资料（已收起）' });
+    expect(within(strip).getByRole('link', { name: '文档' })).toHaveAttribute(
+      'href',
+      `/p/${PID}/docs`,
+    );
+    expect(within(strip).getByRole('link', { name: '文献库' })).toBeInTheDocument();
+    await onlyIcon(nav, '文档');
+    fireEvent.click(within(nav).getByRole('button', { name: '课题工具' }));
+    await onlyIcon(nav, '技能库');
+    // 同一分区里的另一个小组不受影响
+    expect(within(nav).getByRole('link', { name: '云主机与算力' })).not.toHaveAttribute(
+      'data-nav-icon',
+    );
+    expect(JSON.parse(localStorage.getItem(SECTIONS_STORAGE_KEY) ?? '[]')).toEqual([
+      'materials',
+      'tools.project',
+    ]);
+    // 当前页所在分区也能手动收起，当前页在图标条里高亮
+    fireEvent.click(within(nav).getByRole('button', { name: '协作' }));
+    expect(await onlyIcon(nav, '线程')).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(within(nav).getByRole('button', { name: '协作' }));
+    first.unmount();
+
+    // 重新打开（读 localStorage）：仍是收起的
+    useSidebarSections.setState({
+      collapsed: JSON.parse(localStorage.getItem(SECTIONS_STORAGE_KEY) ?? '[]') as string[],
+    });
+    const second = renderAt(`/p/${PID}/threads`);
+    nav = await screen.findByRole('navigation', { name: '主导航' });
+    expect(within(nav).getByRole('button', { name: '资料' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(within(nav).getByRole('button', { name: '课题工具' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    second.unmount();
+
+    // 打开收起分区里的页面：保持收起，当前页在图标条里高亮
+    renderAt(`/p/${PID}/docs`);
+    nav = await screen.findByRole('navigation', { name: '主导航' });
+    expect(within(nav).getByRole('button', { name: '资料' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(await onlyIcon(nav, '文档')).toHaveAttribute('aria-current', 'page');
+    expect(JSON.parse(localStorage.getItem(SECTIONS_STORAGE_KEY) ?? '[]')).toEqual([
+      'materials',
+      'tools.project',
+    ]);
+  });
+
+  it('四个分区全部收起时，每个入口仍以图标出现、可以直接点', async () => {
+    renderAt(`/p/${PID}/threads`);
+    const nav = await screen.findByRole('navigation', { name: '主导航' });
+    for (const name of ['工作', '研究', '资料', '工具'])
+      fireEvent.click(within(nav).getByRole('button', { name }));
+    await waitFor(() => expect(nav.querySelectorAll('[data-collapsed-strip]')).toHaveLength(4));
+    const icons = nav.querySelectorAll('a[data-nav-icon]');
+    expect(icons).toHaveLength(14);
+    expect(within(nav).getByRole('link', { name: '云主机与算力' })).toHaveAttribute(
+      'href',
+      '/compute/plans',
+    );
+    expect(within(nav).getByRole('link', { name: '线程' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).queryByRole('button', { name: '协作' })).toBeNull();
+  });
+
+  it('云主机与算力在 /compute 下的任何子页都高亮', async () => {
+    renderAt('/compute/rentals');
+    const nav = await screen.findByRole('navigation', { name: '主导航' });
+    expect(within(nav).getByRole('link', { name: '云主机与算力' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(nav).getByRole('link', { name: '协作台' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('收起的侧栏只显示图标，不显示分区标题', async () => {
+    useLayoutStore.setState({ sidebarCollapsed: true });
+    renderAt(`/p/${PID}`);
+    const nav = await screen.findByRole('navigation', { name: '主导航' });
+    expect(within(nav).queryAllByRole('heading')).toHaveLength(0);
+    expect(within(nav).getAllByRole('link')).toHaveLength(14);
+    expect(within(nav).getByRole('link', { name: '云主机与算力' })).toHaveAttribute(
+      'href',
+      '/compute/plans',
+    );
+  });
+
+  it('期刊与会议在课题外壳里打开，侧栏保留，刊会链接也留在课题里', async () => {
+    renderAt(`/p/${PID}/press?lang=zh`);
+    const nav = await screen.findByRole('navigation', { name: '主导航' });
+    expect(within(nav).getByRole('link', { name: '期刊与会议' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(
+      await screen.findByRole('heading', { level: 1, name: '期刊与会议' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '我的稿件' })).toHaveAttribute(
+      'href',
+      `/p/${PID}/publishing/all`,
+    );
+    const venue = screen
+      .getAllByRole('link')
+      .find((a) => a.getAttribute('href')?.startsWith(`/p/${PID}/press/`));
+    expect(venue).toBeDefined();
+    fireEvent.click(venue!);
+    expect(await screen.findByRole('link', { name: '全部刊会' })).toHaveAttribute(
+      'href',
+      `/p/${PID}/press?lang=zh`,
+    );
+    expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument();
   });
 
   it('设置使用专用目录，并保留返回课题入口', async () => {
     renderAt(`/p/${PID}/settings?tab=profile`);
     const nav = await screen.findByRole('navigation', { name: '设置分区' });
-    expect(within(nav).getAllByRole('link')).toHaveLength(15);
+    expect(within(nav).getAllByRole('link')).toHaveLength(19);
+    expect(within(nav).getByRole('link', { name: '用量' })).toHaveAttribute(
+      'href',
+      `/p/${PID}/usage`,
+    );
+    expect(within(nav).getByRole('link', { name: '混合 AI 运行诊断' })).toHaveAttribute(
+      'href',
+      '/hybrid',
+    );
+    expect(within(nav).getByRole('link', { name: '算力节点与调度' })).toHaveAttribute(
+      'href',
+      '/compute',
+    );
     expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
     expect(screen.getByRole('link', { name: '返回课题' })).toHaveAttribute('href', `/p/${PID}`);
     expect(screen.getByRole('heading', { level: 1, name: '个人与外观' })).toBeInTheDocument();
@@ -238,12 +369,10 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '协作台' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
     expect(
-      await screen.findByRole('heading', { level: 2, name: '开始一项研究工作' }),
+      await screen.findByRole('heading', { level: 2, name: '从一份材料或一个问题开始' }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '拆解研究任务' }));
-    expect(screen.getByPlaceholderText('向协调者描述需求…')).toHaveValue(
-      '帮我拆解：下周组会前完成消融实验',
-    );
+    fireEvent.click(screen.getByRole('button', { name: '分析一份材料' }));
+    expect(screen.getByPlaceholderText('向协调者描述需求…')).toHaveValue('请帮我分析这份材料：');
     expect(screen.queryByText(/服务正常/u)).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: '帮助' }));
     expect(await screen.findByRole('heading', { level: 1, name: '帮助中心' })).toBeInTheDocument();

@@ -39,6 +39,13 @@ function pathsIn(source: string): string[] {
 }
 
 describe('PROJECT_LAZY', () => {
+  it('仅版本管理保留文档改动提案入口', () => {
+    const paths = PROJECT_LAZY.flatMap((group) => group.specs.map((spec) => spec.path));
+    expect(paths).toContain('proposals/:proposalId');
+    for (const path of ['plans', 'tasks', 'board', 'todos', 'reviews', 'reviews/:reviewId'])
+      expect(paths).not.toContain(path);
+  });
+
   it.each(PROJECT_LAZY.map((g) => [g.name, g] as const))(
     '%s 的路径和功能自己的 routes.tsx 一致',
     (name, group) => {

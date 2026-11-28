@@ -70,7 +70,7 @@ function Fixture() {
       <ResourcePreviewLink type="doc" id="doc_a">
         预览测试文档
       </ResourcePreviewLink>
-      <RightPanel />
+      <RightPanel userId="usr_me" />
     </>
   );
 }
@@ -161,7 +161,11 @@ describe('统一辅助面板', () => {
       target: { value: '继续分析实验' },
     });
     const threads = screen.getByRole('tab', { name: '线程' });
+    // 默认顺序：线程 · 待办 · 动态 · 用量
     fireEvent.keyDown(threads, { key: 'ArrowRight' });
+    const todos = screen.getByRole('tab', { name: '待办' });
+    expect(todos).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(todos, { key: 'ArrowRight' });
     const activity = screen.getByRole('tab', { name: '动态' });
     expect(activity).toHaveAttribute('aria-selected', 'true');
     expect(activity).toHaveAttribute('tabindex', '0');
@@ -171,7 +175,7 @@ describe('统一辅助面板', () => {
     fireEvent.keyDown(activity, { key: 'Home' });
     expect(await screen.findByRole('textbox', { name: '面板草稿' })).toHaveValue('继续分析实验');
     fireEvent.keyDown(threads, { key: 'End' });
-    expect(activity).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '用量' })).toHaveAttribute('aria-selected', 'true');
   });
   it('手机 Esc 关闭并恢复触发器焦点，重新打开保留输入', async () => {
     renderPanel();
@@ -192,7 +196,7 @@ describe('统一辅助面板', () => {
     'docs/doc_a',
     'library/ppr_a',
     'notebooks/nb_a',
-    'reviews/rev_a',
+    'proposals/cp_a',
     'reports/rpt_a',
     'research/rrc_a',
   ])('专业工作区 %s 持续互斥，编辑器不被重建', async (route) => {
@@ -213,6 +217,11 @@ describe('统一辅助面板', () => {
   });
 });
 
+/** 只数资源请求：显示标签栏时还会取一次账号的标签偏好（/auth/me/ui-prefs） */
+/** 不算账号层面的请求（标签偏好、当前用户），只数资源本身 */
+const resourceCalls = (get: { mock: { calls: unknown[][] } }) =>
+  get.mock.calls.filter(([url]) => !String(url).startsWith('/auth/me')).length;
+
 describe('资源辅助面板', () => {
   const metadata = {
     title: '研究计划',
@@ -231,7 +240,7 @@ describe('资源辅助面板', () => {
     const trigger = screen.getByRole('link', { name: '预览测试文档' });
     fireEvent.click(trigger);
     expect(await screen.findByText('研究计划')).toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(resourceCalls(get)).toBe(1);
     expect(router.state.location.search).toContain('tab=mine');
     const href = screen.getByRole('link', { name: '打开完整页面' }).getAttribute('href')!;
     expect(new URL(href, 'https://test.local').searchParams.get('returnTo')).toBe(
@@ -285,19 +294,6 @@ describe('资源辅助面板', () => {
       '论文摘要',
     ],
     [
-      'review',
-      'rev_a',
-      '/reviews/rev_a',
-      {
-        title: '方法审阅',
-        summary: '核对假设',
-        reviewers: [],
-        commentCount: 2,
-        status: 'changes_requested',
-      },
-      '方法审阅',
-    ],
-    [
       'report',
       'rpt_a',
       '/reports/rpt_a',
@@ -317,40 +313,75 @@ describe('资源辅助面板', () => {
       .mockResolvedValue({ ...record, updatedAt: '2026-10-27T01:00:00.000Z' });
     renderPanel(`/p/prj_a/docs?preview=${type}:${id}`);
     expect(await screen.findByText(title)).toBeInTheDocument();
-    expect(get).toHaveBeenCalledExactlyOnceWith(
+    expect(resourceCalls(get)).toBe(1);
+    expect(get).toHaveBeenCalledWith(
       `/projects/prj_a${endpoint}`,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(screen.getByRole('link', { name: '打开完整页面' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '关闭辅助面板' }));
     fireEvent.click(screen.getByRole('button', { name: '打开辅助面板' }));
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(resourceCalls(get)).toBe(1);
   });
   it('旧实验引用显示移除说明，不请求旧 API', async () => {
     const get = vi.spyOn(api, 'get');
     renderPanel('/p/prj_a/docs?preview=experiment:exp_a');
     expect(await screen.findByText('内容已移除')).toBeInTheDocument();
-    expect(get).not.toHaveBeenCalled();
+    expect(resourceCalls(get)).toBe(0);
     expect(screen.getByRole('link', { name: '打开研究空间' })).toHaveAttribute(
       'href',
       '/p/prj_a/research',
     );
   });
   it('请求失败可重试，成功后显示当前资源', async () => {
-    const get = vi
-      .spyOn(api, 'get')
-      .mockRejectedValueOnce(
-        new ApiRequestError({ status: 500, code: 'internal', message: '失败' }),
-      )
-      .mockResolvedValue(metadata);
+    let failed = false;
+    const get = vi.spyOn(api, 'get').mockImplementation((url: string) => {
+      if (!url.startsWith('/auth/me') && !failed) {
+        failed = true;
+        return Promise.reject(
+          new ApiRequestError({ status: 500, code: 'internal', message: '失败' }),
+        );
+      }
+      return Promise.resolve(metadata) as never;
+    });
     renderPanel('/p/prj_a/docs?preview=doc:doc_a');
     fireEvent.click(await screen.findByRole('button', { name: '重试' }));
     expect(await screen.findByText('研究计划')).toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(2);
+    expect(resourceCalls(get)).toBe(2);
   });
   it('隐藏或专业页面不请求资源', () => {
     const get = vi.spyOn(api, 'get');
     renderPanel('/p/prj_a/docs/doc_b?preview=doc:doc_a');
-    expect(get).not.toHaveBeenCalled();
+    expect(resourceCalls(get)).toBe(0);
+  });
+});
+
+describe('辅助面板宽度', () => {
+  afterEach(() => window.localStorage.clear());
+
+  it('桌面 inline 面板左边缘可拖动，宽度按账号记住；双击恢复默认', async () => {
+    inline = true;
+    vi.stubGlobal('innerWidth', 1440);
+    window.localStorage.setItem('srh-right-panel-width:usr_me', '560');
+    renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: '打开辅助面板' }));
+    const panel = await screen.findByRole('complementary', { name: '辅助面板' });
+    expect(panel.style.width).toBe('560px');
+    const handle = screen.getByRole('separator', { name: '调整辅助面板宽度' });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(panel.style.width).toBe('544px');
+    expect(window.localStorage.getItem('srh-right-panel-width:usr_me')).toBe('544');
+    fireEvent.doubleClick(handle);
+    expect(panel.style.width).toBe('400px');
+    expect(window.localStorage.getItem('srh-right-panel-width:usr_me')).toBeNull();
+  });
+
+  it('窄屏抽屉没有拖动条，宽度不受保存值影响', async () => {
+    window.localStorage.setItem('srh-right-panel-width:usr_me', '560');
+    renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: '打开辅助面板' }));
+    const panel = await screen.findByRole('dialog', { name: '辅助面板' });
+    expect(panel.style.width).toBe('');
+    expect(screen.queryByRole('separator', { name: '调整辅助面板宽度' })).toBeNull();
   });
 });

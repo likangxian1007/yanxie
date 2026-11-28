@@ -16,7 +16,8 @@ import { resolveModel } from '../../agents/llm/registry';
 import { listProfiles } from '../harness/catalog';
 import { kernelManager } from '../notebooks';
 import { toIpynb, type PlainNotebook } from '../notebooks/nbformat';
-import { createNotebook, readPlainNotebook } from '../notebooks/service';
+import { envDef } from '../notebooks/envs/catalog';
+import { createNotebook, envIdOf, findNotebookRow, readPlainNotebook } from '../notebooks/service';
 
 export type ModelSelection = NonNullable<ResearchRunStep['selection']>;
 export type Draft = {
@@ -241,6 +242,12 @@ export const defaultExecutionRunners: ExecutionRunners = {
     const frozen = input.definition.notebook;
     if (!frozen) throw new Error('缺少冻结的 Notebook 代码');
     if (signal.aborted) throw new Error('运行已停止');
+    // 运行快照沿用原 Notebook 的计算环境（预装包一致）；注入输入的代码是 Python，R 环境暂不支持
+    const env = await findNotebookRow(ctx, projectId, frozen.notebookId)
+      .then((row) => envIdOf(row.env))
+      .catch(() => undefined);
+    if (env && envDef(env).language !== 'python')
+      throw new Error('研究空间的 Notebook 步骤暂时只支持 Python 计算环境');
     const payload = JSON.stringify({
       inputs: input.inputs.map((i) => ({
         id: i.item.id,
@@ -266,6 +273,7 @@ export const defaultExecutionRunners: ExecutionRunners = {
     const copy = await createNotebook(ctx, actor, projectId, {
       title: `运行快照 · ${input.definition.title}`,
       ipynb: toIpynb(nb),
+      ...(env ? { env } : {}),
     });
     await onNotebook(copy.id);
     if (signal.aborted) throw new Error('运行已停止');

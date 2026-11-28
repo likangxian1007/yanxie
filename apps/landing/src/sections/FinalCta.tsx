@@ -27,11 +27,8 @@ export function FinalCta() {
         <SplitHeadline
           as="h2"
           key={t.cta.titleA}
-          segments={[
-            { text: t.cta.titleA, br: true },
-            { text: t.cta.titleB, gradient: true },
-          ]}
-          className="text-silver text-[40px] leading-[1.08] font-semibold tracking-[-0.035em] text-balance sm:text-6xl lg:text-[72px]"
+          segments={[{ text: t.cta.titleA }, { text: t.cta.titleB, gradient: true, br: true }]}
+          className="text-silver text-[clamp(30px,9vw,40px)] leading-[1.08] font-semibold tracking-[-0.035em] text-balance sm:text-6xl lg:text-[72px]"
         />
         <Reveal delay={0.15}>
           <p className="mx-auto mt-6 max-w-lg text-[15px] leading-7 text-pretty text-muted sm:text-[17px]">

@@ -1,9 +1,9 @@
-﻿import { ArrowUpRight, Moon, Sun } from 'lucide-react';
+import { ArrowUpRight, Moon, Sun } from 'lucide-react';
 import { motion, useMotionValueEvent, useReducedMotion, useScroll } from 'motion/react';
 import { useEffect, useState } from 'react';
 
 import { cx, EASE } from '../components/fx';
-import { APP_URL } from '../links';
+import { APP_URL, DOCS_URL } from '../links';
 import { LANG_SWITCH_LABEL, useLang } from '../i18n';
 
 type Theme = 'dark' | 'light';
@@ -61,7 +61,7 @@ function LangToggle() {
   );
 }
 
-const LINK_HREFS = ['#how', '#features', '#hybrid', '#agents', '#mobile'];
+const LINK_HREFS = ['#how', '#features', '#hybrid', '#agents', '#mobile', '#pricing'];
 
 /** 当前所在章节（导航高亮）：章节进入视口中部带时切换 */
 function useActiveSection(ids: string[]) {
@@ -85,7 +85,7 @@ function useActiveSection(ids: string[]) {
   return active;
 }
 
-const SECTION_IDS = ['how', 'features', 'hybrid', 'agents', 'mobile'];
+const SECTION_IDS = ['how', 'features', 'hybrid', 'agents', 'mobile', 'pricing'];
 
 export function Nav() {
   const { t } = useLang();
@@ -136,6 +136,12 @@ export function Nav() {
           ))}
         </ul>
         <div className="flex shrink-0 items-center gap-1.5">
+          <a
+            href={DOCS_URL}
+            className="hidden rounded-lg px-3 py-1.5 text-sm text-muted transition-colors hover:bg-raised hover:text-fg lg:inline-flex"
+          >
+            {t.docs}
+          </a>
           <LangToggle />
           <ThemeToggle />
           <a

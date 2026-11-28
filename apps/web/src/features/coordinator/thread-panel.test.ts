@@ -5,10 +5,21 @@ import {
   filterByLabel,
   flatList,
   groupByLabel,
+  groupByLabelTree,
+  groupByStatus,
   labelChips,
+  labelWithin,
+  normalizeLabel,
+  scopeThreads,
+  subLabelName,
+  searchThreads,
+  statusGroupOf,
+  staleMinutes,
   statusText,
+  waitBreakdown,
   waitingOnMeCount,
 } from './thread-panel';
+import { labelLeaf, labelRoot, labelTreeColorIndex } from '@/lib/label-path';
 
 const ME = 'usr_me';
 const ZHANG = 'usr_zhang';
@@ -81,17 +92,16 @@ describe('buildPanelThreads', () => {
     expect(r1?.status).toMatchObject({ kind: 'halted', label: '已停下' });
   });
 
-  it('agent 空闲但清单还有 ✱：等你回复，当前一步取 ✱ 行', () => {
+  it('正式确认与清单内容独立，只有明确请求才显示待处理人', () => {
     const t = thread({
       statusBucket: 'review_ready',
       statusText: ['目标', '✓ 检索', '✱ 等 kk 提供 PDF', '○ 写总结'].join('\n'),
     });
     const [row] = buildPanelThreads({ threads: [t], agents: [agentFor(t)], meId: ME });
-    expect(row?.status.kind).toBe('waiting');
+    expect(row?.status.kind).toBe('review');
     expect(row?.current).toBe('等 kk 提供 PDF');
-    // 没有服务端汇总：等 agent 为之工作的成员
-    expect(row?.waitingOn).toEqual([ME]);
-    expect(row?.waitingOnMe).toBe(true);
+    expect(row?.waitingOn).toEqual([]);
+    expect(row?.waitingOnMe).toBe(false);
   });
 
   it('服务端汇总优先：在等别人、产出和未答决策；谁在看', () => {
@@ -164,6 +174,33 @@ describe('buildPanelThreads', () => {
     expect(statusText(row!, () => '张三')).toBe('等 张三');
   });
 
+  it('等你时写明等什么：拍板 / 审阅 / 回复；顶部细分只在有多类时出现', () => {
+    const mk = (statusBucket: Thread['statusBucket'], openDecisions: number) => {
+      const t = thread({ id: `thr_${statusBucket}_${openDecisions}`, statusBucket });
+      return buildPanelThreads({
+        threads: [t],
+        agents: [agentFor(t)],
+        summaries: [
+          {
+            threadId: t.id,
+            outputs: 0,
+            openDecisions,
+            waitingOn: [{ userId: ME, kind: 'mention', since: '2026-10-26T10:00:00.000Z' }],
+          },
+        ],
+        meId: ME,
+      })[0]!;
+    };
+    const decision = mk('idle', 1);
+    const review = mk('review_ready', 0);
+    const reply = mk('idle', 0);
+    expect(statusText(decision, () => undefined)).toBe('等你拍板');
+    expect(statusText(review, () => undefined)).toBe('等你审阅');
+    expect(statusText(reply, () => undefined)).toBe('等你回复');
+    expect(waitBreakdown([decision, review, reply])).toBe('1 个拍板 · 1 个审阅 · 1 个回复');
+    expect(waitBreakdown([decision, mk('idle', 2)])).toBe('');
+  });
+
   it('只剩已解决线程的组排在后面', () => {
     const done = thread({ label: '甲', resolved: true, statusBucket: 'completed' });
     const live = thread({ label: '乙' });
@@ -203,6 +240,14 @@ describe('筛选与分组', () => {
   const n1 = thread({ label: null });
   const rows = buildPanelThreads({
     threads: [a1, a2, b1, b2, n1],
+    summaries: [
+      {
+        threadId: b2.id,
+        outputs: 1,
+        openDecisions: 1,
+        waitingOn: [{ userId: ME, kind: 'decision', since: b2.createdAt }],
+      },
+    ],
     agents: [agentFor(a1, { status: 'running' }), agentFor(b1), agentFor(b2)],
     meId: ME,
   });
@@ -240,5 +285,177 @@ describe('筛选与分组', () => {
     expect(flat.active.map((r) => r.thread.id)).toEqual([b2.id, a1.id, n1.id, b1.id]);
     expect(flat.resolved.map((r) => r.thread.id)).toEqual([a2.id]);
     expect(waitingOnMeCount(rows)).toBe(1);
+  });
+});
+
+describe('按状态分组、搜索与筛选', () => {
+  const build = () => {
+    const mine = thread({ title: '图对比学习文献调研', label: '文献' });
+    const running = thread({
+      title: '跑基线',
+      label: '实验',
+      statusBucket: 'working',
+      ownerUserId: ZHANG,
+    });
+    const halted = thread({ title: '改引言', statusBucket: 'failed', ownerUserId: ZHANG });
+    const idle = thread({ title: '整理数据', label: '实验', ownerUserId: ZHANG });
+    const resolvedOld = thread({ title: '旧事 A', resolved: true });
+    const resolvedNew = thread({ title: '旧事 B', resolved: true });
+    const rows = buildPanelThreads({
+      threads: [mine, running, halted, idle, resolvedOld, resolvedNew],
+      agents: [agentFor(running, { status: 'running', activity: '正在检索 arXiv' })],
+      summaries: [
+        {
+          threadId: mine.id,
+          outputs: 0,
+          openDecisions: 1,
+          waitingOn: [{ userId: ME, kind: 'decision', since: mine.createdAt }],
+        },
+      ] as ThreadSummary[],
+      meId: ME,
+    });
+    return { rows, mine, running, halted, idle, resolvedOld, resolvedNew };
+  };
+
+  it('四组固定顺序：等你处理 / 进行中 / 空闲 / 已解决，已解决按最近活动', () => {
+    const { rows, mine, running, halted, idle, resolvedOld, resolvedNew } = build();
+    const byId = new Map(rows.map((r) => [r.thread.id, r]));
+    expect(statusGroupOf(byId.get(mine.id)!)).toBe('attention');
+    expect(statusGroupOf(byId.get(halted.id)!)).toBe('attention');
+    expect(statusGroupOf(byId.get(running.id)!)).toBe('active');
+    expect(statusGroupOf(byId.get(idle.id)!)).toBe('idle');
+    const groups = groupByStatus(rows);
+    expect(groups.map((g) => g.id)).toEqual(['attention', 'active', 'idle', 'resolved']);
+    expect(groups[0]!.rows[0]!.thread.id).toBe(mine.id);
+    expect(groups[3]!.rows.map((r) => r.thread.id)).toEqual([resolvedNew.id, resolvedOld.id]);
+    // 空组也给出来，由界面写一句说明
+    expect(groupByStatus([]).every((g) => g.rows.length === 0)).toBe(true);
+  });
+
+  it('搜索标题、当前一步；#标签 只看标签，# 单独 = 未分类；多词都要命中', () => {
+    const { rows, running, idle, halted } = build();
+    expect(searchThreads(rows, '').length).toBe(rows.length);
+    expect(searchThreads(rows, '基线').map((r) => r.thread.id)).toEqual([running.id]);
+    expect(searchThreads(rows, 'ARXIV').map((r) => r.thread.id)).toEqual([running.id]);
+    expect(
+      searchThreads(rows, '#实验')
+        .map((r) => r.thread.id)
+        .sort(),
+    ).toEqual([running.id, idle.id].sort());
+    expect(searchThreads(rows, '#实验 整理').map((r) => r.thread.id)).toEqual([idle.id]);
+    expect(searchThreads(rows, '#').map((r) => r.thread.id)).toContain(halted.id);
+    expect(searchThreads(rows, '#文献 基线')).toEqual([]);
+  });
+
+  it('全部 / 进行中 / 我的', () => {
+    const { rows, mine, running, halted, resolvedOld, resolvedNew } = build();
+    expect(scopeThreads(rows, 'all', ME)).toHaveLength(rows.length);
+    expect(
+      scopeThreads(rows, 'active', ME)
+        .map((r) => r.thread.id)
+        .sort(),
+    ).toEqual([mine.id, running.id, halted.id].sort());
+    expect(
+      scopeThreads(rows, 'mine', ME)
+        .map((r) => r.thread.id)
+        .sort(),
+    ).toEqual([mine.id, resolvedOld.id, resolvedNew.id].sort());
+    expect(scopeThreads(rows, 'mine', null)).toEqual([]);
+  });
+});
+
+describe('嵌套标签', () => {
+  const lit = thread({ label: '文献', statusBucket: 'working' });
+  const review = thread({ label: ' 文献 / 综述 ' });
+  const reviewDone = thread({ label: '文献/综述', resolved: true, statusBucket: 'completed' });
+  const recent = thread({ label: '文献/综述/近两年' });
+  const base = thread({ label: '实验/基线' });
+  const literal = thread({ label: '文献学' });
+  const none = thread({ label: null });
+  const rows = buildPanelThreads({
+    threads: [lit, review, reviewDone, recent, base, literal, none],
+    agents: [agentFor(lit, { status: 'running' })],
+    meId: ME,
+  });
+  const ids = (rs: readonly { thread: Thread }[]) => rs.map((r) => r.thread.id).sort();
+
+  it('规整：逐段去空白、去掉空段；labelWithin 按路径前缀', () => {
+    expect(normalizeLabel(' 文献 / 综述 ')).toBe('文献/综述');
+    expect(normalizeLabel('/文献//综述/')).toBe('文献/综述');
+    expect(normalizeLabel(null)).toBe('');
+    expect(labelWithin('文献/综述', '文献')).toBe(true);
+    expect(labelWithin('文献', '文献')).toBe(true);
+    expect(labelWithin('文献学', '文献')).toBe(false);
+    expect(labelWithin('', '')).toBe(true);
+    expect(labelWithin('文献', '')).toBe(false);
+    expect(subLabelName('文献/综述/近两年', '文献')).toBe('综述/近两年');
+  });
+
+  it('标签条只列顶级，计数含子标签（只算未解决）', () => {
+    expect(labelChips(rows)).toEqual([
+      { label: '实验', count: 1, waitingOnMe: 0 },
+      { label: '文献', count: 3, waitingOnMe: 0 },
+      { label: '文献学', count: 1, waitingOnMe: 0 },
+      { label: '', count: 1, waitingOnMe: 0 },
+    ]);
+  });
+
+  it('点顶级筛选包含所有子标签，不误伤同前缀的别的标签', () => {
+    expect(ids(filterByLabel(rows, '文献'))).toEqual(
+      [lit.id, review.id, reviewDone.id, recent.id].sort(),
+    );
+    expect(ids(filterByLabel(rows, '文献/综述'))).toEqual(
+      [review.id, reviewDone.id, recent.id].sort(),
+    );
+    expect(ids(filterByLabel(rows, ''))).toEqual([none.id]);
+  });
+
+  it('#标签 搜索按前缀，也能搜子标签名', () => {
+    expect(ids(searchThreads(rows, '#文献/综述'))).toEqual(
+      [review.id, reviewDone.id, recent.id].sort(),
+    );
+    expect(ids(searchThreads(rows, '#综述'))).toEqual([review.id, reviewDone.id, recent.id].sort());
+    expect(ids(searchThreads(rows, '#实验'))).toEqual([base.id]);
+  });
+
+  it('树：顶级一组，直接线程 + 子标签二级小组；未分类最后；颜色按顶级段', () => {
+    const tree = groupByLabelTree(rows);
+    expect(tree.map((g) => g.label)).toEqual(['实验', '文献', '文献学', '']);
+    const litGroup = tree[1]!;
+    expect(litGroup.direct.active.map((r) => r.thread.id)).toEqual([lit.id]);
+    expect(litGroup.children.map((g) => g.label)).toEqual(['文献/综述', '文献/综述/近两年']);
+    expect(litGroup.children[0]!.active.map((r) => r.thread.id)).toEqual([review.id]);
+    expect(litGroup.children[0]!.resolved.map((r) => r.thread.id)).toEqual([reviewDone.id]);
+    expect(litGroup.active).toHaveLength(3);
+    expect(litGroup.resolvedCount).toBe(1);
+    expect(litGroup.tally).toEqual([
+      { kind: 'running', label: '在跑', count: 1 },
+      { kind: 'idle', label: '空闲', count: 2 },
+    ]);
+    const expGroup = tree[0]!;
+    expect(expGroup.direct.active).toEqual([]);
+    expect(expGroup.children.map((g) => g.label)).toEqual(['实验/基线']);
+    expect(labelRoot('文献/综述')).toBe('文献');
+    expect(labelLeaf('文献/综述/近两年')).toBe('近两年');
+    expect(labelTreeColorIndex('文献/综述')).toBe(labelTreeColorIndex('文献'));
+    expect(labelTreeColorIndex('')).toBeUndefined();
+  });
+
+  it('只剩已解决的顶级组排在后面', () => {
+    const old = thread({ label: '归档/旧', resolved: true, statusBucket: 'completed' });
+    const live = thread({ label: '新' });
+    const tree = groupByLabelTree(
+      buildPanelThreads({ threads: [old, live], agents: [], meId: ME }),
+    );
+    expect(tree.map((g) => g.label)).toEqual(['新', '归档']);
+  });
+});
+
+describe('staleMinutes', () => {
+  it('在跑超过 10 分钟没活动才提醒', () => {
+    const now = Date.parse('2026-11-24T10:30:00.000Z');
+    expect(staleMinutes('2026-11-24T10:25:00.000Z', now)).toBeNull();
+    expect(staleMinutes('2026-11-24T10:18:00.000Z', now)).toBe(12);
+    expect(staleMinutes('bad', now)).toBeNull();
   });
 });

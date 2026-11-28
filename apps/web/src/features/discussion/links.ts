@@ -10,3 +10,24 @@ export function discussionParams(search: string, scope: string) {
   params.set('discussion', scope);
   return params;
 }
+
+export interface DiscussionReturn {
+  pathname: string;
+  search: string;
+  hash: string;
+  scope: string;
+}
+export function readDiscussionReturn(
+  state: unknown,
+  pathname: string,
+  scope: string,
+): DiscussionReturn | null {
+  const target = (state as { discussionReturn?: DiscussionReturn } | null)?.discussionReturn;
+  return target &&
+    target.pathname === pathname &&
+    target.scope === scope &&
+    typeof target.search === 'string' &&
+    typeof target.hash === 'string'
+    ? target
+    : null;
+}

@@ -4,6 +4,7 @@ import {
   ClientFrame,
   EVENT_TYPES,
   MessageListQuery,
+  MessageCreateInput,
   PersonalThreadCreateInput,
   checklistProgress,
   isId,
@@ -92,4 +93,18 @@ describe('protocol', () => {
     expect(relativeTimeZh('2026-10-26T11:59:50Z', now)).toBe('刚刚');
     expect(relativeTimeZh('2026-10-26T11:30:00Z', now)).toBe('30 分钟前');
   });
+});
+
+describe('材料可以单独作为消息', () => {
+  it.each([MessageCreateInput, PersonalThreadCreateInput])(
+    '校验文字或附件，空白不能单独发送',
+    (schema) => {
+      expect(schema.parse({ fileIds: ['fil_only'] })).toMatchObject({
+        body: '',
+        fileIds: ['fil_only'],
+      });
+      expect(schema.safeParse({ body: '  ', fileIds: [] }).success).toBe(false);
+      expect(schema.safeParse({ body: '有文字' }).success).toBe(true);
+    },
+  );
 });

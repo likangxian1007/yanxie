@@ -3,6 +3,9 @@ import type {
   KernelStatus,
   Notebook,
   NotebookCreateInput,
+  NotebookEnvDetail,
+  NotebookEnvId,
+  NotebookEnvList,
   NotebookExportFormat,
   NotebookRun,
   NotebookVariable,
@@ -20,6 +23,8 @@ export const nbKeys = {
     ['p', pid, 'notebooks', experimentId ?? null] as const,
   one: (pid: string, id: string) => ['p', pid, 'notebook', id] as const,
   vars: (pid: string, id: string) => ['p', pid, 'notebook', id, 'vars'] as const,
+  envs: (pid: string) => ['p', pid, 'notebook-envs'] as const,
+  env: (pid: string, env: string) => ['p', pid, 'notebook-envs', env] as const,
 };
 
 export function useNotebooks(pid: string, experimentId?: string) {
@@ -98,4 +103,46 @@ export function useNotebookVariables(pid: string, id: string, enabled: boolean) 
 
 export function exportUrl(pid: string, id: string, format: NotebookExportFormat): string {
   return resolveApiUrl(`${base(pid)}/${id}/export`, { format });
+}
+
+// ---- 计算环境（API.md §2.13.1）
+
+export function useNotebookEnvs(pid: string) {
+  return useQuery({
+    queryKey: nbKeys.envs(pid),
+    queryFn: ({ signal }) => api.get<NotebookEnvList>(`/projects/${pid}/notebook-envs`, { signal }),
+    enabled: Boolean(pid),
+    staleTime: 60_000,
+  });
+}
+
+export function useNotebookEnvDetail(pid: string, env: NotebookEnvId | null) {
+  return useQuery({
+    queryKey: nbKeys.env(pid, env ?? ''),
+    queryFn: ({ signal }) =>
+      api.get<NotebookEnvDetail>(`/projects/${pid}/notebook-envs/${env}`, { signal }),
+    enabled: Boolean(pid && env),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useSetDefaultNotebookEnv(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (env: NotebookEnvId) =>
+      api.put<NotebookEnvList>(`/projects/${pid}/notebook-envs/default`, { env }),
+    onSuccess: (data) => qc.setQueryData(nbKeys.envs(pid), data),
+  });
+}
+
+/** 换 Notebook 的计算环境：服务端会关掉当前内核 */
+export function useChangeNotebookEnv(pid: string, id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (env: NotebookEnvId) => api.patch<Notebook>(`${base(pid)}/${id}`, { env }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['p', pid, 'notebooks'] });
+      void qc.invalidateQueries({ queryKey: nbKeys.one(pid, id) });
+    },
+  });
 }

@@ -19,8 +19,10 @@ RUN pnpm install --frozen-lockfile
 FROM deps AS build
 # 部署子路径（例如 /app/）：前端的资源、路由、API 与 WebSocket 地址都带上它；默认根路径
 ARG VITE_BASE_PATH=/
+# 构建对应的提交短哈希（构建上下文里没有 .git，由 deploy.sh 传入），显示在左上角版本徽标里
+ARG VITE_BUILD_SHA=
 COPY . .
-RUN VITE_BASE_PATH="$VITE_BASE_PATH" pnpm --filter @srh/web build \
+RUN VITE_BASE_PATH="$VITE_BASE_PATH" VITE_BUILD_SHA="$VITE_BUILD_SHA" pnpm --filter @srh/web build \
  && pnpm --filter @srh/server build \
  && pnpm --filter @srh/server deploy --prod --legacy /out
 
@@ -62,6 +64,8 @@ COPY --from=build /app/apps/server/dist ./dist
 COPY --from=build /app/apps/server/drizzle ./drizzle
 # agent 的 system prompt（运行时读取，见 apps/server/prompts/README.md）
 COPY --from=build /app/apps/server/prompts ./prompts
+# 算力节点程序：GET /api/v1/compute/node.mjs 供节点一条命令下载（docs/compute.md）
+COPY --from=build /app/tools/compute-node/index.mjs ./tools/compute-node/index.mjs
 COPY --from=build /app/apps/web/dist ./web
 RUN mkdir -p /data/storage /data/latex-cache /data/ocr-lang && chown -R node:node /data /app
 USER node

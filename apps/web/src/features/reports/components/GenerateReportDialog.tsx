@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router';
 import { Sparkles } from 'lucide-react';
 import { Button, Dialog, Input, Switch, Textarea, toast } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { useCreateReport } from '../api';
+import type { ReportMaterial } from '@srh/shared';
+import { useCreateReport, useReportMaterials } from '../api';
 import {
   defaultReportTitle,
   formatPeriod,
@@ -18,12 +19,18 @@ import { tr } from '@/lib/i18n';
 
 export interface GenerateReportDialogProps {
   pid: string;
+  initialMaterial?: ReportMaterial | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
 /** “生成汇报”对话框。父组件每次打开时用新的 key 挂载，表单自然重置。 */
-export function GenerateReportDialog({ pid, open, onOpenChange }: GenerateReportDialogProps) {
+export function GenerateReportDialog({
+  pid,
+  open,
+  onOpenChange,
+  initialMaterial,
+}: GenerateReportDialogProps) {
   const navigate = useNavigate();
   const create = useCreateReport(pid);
   const [now] = useState(() => new Date());
@@ -32,27 +39,38 @@ export function GenerateReportDialog({ pid, open, onOpenChange }: GenerateReport
   const [titleInput, setTitleInput] = useState<string | null>(null);
   const [instructions, setInstructions] = useState('');
   const [generate, setGenerate] = useState(true);
+  const [byMaterial, setByMaterial] = useState(true);
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<ReportMaterial[]>(
+    initialMaterial ? [initialMaterial] : [],
+  );
+  const choices = useReportMaterials(pid, search, open && byMaterial);
 
   const range = preset === 'custom' ? custom : presetRange(preset, now);
-  const rangeError = preset === 'custom' ? validateRange(custom) : null;
+  const rangeError = !byMaterial && preset === 'custom' ? validateRange(custom) : null;
   const title = titleInput ?? defaultReportTitle(range);
   const days = rangeDays(range);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (rangeError) return;
+    if (rangeError || (byMaterial && !selected.length)) return;
     create.mutate(
       {
         title: title.trim() || defaultReportTitle(range),
         periodStart: range.start,
         periodEnd: range.end,
         generate,
+        ...(byMaterial ? { materials: selected.map((m) => ({ kind: m.kind, id: m.id })) } : {}),
         instructions: instructions.trim(),
       },
       {
         onSuccess: (report) => {
           onOpenChange(false);
-          navigate(`/p/${pid}/reports/${report.id}`);
+          navigate(
+            report.stats?.materials?.length && report.documentId
+              ? `/p/${pid}/docs/${report.documentId}?report=${report.id}`
+              : `/p/${pid}/reports/${report.id}`,
+          );
         },
         onError: (err) =>
           toast.error(generate ? tr('没能开始生成') : tr('没能创建汇报'), err.message),
@@ -66,9 +84,6 @@ export function GenerateReportDialog({ pid, open, onOpenChange }: GenerateReport
       onOpenChange={onOpenChange}
       size="md"
       title={tr('生成汇报')}
-      description={tr(
-        '选一个时间段，协调者会整理这期间的线程、研究空间、审阅和文档改动，写成汇报草稿。',
-      )}
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
@@ -79,7 +94,7 @@ export function GenerateReportDialog({ pid, open, onOpenChange }: GenerateReport
             type="submit"
             form="generate-report-form"
             loading={create.isPending}
-            disabled={Boolean(rangeError)}
+            disabled={Boolean(rangeError || (byMaterial && !selected.length))}
             leftIcon={generate ? <Sparkles strokeWidth={1.75} aria-hidden /> : undefined}
           >
             {generate ? tr('开始生成') : tr('创建草稿')}
@@ -88,62 +103,110 @@ export function GenerateReportDialog({ pid, open, onOpenChange }: GenerateReport
       }
     >
       <form id="generate-report-form" onSubmit={submit} className="flex flex-col gap-5">
-        <fieldset>
-          <legend className="mb-2 text-small font-medium text-fg">{tr('时间段')}</legend>
-          <div className="flex flex-wrap gap-1.5">
-            {PERIOD_PRESETS.map((p) => {
-              const active = p.value === preset;
-              return (
-                <button
-                  key={p.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setPreset(p.value)}
-                  className={cn(
-                    'h-7 cursor-pointer rounded-full border px-3 text-small transition-colors duration-(--dur-fast) ease-(--ease-standard)',
-                    active
-                      ? 'border-accent bg-accent-soft font-medium text-accent-text'
-                      : 'border-line-strong bg-surface text-fg-muted hover:bg-subtle hover:text-fg',
-                  )}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-          {preset === 'custom' && (
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <label className="text-caption text-fg-muted">
-                <span className="mb-1 block">{tr('开始日期')}</span>
-                <Input
-                  type="date"
-                  value={custom.start}
-                  max={custom.end || undefined}
-                  onChange={(e) => setCustom((c) => ({ ...c, start: e.target.value }))}
-                />
-              </label>
-              <label className="text-caption text-fg-muted">
-                <span className="mb-1 block">{tr('结束日期')}</span>
-                <Input
-                  type="date"
-                  value={custom.end}
-                  min={custom.start || undefined}
-                  onChange={(e) => setCustom((c) => ({ ...c, end: e.target.value }))}
-                />
-              </label>
+        <fieldset className="space-y-2 text-small">
+          <legend className="font-medium">{tr('取材范围')}</legend>
+          <label className="mr-3">
+            <input type="radio" checked={!byMaterial} onChange={() => setByMaterial(false)} />{' '}
+            {tr('本期课题记录')}
+          </label>
+          <label>
+            <input type="radio" checked={byMaterial} onChange={() => setByMaterial(true)} />{' '}
+            {tr('我选择的材料')}
+          </label>
+          {byMaterial && (
+            <div className="space-y-2">
+              <Input
+                aria-label={tr('找材料或讨论')}
+                placeholder={tr('搜索文件、文档和讨论')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <div className="max-h-44 overflow-auto">
+                {[
+                  ...selected,
+                  ...(choices.data ?? []).filter((m) => !selected.some((s) => s.id === m.id)),
+                ].map((m) => (
+                  <label key={m.id} className="flex min-h-9 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selected.some((s) => s.id === m.id)}
+                      disabled={!selected.some((s) => s.id === m.id) && selected.length >= 20}
+                      onChange={(e) =>
+                        setSelected((current) =>
+                          e.target.checked ? [...current, m] : current.filter((s) => s.id !== m.id),
+                        )
+                      }
+                    />
+                    <span className="truncate">{m.title}</span>
+                  </label>
+                ))}
+                {choices.isError && <p role="alert">{choices.error.message}</p>}
+                {choices.isSuccess && !choices.data.length && <p>{tr('没有找到匹配的材料')}</p>}
+              </div>
+              <p className="text-caption text-fg-muted">
+                {tr('勾选的内容会进入课题共享稿。开启 AI 整理时，课题模型可读取所选文字和图。')}
+              </p>
             </div>
           )}
-          <p
-            className={cn('mt-2 text-caption', rangeError ? 'text-danger' : 'text-fg-subtle')}
-            aria-live="polite"
-          >
-            {rangeError ??
-              tr('{value} · 共 {days} 天', {
-                value: formatPeriod(range.start, range.end, now),
-                days,
-              })}
-          </p>
         </fieldset>
+        {!byMaterial && (
+          <fieldset>
+            <legend className="mb-2 text-small font-medium text-fg">{tr('时间段')}</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {PERIOD_PRESETS.map((p) => {
+                const active = p.value === preset;
+                return (
+                  <button
+                    key={p.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setPreset(p.value)}
+                    className={cn(
+                      'h-7 cursor-pointer rounded-full border px-3 text-small transition-colors duration-(--dur-fast) ease-(--ease-standard)',
+                      active
+                        ? 'border-accent bg-accent-soft font-medium text-accent-text'
+                        : 'border-line-strong bg-surface text-fg-muted hover:bg-subtle hover:text-fg',
+                    )}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+            {preset === 'custom' && (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="text-caption text-fg-muted">
+                  <span className="mb-1 block">{tr('开始日期')}</span>
+                  <Input
+                    type="date"
+                    value={custom.start}
+                    max={custom.end || undefined}
+                    onChange={(e) => setCustom((c) => ({ ...c, start: e.target.value }))}
+                  />
+                </label>
+                <label className="text-caption text-fg-muted">
+                  <span className="mb-1 block">{tr('结束日期')}</span>
+                  <Input
+                    type="date"
+                    value={custom.end}
+                    min={custom.start || undefined}
+                    onChange={(e) => setCustom((c) => ({ ...c, end: e.target.value }))}
+                  />
+                </label>
+              </div>
+            )}
+            <p
+              className={cn('mt-2 text-caption', rangeError ? 'text-danger' : 'text-fg-subtle')}
+              aria-live="polite"
+            >
+              {rangeError ??
+                tr('{value} · 共 {days} 天', {
+                  value: formatPeriod(range.start, range.end, now),
+                  days,
+                })}
+            </p>
+          </fieldset>
+        )}
 
         <div>
           <label htmlFor="report-title" className="mb-1.5 block text-small font-medium text-fg">

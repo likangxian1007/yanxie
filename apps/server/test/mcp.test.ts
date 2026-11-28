@@ -198,10 +198,10 @@ describe('工具清单按 scope 裁剪', () => {
     expect(names).not.toContain('mark_inbox_done');
   });
 
-  it('可写令牌能看到 9 个兼容工具与 4 个通用工具', async () => {
+  it('可写令牌能看到 8 个兼容工具与 4 个通用工具', async () => {
     const token = await mintToken(owner, { name: 'mcp 可写', scopes: WRITE });
     const names = toolNames(await rpc(token.token, listTools()));
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(12);
     expect(names).toEqual(
       expect.arrayContaining([
         'list_operations',
@@ -215,7 +215,6 @@ describe('工具清单按 scope 裁剪', () => {
         'read_document',
         'list_inbox',
         'post_message',
-        'create_todo',
         'mark_inbox_done',
       ]),
     );

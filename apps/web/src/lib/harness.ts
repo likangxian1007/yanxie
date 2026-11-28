@@ -2,9 +2,13 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import type {
   AgentProfile,
   AgentSession,
+  Boundary,
   CommandRunInput,
   CommandRunResult,
+  GoalUpdateInput,
   HarnessSummary,
+  Project,
+  ProjectAgentSettings,
   LlmProvider,
   McpServer,
   ModelCatalog,
@@ -12,6 +16,7 @@ import type {
   ReasoningEffort,
   SessionSettingsInput,
   Skill,
+  SkillMeta,
   SlashCommand,
   ThinkingFormat,
   WritableScope,
@@ -147,6 +152,7 @@ export interface SkillCreateBody {
   enabled?: boolean;
   userInvocable?: boolean;
   modelInvocable?: boolean;
+  meta?: SkillMeta;
 }
 export type SkillUpdateBody = Partial<Omit<SkillCreateBody, 'scope' | 'slug'>>;
 export interface SkillImportBody {
@@ -250,6 +256,29 @@ export function useDeleteSkill(pid: string) {
   );
 }
 
+/** 单个 skill 的完整内容（列表里内置 skill 省略了正文和其余案例） */
+export function useSkillDetail(pid: string, id: string | null) {
+  return useQuery({
+    queryKey: [...harnessKeys.skills(pid), 'detail', id] as const,
+    queryFn: ({ signal }) =>
+      api.get<Skill>(`${P(pid)}/skills/${encodeURIComponent(id ?? '')}`, { signal }),
+    enabled: Boolean(pid && id),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export interface SkillForkBody {
+  scope?: WritableScope;
+  slug?: string;
+  name?: string;
+}
+/** 复制成组内方法（课题级 skill，可编辑，版本从 1 起） */
+export function useForkSkill(pid: string) {
+  return useHarnessWrite(pid, ({ id, body }: { id: string; body?: SkillForkBody }) =>
+    api.post<Skill>(`${P(pid)}/skills/${encodeURIComponent(id)}/fork`, body ?? {}),
+  );
+}
+
 export function useCreateCommand(pid: string) {
   return useHarnessWrite(pid, (body: CommandCreateBody) =>
     api.post<SlashCommand>(`${P(pid)}/commands`, body),
@@ -315,6 +344,72 @@ export function useSessionSettings(pid: string) {
     onError: (_e, _vars, ctx) => {
       if (ctx?.previous) qc.setQueryData(qk.agents(pid), ctx.previous);
     },
+  });
+}
+
+/** PATCH P/agents/:sid/goal：设定 / 暂停 / 恢复 / 标受阻 / 清除持续目标。 */
+export function useUpdateGoal(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, input }: { sessionId: string; input: GoalUpdateInput }) =>
+      api.patch<AgentSession>(`${P(pid)}/agents/${sessionId}/goal`, input),
+    onSuccess: (a) => {
+      if (!a?.id) return;
+      qc.setQueryData<AgentSession[]>(qk.agents(pid), (list) =>
+        list?.map((x) => (x.id === a.id ? a : x)),
+      );
+    },
+  });
+}
+
+/** PATCH P/agent-settings：课题默认（协调者 / 新线程的模型与推理强度）。只有负责人和导师能改。 */
+export function useUpdateAgentSettings(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ProjectAgentSettings) =>
+      api.patch<ProjectAgentSettings>(`${P(pid)}/agent-settings`, input),
+    onSuccess: (settings) => {
+      qc.setQueryData<Project>(qk.project(pid), (p) => (p ? { ...p, agentSettings: settings } : p));
+      void qc.invalidateQueries({ queryKey: qk.agents(pid) });
+    },
+  });
+}
+
+function setBoundaries(qc: QueryClient, pid: string, fn: (list: Boundary[]) => Boundary[]) {
+  qc.setQueryData<Project>(qk.project(pid), (p) =>
+    p
+      ? {
+          ...p,
+          agentSettings: {
+            ...(p.agentSettings ?? {}),
+            boundaries: fn(p.agentSettings?.boundaries ?? []),
+          },
+        }
+      : p,
+  );
+}
+
+/** POST P/boundaries：成员加一条常驻规则（整个课题或某个线程）。 */
+export function useAddBoundary(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { text: string; block: string[]; threadId: string | null }) =>
+      api.post<Boundary>(`${P(pid)}/boundaries`, input),
+    onSuccess: (rule) => {
+      if (!rule?.id) return;
+      setBoundaries(qc, pid, (list) =>
+        list.some((r) => r.id === rule.id) ? list : [...list, rule],
+      );
+    },
+  });
+}
+
+/** DELETE P/boundaries/:id：只有成员能删。 */
+export function useRemoveBoundary(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`${P(pid)}/boundaries/${id}`).then(() => id),
+    onSuccess: (id) => setBoundaries(qc, pid, (list) => list.filter((r) => r.id !== id)),
   });
 }
 

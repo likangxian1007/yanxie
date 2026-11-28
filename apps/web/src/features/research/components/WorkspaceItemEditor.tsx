@@ -16,6 +16,7 @@ import { useHarness } from '@/lib/harness';
 import { SessionControls } from '@/features/harness/components/SessionControls';
 import { isEffort, sessionView } from '@/features/harness/model-utils';
 import { ResourcePicker } from './ResourcePicker';
+import { NewNotebookButton } from '@/features/notebooks/components/envs/NewNotebookButton';
 import { ExcerptActions } from './ExcerptActions';
 import { WorkspaceActionEditor } from './WorkspaceActionEditor';
 import {
@@ -636,7 +637,14 @@ function ItemEditor({
           {state.draft.action?.kind === 'notebook' && (
             <>
               <div className="space-y-1.5 text-small">
-                Notebook
+                <div className="flex items-center justify-between gap-2">
+                  Notebook
+                  <NewNotebookButton
+                    pid={pid}
+                    disabled={!writable}
+                    onCreated={(nb) => setAction({ notebookId: nb.id, cellIds: [] })}
+                  />
+                </div>
                 <ResourcePicker
                   pid={pid}
                   fixedKind="notebook"

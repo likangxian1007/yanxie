@@ -14,9 +14,6 @@ import { routinesModule } from './routines';
 import { filesModule } from './files';
 import { inboxModule } from './inbox';
 import { documentsModule } from './documents';
-import { boardsModule } from './boards';
-import { todosModule } from './todos';
-import { reviewsModule } from './reviews';
 import { reportsModule } from './reports';
 import { notebooksModule } from './notebooks';
 import { harnessModule } from './harness';
@@ -25,7 +22,6 @@ import { prefsModule } from './prefs';
 import { versioningModule } from './versioning';
 import { researchModule } from './research';
 import { sharingModule } from './sharing';
-import { plansModule } from './plans';
 import { integrationsModule } from './integrations';
 import { mcpModule } from './mcp';
 import { notifyModule } from './notify';
@@ -33,13 +29,20 @@ import { feedbackModule } from './feedback';
 import { adminModule } from './admin';
 import { billingModule } from './billing';
 import { hybridModule } from './hybrid';
+import { publishingModule } from './publishing';
 import { pdfTranslateModule } from './pdf-translate';
+import { avatarsModule } from './avatars';
+import { projectTodosModule } from './project-todos';
+import { resultsModule } from './results';
+import { pagesModule } from './pages';
+import { computeModule } from './compute';
 
 export { healthModule } from './health';
 
 /** 挂在 /api/v1 下的业务模块 */
 export const apiModules: ModuleDef[] = [
   authModule,
+  avatarsModule,
   projectsModule,
   timelineModule,
   threadsModule,
@@ -47,12 +50,10 @@ export const apiModules: ModuleDef[] = [
   memoryModule,
   claimsModule,
   routinesModule,
+  projectTodosModule,
   filesModule,
   inboxModule,
   documentsModule,
-  boardsModule,
-  todosModule,
-  reviewsModule,
   reportsModule,
   notebooksModule,
   harnessModule,
@@ -60,14 +61,17 @@ export const apiModules: ModuleDef[] = [
   prefsModule,
   hybridModule,
   pdfTranslateModule,
+  computeModule,
   versioningModule,
   researchModule,
   sharingModule,
-  plansModule,
   integrationsModule,
   mcpModule,
   notifyModule,
   feedbackModule,
   adminModule,
   billingModule,
+  publishingModule,
+  resultsModule,
+  pagesModule,
 ];

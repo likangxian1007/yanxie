@@ -7,6 +7,7 @@ import {
   Download,
   FastForward,
   History,
+  Boxes,
   Keyboard,
   ListTree,
   Play,
@@ -64,6 +65,10 @@ interface Props {
   /** 版本历史（存为版本、对比、回滚） */
   onShowHistory?: () => void;
   onImport: (ipynb: string) => Promise<unknown>;
+  /** 计算环境名（如「社会科学定量」）与语言；点内核标签打开环境面板 */
+  envLabel: string;
+  envLanguage: 'python' | 'r';
+  onShowEnv: () => void;
 }
 
 const EXPORTS: { format: NotebookExportFormat; label: string; hint: string }[] = [
@@ -228,6 +233,10 @@ export function NotebookToolbar(p: Props) {
               {tr('重启并运行全部')}
             </MenuItem>
             <MenuSeparator />
+            <MenuItem icon={<Boxes size={15} />} onSelect={p.onShowEnv}>
+              {tr('计算环境…')}
+            </MenuItem>
+            <MenuSeparator />
             <MenuItem danger onSelect={() => p.onControl('shutdown')}>
               {tr('关闭内核')}
             </MenuItem>
@@ -244,6 +253,11 @@ export function NotebookToolbar(p: Props) {
           <MenuItem checked={p.lineNumbers} shortcut="L" onSelect={p.onToggleLineNumbers}>
             {tr('显示行号')}
           </MenuItem>
+          {!can && (
+            <MenuItem icon={<Boxes size={15} />} onSelect={p.onShowEnv}>
+              {tr('计算环境…')}
+            </MenuItem>
+          )}
           <MenuItem icon={<ListTree size={15} />} onSelect={p.onShowVariables}>
             {tr('变量查看器')}
           </MenuItem>
@@ -271,7 +285,13 @@ export function NotebookToolbar(p: Props) {
               }))}
             />
           )}
-          <KernelBadge status={status} count={p.kernel.executionCount} />
+          <KernelBadge
+            status={status}
+            count={p.kernel.executionCount}
+            env={p.envLabel}
+            language={p.envLanguage}
+            onClick={p.onShowEnv}
+          />
         </div>
       </div>
 
@@ -393,14 +413,40 @@ export function NotebookToolbar(p: Props) {
   );
 }
 
-function KernelBadge({ status, count }: { status: string; count: number }) {
+function KernelBadge({
+  status,
+  count,
+  env,
+  language,
+  onClick,
+}: {
+  status: string;
+  count: number;
+  env: string;
+  language: 'python' | 'r';
+  onClick: () => void;
+}) {
   const busy = status === 'busy' || status === 'starting' || status === 'restarting';
+  const lang = language === 'r' ? 'R' : 'Python 3';
   return (
     <Tooltip
-      content={count ? tr('Python 3 · 已执行 {count} 次', { count }) : 'Python 3 (ipykernel)'}
+      content={
+        count
+          ? tr('{env} · {lang} · 已执行 {count} 次，点击查看预装包', { env, lang, count })
+          : tr('{env} · {lang}，点击查看预装包', { env, lang })
+      }
     >
-      <span className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption text-fg-muted">
-        Python 3
+      <button
+        type="button"
+        onClick={onClick}
+        aria-haspopup="dialog"
+        className="inline-flex min-h-8 max-w-48 items-center gap-1.5 rounded-md border border-line px-2 py-0.5 text-caption text-fg-muted transition-colors hover:border-line-strong hover:bg-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-accent sm:max-w-none"
+      >
+        <Boxes size={13} strokeWidth={1.75} aria-hidden className="shrink-0" />
+        <span className="truncate">{env}</span>
+        <span aria-hidden className="hidden text-fg-subtle sm:inline">
+          · {lang}
+        </span>
         <span
           aria-label={tr('内核{value}', { value: KERNEL_LABEL[status] ?? status })}
           className={cn(
@@ -413,7 +459,7 @@ function KernelBadge({ status, count }: { status: string; count: number }) {
           )}
         />
         <span className="hidden sm:inline">{KERNEL_LABEL[status] ?? status}</span>
-      </span>
+      </button>
     </Tooltip>
   );
 }

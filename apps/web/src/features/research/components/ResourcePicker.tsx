@@ -104,7 +104,12 @@ export function ResourcePicker({
         <Select
           aria-label={label}
           value={value?.id ?? ''}
-          onChange={(e) => onChange(e.target.value ? { kind, id: e.target.value } : null)}
+          onChange={(e) => {
+            const selected = (query.data ?? []).find((item) => item.id === e.target.value);
+            onChange(selected ? { kind, id: selected.id } : null);
+            if (selected)
+              onUploadTitle?.(selected.title || selected.name || selected.path || selected.id);
+          }}
           disabled={query.isPending || disabled}
         >
           <option value="">

@@ -22,7 +22,6 @@ import {
   projects,
   users,
 } from '../../db/schema';
-import { collab } from '../../agents/tools/collab-port';
 
 export type ProjectRow = typeof projects.$inferSelect;
 type InviteRow = typeof invites.$inferSelect;
@@ -47,6 +46,7 @@ export function toProject(row: ProjectRow): Project {
     visibility: row.visibility,
     researchDomains: row.researchDomains,
     preferredResearchMethods: [],
+    agentSettings: row.settings ?? {},
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -140,8 +140,7 @@ export async function listProjectsForUser(
 }
 
 /**
- * 新建项目：项目 + 创建者成为 owner + 协调者会话 + MEMORY.md 索引（同一事务），
- * 之后（协作模块已注册时）建默认看板。
+ * 新建项目时在同一事务中建立创建者成员关系、协调者会话和 MEMORY.md 索引。
  */
 export async function createProject(
   ctx: AppContext,
@@ -181,14 +180,6 @@ export async function createProject(
     return p;
   });
   if (!row) throw new ApiError('internal', '创建项目失败');
-  const boards = collab('boards');
-  if (boards) {
-    try {
-      await boards.ensureDefaultBoard(ctx, actor, id);
-    } catch (err) {
-      console.error('[projects] 默认看板创建失败', err);
-    }
-  }
   return row;
 }
 

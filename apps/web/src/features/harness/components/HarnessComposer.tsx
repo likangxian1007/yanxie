@@ -8,14 +8,25 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import {
+  chatMarkdown,
+  downloadMarkdown,
+  EXPORT_MAX,
+  exportFileName,
+  fetchAllMessages,
+} from '../export-chat';
 import { AnimatePresence } from 'motion/react';
+import { useInRouterContext } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
   AgentProfile,
   AgentSession,
+  BtwResult,
+  MessageDelivery,
   ModelInfo,
   ReasoningEffort,
   SessionSettingsInput,
+  Thread,
 } from '@srh/shared';
 import { EFFORT_LABEL } from '@srh/shared';
 import { toast } from '@/components/ui';
@@ -30,8 +41,14 @@ import { api } from '@/lib/api';
 import { useHarness, useRunCommand } from '@/lib/harness';
 import { qk } from '@/lib/query-keys';
 import { useMeUser } from '@/lib/session';
+import { useCachedProject } from '@/lib/project';
+import { useLocalPref } from '@/lib/local-pref';
 import {
   effortForModelChange,
+  findModel,
+  followsProjectDefault,
+  projectDefaultModelId,
+  showMaxEffortNotice,
   matchEffort,
   matchModel,
   matchProfile,
@@ -43,14 +60,23 @@ import {
   filterSlashItems,
   pickBehavior,
   resolveSlash,
+  parseSlashLine,
+  isBuiltinName,
   slashOptionId,
   slashQuery,
   type SlashItem,
 } from '../slash';
 import { stopResultTitle, useStopTurn } from '../stop';
+import { goalOf } from '../goal';
+import { ContextMeter } from './ContextMeter';
+import { GoalStrip } from './GoalStrip';
+import { UsageRedirect } from './UsageRedirect';
+import { MaxEffortNotice } from './MaxEffortNotice';
 import { SessionControls, type SessionControlFocus } from './SessionControls';
 import { SlashHelpDialog } from './SlashHelpDialog';
 import { SlashMenu } from './SlashMenu';
+import { BtwCard, type BtwState } from './BtwCard';
+import { BusyModeBar } from './BusyModeBar';
 import { tr, trServer } from '@/lib/i18n';
 
 export interface HarnessComposerProps extends Omit<
@@ -73,6 +99,8 @@ export interface HarnessComposerProps extends Omit<
     value: SessionSettingsInput;
     onChange: (value: SessionSettingsInput) => void;
   };
+  /** 输入框上方显示持续目标条（协调者页、线程详情）；默认开 */
+  showGoal?: boolean;
 }
 
 interface SettingsQueue {
@@ -135,6 +163,7 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
       writable,
       onForward,
       newSessionSettings,
+      showGoal = true,
       value,
       onChange,
       onSubmit,
@@ -151,14 +180,28 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
     const queryClient = useQueryClient();
     const me = useMeUser();
     const channel = rest.channel ?? 'agent';
-    const attachments = useConversationAttachments(me?.id, projectId, threadId, channel);
-    const hasAttachmentControls = !newSessionSettings;
+    const attachments = useConversationAttachments(
+      me?.id,
+      projectId,
+      newSessionSettings ? 'new-personal' : threadId,
+      channel,
+      personal,
+    );
     const harness = useHarness(projectId);
     const run = useRunCommand(projectId);
     const stop = useStopTurn(projectId);
 
     const hasSession = Boolean(agent);
-    const ctx = useMemo(() => ({ hasSession, personal }), [hasSession, personal]);
+    const projectThread = Boolean(threadId) && !personal && agent?.role === 'thread';
+    const ctx = useMemo(
+      () => ({ hasSession, personal, projectThread }),
+      [hasSession, personal, projectThread],
+    );
+    const project = useCachedProject(projectId);
+    const [maxDismissed, setMaxDismissed] = useLocalPref<string | null>(
+      `srh-max-effort-dismissed:v1:${projectId}`,
+      null,
+    );
     const items = useMemo(() => buildSlashItems(harness.data, ctx), [harness.data, ctx]);
     const query = disabled ? null : slashQuery(value);
     const filtered = useMemo(
@@ -178,6 +221,10 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
       focus: 'model',
     });
     const [helpOpen, setHelpOpen] = useState(false);
+    const [contextOpen, setContextOpen] = useState(false);
+    // /usage：跳到课题用量页（只在路由里渲染跳转器，单测里不带路由也能挂载）
+    const inRouter = useInRouterContext();
+    const [usageRequest, setUsageRequest] = useState(0);
 
     const queueRef = useRef<SettingsQueue | null>(null);
     const [queueView, setQueueView] = useState<SettingsQueueView | null>(null);
@@ -229,8 +276,10 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
       const queue = queueRef.current;
       if (!agent || !queue || queue.key !== queueKey || queue.busy || queue.failed) return;
       if (!Object.keys(queue.optimistic).length) return;
-      const matches = Object.entries(queue.optimistic).every(
-        ([key, value]) => agent[key as 'model' | 'effort' | 'profile'] === value,
+      const matches = Object.entries(queue.optimistic).every(([key, value]) =>
+        key === 'model' && value === null
+          ? agent.modelPinned !== true
+          : agent[key as 'model' | 'effort' | 'profile'] === value,
       );
       if (matches) {
         queue.optimistic = {};
@@ -240,6 +289,9 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
 
     const catalog = harness.data?.catalog;
     const profiles = harness.data?.profiles;
+    const defaultModelId = agent
+      ? projectDefaultModelId(catalog, project.data?.agentSettings, agent.role)
+      : null;
     const activeQueueView = queueView?.key === queueKey ? queueView : null;
     const overlay = agent ? (activeQueueView?.optimistic ?? {}) : {};
     const initial = !agent ? newSessionSettings?.value : undefined;
@@ -249,7 +301,10 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
       profiles,
       agent
         ? {
-            model: overlay.model ?? agent.model,
+            model:
+              overlay.model === null
+                ? (defaultModelId ?? agent.model)
+                : (overlay.model ?? agent.model),
             effort: overlay.effort !== undefined ? overlay.effort : agent.effort,
             profile: overlay.profile !== undefined ? overlay.profile : agent.profile,
           }
@@ -263,6 +318,18 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
           : null,
     );
     const canConfigure = hasSession && writable;
+    const following = agent
+      ? overlay.model === null ||
+        (overlay.model === undefined && followsProjectDefault(agent, defaultModelId))
+      : false;
+    const defaultModel = findModel(catalog, defaultModelId);
+    const scope = !agent
+      ? undefined
+      : agent.role === 'coordinator'
+        ? ('coordinator' as const)
+        : agent.role === 'thread'
+          ? ('thread' as const)
+          : ('personal' as const);
 
     const focusInput = (caretToEnd = false) => {
       window.setTimeout(() => {
@@ -279,7 +346,7 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
     };
 
     const commandAttachmentNotice = () => {
-      if (hasAttachmentControls && attachments.files.length) {
+      if (attachments.files.length) {
         toast({
           title: tr('附件留在草稿'),
           description: tr('斜杠命令不会发送附件，可以稍后随消息发送。'),
@@ -287,13 +354,49 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
       }
     };
 
+    // agent 正在工作时，新消息的送达方式：插话（默认，下一步就看到）/ 排队（这一轮做完再处理）
+    const busy = channel === 'agent' && (agent?.status === 'running' || agent?.status === 'queued');
+    const [delivery, setDelivery] = useState<MessageDelivery>('steer');
+
     const sendMessage = (message: ComposerSubmit) => {
-      if (hasAttachmentControls && (attachments.isUploading || attachments.hasErrors)) return;
-      onSubmit(
-        hasAttachmentControls && attachments.fileIds.length
-          ? { ...message, fileIds: attachments.fileIds }
-          : message,
-      );
+      if (attachments.isUploading || attachments.hasErrors) return;
+      const queued =
+        busy && message.agentVisible && delivery === 'queue' ? { delivery } : undefined;
+      onSubmit({
+        ...message,
+        ...(attachments.fileIds.length ? { fileIds: attachments.fileIds } : {}),
+        ...queued,
+      });
+    };
+
+    // ------------------------------------------------------------ /btw 旁支提问
+
+    const [btw, setBtw] = useState<BtwState | null>(null);
+    const btwSeq = useRef(0);
+    // 换了会话（切线程）就收起上一个会话的旁支回答
+    useEffect(() => {
+      btwSeq.current += 1;
+      setBtw(null);
+    }, [sessionId]);
+    const askBtw = (question: string) => {
+      const seq = ++btwSeq.current;
+      setBtw({ question });
+      api
+        .post<BtwResult>(`/projects/${projectId}/btw`, { threadId, question })
+        .then((r) => {
+          if (btwSeq.current === seq) setBtw({ question, answer: r.answer });
+        })
+        .catch((e: unknown) => {
+          if (btwSeq.current === seq)
+            setBtw({
+              question,
+              error: e instanceof Error ? e.message : tr('没问成，请稍后重试'),
+            });
+        });
+    };
+    const dismissBtw = () => {
+      btwSeq.current += 1;
+      setBtw(null);
     };
 
     // ------------------------------------------------------------ 会话设置
@@ -318,7 +421,9 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
             for (const key of Object.keys(queue.optimistic) as Array<
               'model' | 'effort' | 'profile'
             >) {
-              Object.assign(queue.optimistic, { [key]: saved[key] });
+              // 回到课题默认：用服务端算出的默认模型，之后按 modelPinned 判断是否对上
+              if (key === 'model' && queue.optimistic.model === null) delete queue.optimistic.model;
+              else Object.assign(queue.optimistic, { [key]: saved[key] });
             }
           }
         } catch (e) {
@@ -383,6 +488,13 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
       );
     };
 
+    const resetModel = () => {
+      applySettings(
+        { model: null },
+        defaultModel ? tr('已回到课题默认（{name}）', { name: defaultModel.name }) : undefined,
+      );
+    };
+
     const selectEffort = (e: ReasoningEffort, announce = false) => {
       applySettings(
         { effort: e },
@@ -414,11 +526,60 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
 
     // ------------------------------------------------------------ 指令执行
 
+    /** /export：把当前对话（协调者是时间线，线程是线程消息）导出成 Markdown 下载 */
+    const exportChat = async () => {
+      try {
+        const title = threadId
+          ? ((await api.get<Thread>(`/projects/${projectId}/threads/${threadId}`)).title ??
+            tr('线程对话'))
+          : tr('协作台对话');
+        const list = await fetchAllMessages(projectId, threadId);
+        downloadMarkdown(exportFileName(title), chatMarkdown(title, list));
+        toast({
+          tone: 'success',
+          title: tr('已导出 {n} 条消息', { n: list.length }),
+          description:
+            list.length >= EXPORT_MAX
+              ? tr('只导出了最早的 {n} 条。', { n: EXPORT_MAX })
+              : undefined,
+        });
+      } catch (e) {
+        toast.error(tr('没导出来'), (e as Error).message);
+      }
+    };
+
     /** 前端指令；返回 true 表示已执行（清空草稿），false 表示参数有误（保留草稿）。 */
     const runClient = (name: string, args: string): boolean => {
       switch (name) {
         case 'help':
           setHelpOpen(true);
+          return true;
+        case 'context':
+          if (!agent?.context) {
+            toast({
+              title: tr('还没有上下文占用数据'),
+              description: tr('agent 回复一次之后就能看到。'),
+            });
+            return true;
+          }
+          setContextOpen(true);
+          return true;
+        case 'usage':
+          setUsageRequest((n) => n + 1);
+          return true;
+        case 'export':
+          void exportChat();
+          return true;
+        case 'btw':
+          if (!writable) {
+            toast({ title: tr('访客不能旁支提问') });
+            return false;
+          }
+          if (!args) {
+            toast.error(tr('/btw 后面写上要问的问题'), tr('比如：/btw 你现在读到哪了？'));
+            return false;
+          }
+          askBtw(args);
           return true;
         case 'model': {
           if (!args) {
@@ -528,6 +689,14 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
     };
 
     const handleSubmit = (m: ComposerSubmit) => {
+      // 指令目录还没加载完时，内置指令（/btw、/export…）不能当普通消息发出去：保留草稿，提示稍等
+      if (m.agentVisible && !harness.data) {
+        const parsed = parseSlashLine(m.body);
+        if (parsed && isBuiltinName(parsed.name)) {
+          toast({ title: tr('指令还在加载，稍等一下再发') });
+          return;
+        }
+      }
       // 团队讨论或指令目录尚未加载时，作为普通消息处理
       if (!m.agentVisible || !harness.data) {
         sendMessage(m);
@@ -592,14 +761,37 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
           onSelectModel={(m) => selectModel(m)}
           onSelectEffort={(e) => selectEffort(e)}
           onSelectProfile={(p) => selectProfile(p)}
+          scope={scope}
+          defaultModelName={agent && agent.role !== 'personal' ? defaultModel?.name : null}
+          pinned={agent && agent.role !== 'personal' ? !following : undefined}
+          onResetModel={resetModel}
         />
       ) : null;
+
+    const maxKey = agent?.id ?? null;
+    const goalShown = channel === 'agent' && showGoal && Boolean(goalOf(agent));
+    const maxShown =
+      channel === 'agent' &&
+      Boolean(agent) &&
+      showMaxEffortNotice(view.effort, maxDismissed, maxKey);
+    const header =
+      goalShown || maxShown || btw ? (
+        <>
+          {btw && <BtwCard state={btw} onDismiss={dismissBtw} />}
+          {goalShown && <GoalStrip projectId={projectId} agent={agent} writable={writable} />}
+          {maxShown && agent && (
+            <MaxEffortNotice
+              name={agent.role === 'coordinator' ? tr('协调者') : tr('研协')}
+              onDismiss={() => setMaxDismissed(maxKey)}
+            />
+          )}
+        </>
+      ) : undefined;
 
     const slashAction =
       harness.data && channel === 'agent' ? resolveSlash(value, items, ctx) : null;
     const isCommand = slashAction?.type === 'client' || slashAction?.type === 'session';
-    const attachmentBlocked =
-      hasAttachmentControls && (attachments.isUploading || attachments.hasErrors);
+    const attachmentBlocked = attachments.isUploading || attachments.hasErrors;
 
     return (
       <>
@@ -616,28 +808,55 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
           onChange={handleChange}
           onSubmit={handleSubmit}
           onStop={onStop}
+          hasAttachments={Boolean(attachments.fileIds.length)}
+          onAddFiles={writable && me?.id ? attachments.add : undefined}
           disabled={disabled}
           sendDisabled={Boolean(rest.sendDisabled || (attachmentBlocked && !isCommand))}
           toolbar={
-            controls || toolbar || hasAttachmentControls ? (
-              <>
-                {controls}
-                {controls && (
-                  <ComposerCredits
-                    projectId={projectId}
-                    personal={personal}
-                    modelId={view.model?.id ?? null}
-                  />
-                )}
-                {hasAttachmentControls && (
-                  <ConversationAttachmentButton
-                    attachments={attachments}
-                    disabled={!writable || disabled || !me?.id}
-                  />
-                )}
-                {toolbar}
-              </>
-            ) : undefined
+            <>
+              {controls}
+              {channel === 'agent' && agent?.context && (
+                <ContextMeter
+                  usage={agent.context}
+                  name={agent.role === 'coordinator' ? tr('协调者') : tr('研协')}
+                  canCompact={writable && agent.status !== 'running'}
+                  compactHint={
+                    !writable ? tr('访客不能压缩') : tr('agent 正在工作，这一轮结束后再压缩')
+                  }
+                  onCompact={() => runSession('compact', '')}
+                  open={contextOpen}
+                  onOpenChange={setContextOpen}
+                />
+              )}
+              {controls && (
+                <ComposerCredits
+                  projectId={projectId}
+                  personal={personal}
+                  modelId={view.model?.id ?? null}
+                />
+              )}
+              {
+                <ConversationAttachmentButton
+                  attachments={attachments}
+                  disabled={!writable || disabled || !me?.id}
+                />
+              }
+              {toolbar}
+            </>
+          }
+          header={header}
+          cardHeader={
+            // 插话 / 排队并进输入框卡片顶部；刚挂载时已在工作就直接显示，工作中途开始 / 结束才播进出场
+            <AnimatePresence initial={false}>
+              {busy && writable && agent && (
+                <BusyModeBar
+                  key="busy-mode"
+                  value={delivery}
+                  onChange={setDelivery}
+                  name={agent.role === 'coordinator' ? tr('协调者') : tr('研协')}
+                />
+              )}
+            </AnimatePresence>
           }
           onInputKeyDown={onInputKeyDown}
           inputAria={{
@@ -650,12 +869,12 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
           }}
           menu={
             <>
-              {hasAttachmentControls && (
+              {
                 <ConversationAttachmentList
                   attachments={attachments}
                   disabled={!writable || disabled}
                 />
-              )}
+              }
               <AnimatePresence>
                 {menuOpen && (
                   <SlashMenu
@@ -673,6 +892,9 @@ export const HarnessComposer = forwardRef<HTMLTextAreaElement, HarnessComposerPr
           }
         />
         <SlashHelpDialog open={helpOpen} onOpenChange={setHelpOpen} items={items} />
+        {inRouter && usageRequest > 0 && (
+          <UsageRedirect projectId={projectId} request={usageRequest} />
+        )}
       </>
     );
   },

@@ -229,6 +229,83 @@ export const SkillAttachment = z.object({
 });
 export type SkillAttachment = z.infer<typeof SkillAttachment>;
 
+/**
+ * Skill 库的分类、学科与阶段（内置 skill 必填，组内方法可选）。
+ * 内置 skill 的源文件在 apps/server/skill-library/<category>/<slug>.md。
+ */
+export const SkillCategory = z.enum([
+  'workflow',
+  'literature',
+  'data',
+  'compute',
+  'life',
+  'social',
+  'humanities',
+  'writing',
+  'presenting',
+  'lab',
+]);
+export type SkillCategory = z.infer<typeof SkillCategory>;
+
+export const SkillDiscipline = z.enum([
+  'general',
+  'cs',
+  'eng',
+  'life',
+  'social',
+  'econ',
+  'humanities',
+]);
+export type SkillDiscipline = z.infer<typeof SkillDiscipline>;
+
+export const SkillStage = z.enum([
+  'idea',
+  'literature',
+  'design',
+  'execute',
+  'analyze',
+  'write',
+  'publish',
+  'present',
+  'manage',
+]);
+export type SkillStage = z.infer<typeof SkillStage>;
+
+/** 使用案例：一句可套用的指令（【】处换成自己的课题）+ 产出的样子 */
+export const SkillExample = z.object({
+  title: z.string().max(80),
+  prompt: z.string().max(2000),
+  output: z.string().max(4000),
+});
+export type SkillExample = z.infer<typeof SkillExample>;
+
+/** skill 的展示元数据：一句话用途、分类、子类、学科、阶段、使用案例 */
+export const SkillMeta = z.object({
+  summary: z.string().max(120).default(''),
+  category: SkillCategory.nullable().default(null),
+  group: z.string().max(40).default(''),
+  disciplines: z.array(SkillDiscipline).max(7).default([]),
+  stages: z.array(SkillStage).max(9).default([]),
+  examples: z.array(SkillExample).max(4).default([]),
+});
+export type SkillMeta = z.infer<typeof SkillMeta>;
+
+/** 组内方法从哪个 skill 复制而来（slug、名字与当时的版本） */
+export const SkillOrigin = z.object({
+  slug: z.string(),
+  name: z.string(),
+  scope: HarnessScope,
+  version: z.number().int(),
+});
+export type SkillOrigin = z.infer<typeof SkillOrigin>;
+
+/** 一个 skill 在本课题里被调用的次数（成员 /点名、agent load_skill 各算一次） */
+export interface SkillUsageStat {
+  slug: string;
+  count: number;
+  lastUsedAt: string | null;
+}
+
 export const Skill = z.object({
   /** builtin 为 builtin:<slug> */
   id: z.string(),
@@ -248,8 +325,33 @@ export const Skill = z.object({
   modelInvocable: z.boolean(),
   updatedBy: ActorRef.nullable(),
   updatedAt: Iso.nullable(),
+  /** 版本号：内置随源文件发布；组内方法每次改内容 +1 */
+  version: z.number().int().optional(),
+  /** 展示元数据；列表接口里内置 skill 的 examples 只带第一条（详情接口带全） */
+  meta: SkillMeta.optional(),
+  /** 英文名与一句话用途（内置 skill 才有） */
+  nameEn: z.string().optional(),
+  summaryEn: z.string().optional(),
+  /** 借用的开源出处 */
+  credit: z.string().nullable().optional(),
+  /** 组内方法的来源 */
+  origin: SkillOrigin.nullable().optional(),
+  /** 列表接口省略了正文（内置库正文较长，详情接口 GET P/skills/:id 取全文） */
+  bodyOmitted: z.boolean().optional(),
+  /** 本课题用过几次（列表接口附带） */
+  usageCount: z.number().int().optional(),
+  lastUsedAt: Iso.nullable().optional(),
 });
 export type Skill = z.infer<typeof Skill>;
+
+/** POST P/skills/:id/fork：把一个 skill 复制成组内方法（课题级 skill，可编辑，版本从 1 起） */
+export const SkillForkInput = z.object({
+  scope: WritableScope.default('project'),
+  /** 不传沿用原 slug（同名会覆盖内置） */
+  slug: Slug.optional(),
+  name: z.string().trim().min(1).max(60).optional(),
+});
+export type SkillForkInput = z.infer<typeof SkillForkInput>;
 
 export const SkillCreateInput = z.object({
   scope: WritableScope.default('project'),
@@ -261,6 +363,7 @@ export const SkillCreateInput = z.object({
   enabled: z.boolean().default(true),
   userInvocable: z.boolean().default(true),
   modelInvocable: z.boolean().default(true),
+  meta: SkillMeta.optional(),
 });
 export const SkillUpdateInput = z.object({
   name: z.string().trim().min(1).max(60).optional(),
@@ -270,6 +373,7 @@ export const SkillUpdateInput = z.object({
   enabled: z.boolean().optional(),
   userInvocable: z.boolean().optional(),
   modelInvocable: z.boolean().optional(),
+  meta: SkillMeta.optional(),
 });
 /**
  * 导入：SKILL.md 文本（YAML frontmatter：name / description / disable-model-invocation /
@@ -337,6 +441,12 @@ export const BUILTIN_COMMAND_NAMES = [
   'goal',
   'plan',
   'stop',
+  'mute',
+  'unmute',
+  'context',
+  'usage',
+  'export',
+  'btw',
 ] as const;
 
 /** POST P/commands/run：执行一条 session / prompt 类指令 */
@@ -355,6 +465,24 @@ export interface CommandRunResult {
   /** prompt 类指令发出的消息 id */
   messageId: string | null;
 }
+
+/**
+ * POST P/btw：旁支提问。拿 agent 当前的上下文（系统提示 + 对话）问一句，只读、不调工具；
+ * 回答不写进对话历史，也不打断正在跑的一轮。
+ */
+export const BtwInput = z.object({
+  /** null = 项目协调者（时间线） */
+  threadId: z.string().nullable(),
+  question: z.string().trim().min(1).max(4000),
+});
+export type BtwInput = z.infer<typeof BtwInput>;
+export const BtwResult = z.object({
+  question: z.string(),
+  answer: z.string(),
+  /** 实际回答的模型 */
+  model: z.string(),
+});
+export type BtwResult = z.infer<typeof BtwResult>;
 
 /** 消息 meta.command：由指令发出的消息（服务端唤醒 agent 时据此展开） */
 export interface CommandMessageMeta {

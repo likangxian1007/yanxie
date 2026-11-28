@@ -1,0 +1,10 @@
+# 生命医学：单细胞 / 差异表达 / 序列 / 生存分析
+-c ../base.lock
+-r ../base.in
+scanpy
+anndata
+biopython
+pydeseq2
+lifelines
+leidenalg
+igraph

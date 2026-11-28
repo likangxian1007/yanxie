@@ -39,7 +39,6 @@ const SUBSCRIBABLE = new Set<string>([
   'message.created',
   'thread.updated',
   'decision.updated',
-  'review.updated',
   'claim.conflict',
   'report.updated',
 ]);
@@ -104,6 +103,10 @@ async function resolveAudience(
     if (event.type === 'message.created' && payload.agentVisible === false) {
       return { ownerUserId: null, skip: true };
     }
+    // agent 工具发的展示卡（检索漏斗等）不是新消息，不推通知
+    if (event.type === 'message.created' && payload.kind === 'widget') {
+      return { ownerUserId: null, skip: true };
+    }
     const threadId = event.threadId ?? (typeof payload.id === 'string' ? payload.id : null);
     if (threadId) {
       const [row] = await ctx.db.db
@@ -118,17 +121,15 @@ async function resolveAudience(
     return { ownerUserId: null, skip: false };
   }
 
-  // 其余（决策卡 / 审阅 / 认领冲突 / 汇报）按项目可见处理
+  // 其余（决策卡 / 认领冲突 / 汇报）按项目可见处理
   return { ownerUserId: null, skip: false };
 }
 
 /** 收件箱条目类型 → 固定文案（**不得**使用条目自带的 title：@ 提醒的 title 里嵌着正文片段） */
 const INBOX_PHRASE: Record<string, string> = {
   decision: '有一张决策卡等你拍板',
-  review: '有人请你审阅',
   mention: '有人在团队讨论里 @ 了你',
   conflict: '出现认领冲突，需要你决定',
-  assignment: '有活派给你',
   finished: '你发起的线程完成了',
   recheck: '有内容需要你复核',
 };
@@ -173,9 +174,6 @@ async function composeText(
   }
   if (event.type === 'decision.updated') {
     return `【研协 Thinkloft】「${projectName}」的决策卡状态变了\n${link(`/p/${event.projectId}`)}`;
-  }
-  if (event.type === 'review.updated') {
-    return `【研协 Thinkloft】「${projectName}」的审阅状态变了\n${link(`/p/${event.projectId}`)}`;
   }
   if (event.type === 'claim.conflict') {
     return `【研协 Thinkloft】「${projectName}」出现认领冲突，请到项目里看一下\n${link(`/p/${event.projectId}`)}`;

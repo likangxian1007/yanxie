@@ -34,6 +34,9 @@ import type { CellEditorHandle, CellEditorKeys } from './CellEditor';
 import { NotebookToolbar } from './NotebookToolbar';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { VariablesSheet } from './VariablesSheet';
+import { EnvSheet } from './envs/EnvSheet';
+import { useEnvLabel } from './envs/useEnvLabel';
+import { DEFAULT_NOTEBOOK_ENV, type NotebookEnvId } from '@srh/shared';
 import { ProposalBanner } from '@/features/versioning/components/ProposalBanner';
 import { VersionHistorySheet } from '@/features/versioning/components/VersionHistorySheet';
 import { tr } from '@/lib/i18n';
@@ -57,6 +60,8 @@ interface Props {
   /** 内核服务是否可用（服务器没配内核时只能编辑） */
   kernelAvailable: boolean;
   title: string;
+  /** 计算环境（来自 notebook 元信息） */
+  env?: NotebookEnvId;
 }
 
 /** 剪贴板跨 notebook 共用（和 Jupyter 一样能在两个 notebook 之间复制单元格） */
@@ -79,7 +84,12 @@ export function NotebookView({
   writable,
   kernelAvailable,
   title,
+  env = DEFAULT_NOTEBOOK_ENV,
 }: Props) {
+  const [showEnv, setShowEnv] = useState(false);
+  /** 每次打开计算环境面板换一个 key，让面板回到当前环境的详情 */
+  const [envSheetKey, setEnvSheetKey] = useState(0);
+  const { label: envLabel, language: envLanguage } = useEnvLabel(pid, env);
   const view = useNotebookView(doc);
   const actions = useMemo(() => notebookActions(pid, notebookId), [pid, notebookId]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -533,6 +543,12 @@ export function NotebookView({
         onShowHelp={() => setShowHelp(true)}
         onShowHistory={() => setShowHistory(true)}
         onImport={(text) => actions.importIpynb(text)}
+        envLabel={envLabel}
+        envLanguage={envLanguage}
+        onShowEnv={() => {
+          setEnvSheetKey((k) => k + 1);
+          setShowEnv(true);
+        }}
       />
 
       <div className="mx-1 mb-2 empty:hidden">
@@ -581,6 +597,7 @@ export function NotebookView({
             editingMarkdown={editingMd.has(c.id)}
             writable={writable}
             lineNumbers={lineNumbers}
+            codeLanguage={envLanguage}
             peers={peersByCell.get(c.id) ?? []}
             keys={keysFor(c.id)}
             onSelect={(extend) => {
@@ -625,6 +642,15 @@ export function NotebookView({
         open={showVars}
         onOpenChange={setShowVars}
         executionCount={view.kernel.executionCount}
+      />
+      <EnvSheet
+        key={envSheetKey}
+        pid={pid}
+        notebookId={notebookId}
+        current={env}
+        open={showEnv}
+        onOpenChange={setShowEnv}
+        writable={writable}
       />
       <VersionHistorySheet
         open={showHistory}

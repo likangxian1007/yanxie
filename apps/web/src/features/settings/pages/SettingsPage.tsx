@@ -9,10 +9,12 @@ import { useProjectId } from '@/lib/project';
 import { AgentProfilesSection } from '../components/harness/AgentProfilesSection';
 import { CommandsSection } from '../components/harness/CommandsSection';
 import { McpSection } from '../components/harness/McpSection';
+import { ModelDefaultsSection } from '../components/harness/ModelDefaultsSection';
 import { ModelsSection } from '../components/harness/ModelsSection';
 import { SkillsSection } from '../components/harness/SkillsSection';
 import { GeneralSection } from '../components/GeneralSection';
 import { InstructionsSection } from '../components/InstructionsSection';
+import { BoundariesSection } from '../components/BoundariesSection';
 import { InvitesSection } from '../components/InvitesSection';
 import { MembersSection } from '../components/MembersSection';
 import { MemorySection } from '../components/MemorySection';
@@ -21,6 +23,7 @@ import { IntegrationsSection } from '../components/IntegrationsSection';
 import { NotifySection } from '../components/NotifySection';
 import { RoutinesSection } from '../components/RoutinesSection';
 import { VersioningSection } from '@/features/versioning/components/VersioningSection';
+import { KernelEnvSection } from '@/features/notebooks/components/envs/KernelEnvSection';
 import { parseSettingsTab, SETTINGS_TAB_LABEL, type SettingsTab } from '../lib';
 import { tr } from '@/lib/i18n';
 
@@ -33,15 +36,27 @@ function renderSection(tab: SettingsTab, pid: string): ReactNode {
     case 'invites':
       return <InvitesSection pid={pid} />;
     case 'instructions':
-      return <InstructionsSection pid={pid} />;
+      return (
+        <div className="flex flex-col gap-10">
+          <InstructionsSection pid={pid} />
+          <BoundariesSection pid={pid} />
+        </div>
+      );
     case 'memory':
       return <MemorySection pid={pid} />;
     case 'routines':
       return <RoutinesSection pid={pid} />;
     case 'versioning':
       return <VersioningSection pid={pid} />;
+    case 'kernel-env':
+      return <KernelEnvSection pid={pid} />;
     case 'models':
-      return <ModelsSection pid={pid} />;
+      return (
+        <div className="flex flex-col gap-8">
+          <ModelDefaultsSection pid={pid} />
+          <ModelsSection pid={pid} />
+        </div>
+      );
     case 'mcp':
       return <McpSection pid={pid} />;
     case 'skills':

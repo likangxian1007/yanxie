@@ -13,8 +13,9 @@ import { refreshThread } from '../../modules/threads/service';
 import { AGENT_NAME, SYSTEM_ACTOR } from '../../modules/projects/service';
 import { createMessage } from '../../modules/timeline/service';
 import { recordOpsEvent } from '../../lib/ops-events';
+import { friendlyUpstreamError } from '../llm/complete';
 import type { ChatMessage, ChatModel, ChatRequest, ChatToolCall } from '../llm/complete';
-import { hybridEnabled, hybridRoutes, recordCloud, tryLocal } from '../llm/hybrid';
+import { hybridRoutes, localAvailable, recordCloud, tryLocal } from '../llm/hybrid';
 import { toolsFor } from '../tools';
 import {
   ToolError,
@@ -27,6 +28,7 @@ import { goalContinuation, prepareHarness } from '../harness';
 import {
   clipToTokens,
   contextBudget,
+  contextSnapshot,
   estimateTokens,
   historyBudget,
   messagesTokens,
@@ -34,8 +36,18 @@ import {
   SUMMARY_MAX_CHARS,
   turnsToKeep,
 } from './budget';
-import { buildSystemPrompt } from './context';
-import { consumeWakeups, enqueueWake, pendingWakeups, renderWake, type WakeItem } from './wake';
+import { buildSystemPrompt, sessionBoundaries } from './context';
+import { brokenBy, deniedText } from '../../modules/projects/boundaries';
+import { clearQueued } from '../../modules/timeline/queue';
+import {
+  consumeWakeups,
+  deferredMessageIds,
+  enqueueWake,
+  isDeferred,
+  pendingWakeups,
+  renderWake,
+  type WakeItem,
+} from './wake';
 
 /**
  * 一个 turn：取锁 → 取唤醒 → 组装上下文 → DeepSeek 工具循环（步骤落库、文字流式）→ 收尾。
@@ -79,6 +91,11 @@ export function goalReminder(anchor: string): string {
     '判断要和工具结果一致。</system-note>'
   );
 }
+/** 唤醒步骤的 data：summary（成员原话，不带信封）只在有的时候写 */
+function wakeData(wake: { reason: string; summary: string }, round: number) {
+  return { reason: wake.reason, round, ...(wake.summary ? { summary: wake.summary } : {}) };
+}
+
 /** 停机（部署重启）时中止 turn 用的 abort reason，与成员点「停止」区分 */
 export const SHUTDOWN = 'shutdown';
 /** 被重启 / 崩溃打断后补发的「接着做」 */
@@ -139,6 +156,10 @@ export async function runTurn(deps: TurnDeps, sessionId: string): Promise<TurnOu
       ctx,
       wakeRows.map((w) => w.id),
       turnId,
+    );
+    // 排队的消息轮到了：摘掉「排队中」标记（这一轮就处理它）
+    await clearQueued(ctx, deferredMessageIds(wakeRows)).catch((err: unknown) =>
+      console.warn('[agent] 摘掉排队标记失败', err),
     );
     const session = (await updateSession(ctx, sessionId, {
       status: 'running',
@@ -206,6 +227,8 @@ async function executeTurn(
     projectId: session.projectId,
     note: 'agent',
     turnRef: turnId,
+    // 用量页按会话归到线程 / 协调者 / 个人会话
+    sessionId: session.id,
     ...(thread?.kind === 'personal' ? { scope: 'personal' as const } : {}),
   };
   // 内置工具 + harness 工具（load_skill / update_goal）+ 本会话可用的 MCP 工具；同名时内置优先
@@ -220,6 +243,7 @@ async function executeTurn(
     turnId,
     actor: { kind: 'agent', id: session.id, name: AGENT_NAME },
     requesterUserId: wake.requesterUserId,
+    sources: wake.sources,
     visible: new Set(),
     setActivity: async (text) => {
       await updateSession(ctx, session.id, { activity: text });
@@ -276,7 +300,8 @@ async function executeTurn(
   const anchor = await taskAnchor(ctx, session, thread).catch(() => null);
   // 本轮新增消息从这里开始；轮内裁剪也会动更早（历史里）的工具结果
   messages.push({ role: 'user', content: wakeText });
-  await recordStep('note', wakeText, { reason: wake.reason, round: 0 }, 'wake');
+  // content 是给模型的原始信封（历史重放要用）；summary 是给成员看的「收到了什么」
+  await recordStep('note', wakeText, wakeData(wake, 0), 'wake');
 
   const byName = new Map(tools.map((t) => [t.name, t]));
   const usage = { ...session.tokenUsage };
@@ -293,9 +318,12 @@ async function executeTurn(
   try {
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (signal.aborted) throw new DOMException('stopped', 'AbortError');
-      // 运行中到达的新唤醒：在工具调用之间注入
+      // 插话：运行中到达的新唤醒在工具调用之间注入（下一次调用模型前）。
+      // 成员选了「排队」的消息（deferred）这里跳过，留到这一轮结束后的下一轮。
       if (round > 1) {
-        const fresh = (await pendingWakeups(ctx, session.id)).filter((w) => w.wakes);
+        const fresh = (await pendingWakeups(ctx, session.id)).filter(
+          (w) => w.wakes && !isDeferred(w),
+        );
         if (fresh.length) {
           await consumeWakeups(
             ctx,
@@ -304,7 +332,7 @@ async function executeTurn(
           );
           const inj = await renderWake(ctx, session, fresh);
           messages.push({ role: 'user', content: inj.text });
-          await recordStep('note', inj.text, { reason: inj.reason, round }, 'wake');
+          await recordStep('note', inj.text, wakeData(inj, round), 'wake');
         }
       }
       await ctx.db.db
@@ -335,8 +363,18 @@ async function executeTurn(
       usage.input += res.usage.input;
       usage.output += res.usage.output;
       usage.cached += res.usage.cached;
-      // 用量实时更新（之前要等一轮结束才写，工作期间一直显示 0）
-      await updateSession(ctx, session.id, { tokenUsage: { ...usage } }).catch(() => undefined);
+      // 用量实时更新（之前要等一轮结束才写，工作期间一直显示 0）；同时记下上下文占用快照
+      await updateSession(ctx, session.id, {
+        tokenUsage: { ...usage },
+        contextUsage: contextSnapshot({
+          used: res.usage.input,
+          budget,
+          systemTokens: estimateTokens(system),
+          toolTokens: specTokens,
+          messageTokens: messagesTokens(messages.slice(1)),
+          summarized: Boolean(session.contextSummary),
+        }),
+      }).catch(() => undefined);
       // 记下实际用的模型与强度（思路面板可见；切换后是否生效以此为准）
       const via = res.effort ? { model: res.model, effort: res.effort } : {};
       if (res.reasoning) await recordStep('thinking', res.reasoning, { round, ...via });
@@ -349,7 +387,7 @@ async function executeTurn(
           const note =
             '<system-note>工具之外写的文字没有人能看到。这一轮还没有对外可见的工具调用：请用 reply / post_message / update_status / react / no_reply_needed 之一结束本轮。</system-note>';
           messages.push({ role: 'user', content: note });
-          await recordStep('note', note, { round }, 'nudge');
+          await recordStep('note', note, { round, internal: true }, 'nudge');
           continue;
         }
         finishedNaturally = true;
@@ -376,11 +414,11 @@ async function executeTurn(
           : `<system-note>这一轮还剩 ${WRAP_UP_AT} 步（之后会自动接着跑一轮）。现在把已经拿到的结果落地：` +
             '写进文件或文档、update_status 把清单改成真实进度；不要再开新的检索。</system-note>';
         messages.push({ role: 'user', content: note });
-        await recordStep('note', note, { round }, 'nudge');
+        await recordStep('note', note, { round, internal: true }, 'nudge');
       } else if (anchor && round % GOAL_REMINDER_EVERY === 0) {
         const note = goalReminder(anchor);
         messages.push({ role: 'user', content: note });
-        await recordStep('note', note, { round }, 'goal_reminder');
+        await recordStep('note', note, { round, internal: true }, 'goal_reminder');
       }
     }
     if (finishedNaturally) {
@@ -432,9 +470,11 @@ async function executeTurn(
       await enqueueWake(ctx, session, 'resume', { type: 'system-note', text: RESUME_NOTE });
       return 'stopped';
     }
+    // 平台自己的 ApiError（如个人余额不足）保持原样，前端按 code 给入口；上游接口报错翻成人话
+    const friendly = !aborted && !(err instanceof ApiError) ? friendlyUpstreamError(err) : null;
     await recordStep(
       'note',
-      aborted ? '已被成员中止' : `出错：${(err as Error).message}`,
+      aborted ? '已被成员中止' : `出错：${friendly ?? (err as Error).message}`,
       // 带上错误码，前端据此给出入口（如余额不足 → 去充值）
       !aborted && err instanceof ApiError ? { code: err.code } : {},
       aborted ? 'stopped' : 'error',
@@ -453,7 +493,9 @@ async function executeTurn(
       await announceStop(
         ctx,
         session,
-        '这一轮出错停下了（模型接口或工具出错，详情在思路里）。点「继续」或在这里回一句，就会从停下的地方接着做。',
+        friendly
+          ? `这一轮停下了：${friendly}`
+          : '这一轮出错停下了（模型接口或工具出错，详情在思路里）。点「继续」或在这里回一句，就会从停下的地方接着做。',
       ).catch(() => undefined);
     }
     return aborted ? 'stopped' : 'failed';
@@ -490,8 +532,15 @@ async function runTool(
           issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         };
       } else {
-        output = await def.run(tc, parsed.data);
-        if (def.visible) tc.visible.add(def.name);
+        // 常驻规则：参数里含拦截词的调用直接拒绝（防遗忘；规则在系统提示里也写着）
+        const hit = brokenBy(sessionBoundaries(tc.session, tc.project, tc.thread), call.name, raw);
+        if (hit) {
+          ok = false;
+          output = { error: deniedText(hit), blocked_by: hit.rule.id };
+        } else {
+          output = await def.run(tc, parsed.data);
+          if (def.visible) tc.visible.add(def.name);
+        }
       }
     } catch (err) {
       ok = false;
@@ -720,7 +769,7 @@ const COMPACT_SYSTEM =
   '你在为一个科研协作 agent 压缩它的对话历史。写一份中文摘要，保留：成员的请求与原话要点（标明是谁）、已作出的决定、已完成与未完成的工作、产出物的 id 和链接、持有的认领、待回答的问题。' +
   `只写事实，不写推测；整份摘要不超过 ${SUMMARY_MAX_CHARS} 字（超出部分会被截掉）。已有摘要里仍然有效的内容要保留下来。`;
 
-function renderTranscript(msgs: ChatMessage[]): string[] {
+export function renderTranscript(msgs: ChatMessage[]): string[] {
   return msgs.map((m) => {
     if (m.role === 'assistant') {
       const calls = (m.tool_calls ?? []).map((c) => `调用 ${c.name}(${c.arguments.slice(0, 600)})`);
@@ -776,6 +825,8 @@ export async function compact(
     // 混合 AI：压缩摘要优先在本机模型上做（不出本机、不计费），不行再走会话模型
     const local = await tryLocal(ctx.config, 'compact', COMPACT_SYSTEM, user, {
       maxTokens: 3000,
+      // 算力网络：发起人自己的节点、或本课题共享的节点也能做压缩
+      owner: { userId: billing?.payerUserId ?? null, projectId: session.projectId ?? null },
     });
     let next: string;
     if (local !== null) next = local;
@@ -783,13 +834,18 @@ export async function compact(
       const t0 = Date.now();
       const res = await model.chat({
         route,
-        billing: billing ?? { projectId: session.projectId, note: 'agent-compact' },
+        billing: billing ?? {
+          projectId: session.projectId,
+          note: 'agent-compact',
+          sessionId: session.id,
+          ...(session.role === 'personal' ? { scope: 'personal' as const } : {}),
+        },
         messages: [
           { role: 'system', content: COMPACT_SYSTEM },
           { role: 'user', content: user },
         ],
       });
-      if (hybridEnabled(ctx.config))
+      if (localAvailable(ctx.config))
         recordCloud(
           'compact',
           res.model,

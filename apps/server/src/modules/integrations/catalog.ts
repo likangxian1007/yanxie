@@ -14,6 +14,8 @@ import { LIBRARY_INTERACTIVE_ROUTES } from './catalog-library-interactive';
 import { FEEDBACK_INTERACTIVE_ROUTES } from './catalog-feedback-interactive';
 import { BILLING_INTERACTIVE_ROUTES } from './catalog-billing-interactive';
 import { HYBRID_INTERACTIVE_ROUTES } from './catalog-hybrid-interactive';
+import { RESULTS_INTERACTIVE_ROUTES } from './catalog-results-interactive';
+import { COMPUTE_INTERACTIVE_ROUTES } from './catalog-compute-interactive';
 import { NO_CONTENT_ROUTES } from './catalog-no-content';
 import { NO_QUERY_ROUTES } from './catalog-no-query';
 
@@ -38,22 +40,57 @@ export interface RouteDefinition {
   schema?: { params?: unknown; querystring?: unknown; body?: unknown; response?: unknown };
 }
 
+const publishingWebRoutes = new Set([
+  'GET /publishing/venues/:venue/template',
+  'POST /publishing/venues/:venue/intake',
+  'POST /publishing/venues/:venue/submissions',
+  'POST /publishing/submissions/:id/adopt-venue',
+  'POST /publishing/submissions/:id/files',
+  'PUT /publishing/submissions/:id/files',
+  'GET /publishing/submissions/:id/files/:assetId',
+  'POST /publishing/submissions/:id/packet',
+  'GET /publishing/submissions/:id/packet/:fingerprint',
+  'POST /publishing/submissions/:id/packet/approve',
+  'POST /publishing/submissions/:id/assets',
+  'GET /publishing/submissions/:id/assets/:assetId',
+  'GET /publishing/venues/:venue/articles/:id/assets/:assetId',
+  'GET /publishing/submissions',
+  'POST /publishing/submissions',
+  'GET /publishing/submissions/:id',
+  'PUT /publishing/submissions/:id/draft',
+  'PUT /publishing/submissions/:id/authors',
+  'POST /publishing/submissions/:id/actions',
+  'POST /publishing/submissions/:id/preflight',
+  'POST /publishing/submissions/:id/pdf',
+  'POST /publishing/submissions/:id/assist',
+  'POST /publishing/submissions/:id/letters/:entryId/translate',
+  'POST /publishing/submissions/:id/reviews/:entryId/translate',
+  'POST /publishing/invitations/:token/accept',
+  'GET /publishing/venues/:venue/articles',
+  'GET /publishing/venues/:venue/articles/:id',
+]);
 const registeredRoutes = new Set<string>([
   ...REVIEWED_ROUTES,
+  ...publishingWebRoutes,
   ...LIBRARY_INTERACTIVE_ROUTES,
   ...FEEDBACK_INTERACTIVE_ROUTES,
   ...BILLING_INTERACTIVE_ROUTES,
   ...HYBRID_INTERACTIVE_ROUTES,
+  ...RESULTS_INTERACTIVE_ROUTES,
+  ...COMPUTE_INTERACTIVE_ROUTES,
 ]);
 const prefix = '/api/v1';
 const safeMethod = (method: string) => method === 'GET' || method === 'HEAD';
 
 /** These endpoints require an interactive user even when a token has write scope. */
 function interactive(method: string, path: string): boolean {
+  if (publishingWebRoutes.has(`${method} ${path}`)) return true;
   if (LIBRARY_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (FEEDBACK_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (BILLING_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (HYBRID_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
+  if (RESULTS_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
+  if (COMPUTE_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (path === '/mcp') return true;
   if (/^\/auth(?:\/|$)/u.test(path) && !/^\/auth\/me(?:\/pins(?:\/|$)|$)/u.test(path)) return true;
   if (/^\/auth\/me\/tokens(?:\/|$)/u.test(path)) return true;
@@ -65,9 +102,7 @@ function interactive(method: string, path: string): boolean {
   if (/\/versioning\/settings$/u.test(path) && method !== 'GET') return true;
   if (/\/versioning\/github(?:\/|$)/u.test(path)) return true;
   if (/\/decisions\/[^/]+\/answer$/u.test(path)) return true;
-  if (/\/reviews\/[^/]+\/(?:verdict|close)$/u.test(path)) return true;
   if (/\/proposals\/[^/]+\/(?:decisions|merge|close|decide)$/u.test(path)) return true;
-  if (/\/plans\/(?:official|basis\/[^/]+\/review)$/u.test(path) && method !== 'GET') return true;
   if (/\/runs\/[^/]+\/steps\/[^/]+\/confirm$/u.test(path)) return true;
   return false;
 }
@@ -230,13 +265,6 @@ function createOperation(
           unrepresentable: 'any',
         })
       : null;
-  const boardDetail =
-    key === 'GET /projects/:projectId/boards/:boardId'
-      ? z.toJSONSchema(shared.Board.extend({ cards: z.array(shared.Card) }), {
-          io: 'output',
-          unrepresentable: 'any',
-        })
-      : null;
   const notebookDetail =
     key === 'GET /projects/:projectId/notebooks/:notebookId'
       ? z.toJSONSchema(
@@ -271,17 +299,6 @@ function createOperation(
     key === 'GET /inbox'
       ? z.toJSONSchema(z.array(shared.InboxItem), { io: 'output', unrepresentable: 'any' })
       : null;
-  const reviewDetail =
-    key === 'GET /projects/:projectId/reviews/:reviewId'
-      ? z.toJSONSchema(shared.Review.extend({ comments: z.array(shared.ReviewComment) }), {
-          io: 'output',
-          unrepresentable: 'any',
-        })
-      : null;
-  const columnPatch =
-    key === 'PATCH /projects/:projectId/columns/:columnId'
-      ? z.toJSONSchema(shared.ColumnUpsertInput.partial(), { io: 'input', unrepresentable: 'any' })
-      : null;
   const access: OperationAccess = !registeredRoutes.has(key)
     ? 'unclassified'
     : interactive(method, path)
@@ -314,7 +331,6 @@ function createOperation(
         schema?.body ??
         transfer?.body ??
         local?.body ??
-        columnPatch ??
         sharedJsonSchema(mapped?.body) ??
         (method === 'GET' || method === 'DELETE'
           ? { type: 'null', description: 'No request body.' }
@@ -339,10 +355,8 @@ function createOperation(
       reportDocument ??
       documentEdit ??
       documentVersion ??
-      boardDetail ??
       notebookDetail ??
       stopResult ??
-      reviewDetail ??
       collectionResponse ??
       sharedJsonSchema(SHARED_RESPONSES[key], 'output') ??
       (NO_CONTENT_ROUTES.has(key)
@@ -358,7 +372,7 @@ function createOperation(
             : key === 'GET /projects/:projectId/research/records/:recordId/items/:itemId/table'
               ? '使用 nextCursor 作为 cursor 继续读取表格行。'
               : key === 'GET /projects/:projectId/events'
-                ? '使用 REST 响应头 X-Next-Event-Seq，或 MCP 结果的 continuation.afterSeq，作为 afterSeq 继续扫描；空的可见事件数组也可能需要续读。'
+                ? '使用 REST 响应头 X-Next-Event-Seq，或 MCP 结果的 continuation.afterSeq，作为 afterSeq 继续扫描；空的可见事件数组也可能需要续读。传 beforeSeq 时向更早翻页，REST 响应头 X-Prev-Event-Seq 是下一页的 beforeSeq（0 表示已到最早）。'
                 : key === 'GET /projects/:projectId/outputs'
                   ? '使用 nextCursor 作为 cursor 续读，直到 nextCursor 为 null。'
                   : key === 'GET /projects/:projectId/docs/search'
@@ -419,15 +433,9 @@ const DOMAIN_NAMES: Record<string, string> = {
   docs: '文档',
   files: '项目文件',
   library: '文献',
-  boards: '看板',
-  columns: '看板列',
-  cards: '看板卡片',
-  todos: '待办',
   research: '研究空间',
   notebooks: 'Notebook',
   agents: '站内 Agent',
-  plans: '研究计划',
-  reviews: '审阅',
   reports: '报告',
   versions: '版本',
   proposals: '改动提案',

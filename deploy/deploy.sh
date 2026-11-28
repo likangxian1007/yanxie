@@ -50,6 +50,8 @@ git -C "$APP_DIR" reset -q --hard
 git -C "$APP_DIR" clean -qfd -e .env
 COMMIT=$(git -C "$APP_DIR" rev-parse --short HEAD)
 log "当前提交 $COMMIT"
+# 前端版本徽标显示的构建提交（docker-compose.yml 的构建参数）
+export BUILD_SHA=$COMMIT
 if [ -f "$APP_DIR/deploy/proxy.sh" ]; then
   save_tools
   TOOLS_BASE="$APP_DIR"
@@ -80,11 +82,20 @@ export WEB_BASE_PATH=${WEB_BASE_PATH:-/}
 
 log "构建镜像（前端子路径 $WEB_BASE_PATH）"
 "${DC[@]}" build --pull
-# Notebook 内核镜像（app 按项目用它起隔离容器，不由 compose 直接运行）
-if [ -f deploy/kernel/Dockerfile ]; then
-  KERNEL_IMAGE=$(sed -n 's/^KERNEL_IMAGE=//p' "$ENV_FILE" | tail -1); KERNEL_IMAGE=${KERNEL_IMAGE:-srh-kernel:latest}
-  log "构建内核镜像 $KERNEL_IMAGE"
-  docker build --pull -q -t "$KERNEL_IMAGE" deploy/kernel >/dev/null
+# Notebook 计算环境镜像（app 按「课题 × 环境」用它们起隔离容器，不由 compose 直接运行）。
+# 构建哪些环境由 .env 的 KERNEL_ENVS 决定（空格分隔，默认只有 general）；每个环境构建时自检，
+# 自检失败该环境保留旧镜像、部署继续（界面上仍显示旧的自检日期）。锁文件没变时 Docker 层缓存命中，几秒完成。
+if [ -f deploy/kernel/build-env.sh ]; then
+  # 值可能被写成 KERNEL_ENVS="general social" 或 'general social'，去掉两端引号再按空格拆
+  KERNEL_ENVS=$(sed -n 's/^KERNEL_ENVS=//p' "$ENV_FILE" | tail -1 | tr -d "\"'"); KERNEL_ENVS=${KERNEL_ENVS:-general}
+  KERNEL_IMAGE_PREFIX=$(sed -n 's/^KERNEL_IMAGE_PREFIX=//p' "$ENV_FILE" | tail -1 | tr -d "\"'")
+  export KERNEL_IMAGE_PREFIX=${KERNEL_IMAGE_PREFIX:-srh-kernel}
+  for env_id in $KERNEL_ENVS; do
+    log "构建计算环境 $env_id"
+    bash deploy/kernel/build-env.sh "$env_id" >/dev/null || log "警告：计算环境 $env_id 构建或自检失败，沿用旧镜像"
+  done
+  # 删掉自检报告标签替换后留下的无名旧层（只删本项目的内核镜像）
+  docker image prune -f --filter "label=srh.env" >/dev/null || true
 fi
 
 log "启动服务（应用启动时自动执行数据库迁移）"

@@ -39,7 +39,8 @@ describe('register', () => {
     });
     expect(ok.statusCode).toBe(201);
     const user = ok.json<User & { passwordHash?: string }>();
-    expect(user).toMatchObject({ email: 'alice@example.com', name: '爱丽丝', avatarUrl: null });
+    expect(user).toMatchObject({ email: 'alice@example.com', name: '爱丽丝' });
+    expect(user.avatarUrl).toMatch(/^preset:[a-z-]+-\d{2}$/u);
     expect(user.avatarColor).toBeGreaterThanOrEqual(0);
     expect(user.avatarColor).toBeLessThanOrEqual(7);
     expect(user.passwordHash).toBeUndefined();

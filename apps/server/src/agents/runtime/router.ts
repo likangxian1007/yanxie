@@ -1,7 +1,7 @@
 import { and, eq, gt, sql } from 'drizzle-orm';
 import type { AnyProjectEvent, WorkClaim } from '@srh/shared';
 import type { AppContext } from '../../context';
-import { agentSessions, agentWakeups, events, threads } from '../../db/schema';
+import { agentSessions, events, threads } from '../../db/schema';
 import type { SessionRow } from '../tools/types';
 import { enqueueWake } from './wake';
 
@@ -15,11 +15,11 @@ import { enqueueWake } from './wake';
  * | 线程 agent 在项目线程回复              | 协调者 thread-activity（只知情，不单独触发 turn）                  |
  * | 成员在个人会话发言                     | 个人 agent mention                                                 |
  * | decision.updated（成员回答/撤回）      | 卡片所在线程 decision-answered                                     |
- * | review.updated / comment_created      | 事件 threadId 所在线程 review-updated                              |
  * | claim.conflict                        | 被重叠认领的持有会话 claim-conflict                                |
  * | claim.updated（released / expired）    | 24 小时内撞上这条认领、没认领成功的 agent claim-released           |
- * | card/todo 指派给 agent:…              | 对应会话 assignment                                                |
  * 线程 agent 自己写的消息不唤醒自己；旁聊（agentVisible=false）不唤醒任何人。
+ * 成员发消息时 agent 正在工作：默认插话（下一次调用模型前并进当前这一轮）；选了「排队」的消息
+ * （meta.queued）唤醒标 deferred，这一轮里不插进来，等下一轮再处理。
  */
 const ROLE_LABEL: Record<string, string> = {
   owner: '负责人',
@@ -60,16 +60,21 @@ export function createRouter(ctx: AppContext) {
     switch (event.type) {
       case 'message.created': {
         const m = event.payload;
-        if (m.kind === 'activity' || m.author.kind === 'system') return;
+        // widget（如检索漏斗卡）是 agent 工具顺手发的展示卡，不唤醒任何人
+        if (m.kind === 'activity' || m.kind === 'widget' || m.author.kind === 'system') return;
+        // 成员选了「排队」：等当前这一轮结束再处理（见 turn.ts 轮内取新唤醒）
+        const deferred = m.author.kind === 'user' && m.meta.queued === true;
+        const direct = {
+          type: 'message' as const,
+          messageId: m.id,
+          trust: 'principal' as const,
+          ...(deferred ? { deferred: true } : {}),
+        };
         if (!m.threadId) {
           if (m.author.kind !== 'user' || !m.agentVisible) return;
           const coord = await coordinatorOf(m.projectId);
           if (!coord) return;
-          await enqueueWake(ctx, coord, m.kind === 'forward' ? 'forward' : 'mention', {
-            type: 'message',
-            messageId: m.id,
-            trust: 'principal',
-          });
+          await enqueueWake(ctx, coord, m.kind === 'forward' ? 'forward' : 'mention', direct);
           return;
         }
         const t = await threadKind(m.threadId);
@@ -78,13 +83,7 @@ export function createRouter(ctx: AppContext) {
         if (m.author.kind === 'user') {
           if (!m.agentVisible) return;
           // 个人会话的第一条消息由创建流程负责（等 thread.created 之后才有会话）
-          if (session) {
-            await enqueueWake(ctx, session, 'mention', {
-              type: 'message',
-              messageId: m.id,
-              trust: 'principal',
-            });
-          }
+          if (session) await enqueueWake(ctx, session, 'mention', direct);
           if (t.kind === 'project') {
             const coord = await coordinatorOf(m.projectId);
             if (coord) {
@@ -127,30 +126,6 @@ export function createRouter(ctx: AppContext) {
           chosen: d.chosen,
           label: d.chosen !== null ? (d.options[d.chosen]?.label ?? null) : null,
           by: d.chosenBy.name,
-        });
-        return;
-      }
-
-      case 'review.updated':
-      case 'review.comment_created': {
-        if (event.actor.kind !== 'user') return;
-        const threadId = event.threadId ?? (event.payload as { threadId?: string | null }).threadId;
-        if (!threadId) return;
-        const session = await sessionOfThread(threadId);
-        if (!session) return;
-        const p = event.payload as Record<string, unknown>;
-        const isComment = event.type === 'review.comment_created';
-        // 已关闭（含被新一轮取代）的审阅上的动作不再唤醒 agent
-        if (!isComment && p.status === 'closed') return;
-        await enqueueWake(ctx, session, 'review-updated', {
-          type: 'review',
-          reviewId: String(isComment ? p.reviewId : p.id),
-          title: String(p.title ?? ''),
-          status: String(p.status ?? ''),
-          event: isComment ? 'comment' : 'verdict',
-          detail: isComment
-            ? `${event.actor.name} 评论：${String(p.body ?? '')}`
-            : `${event.actor.name} 更新了审阅：${String(p.status ?? '')}`,
         });
         return;
       }
@@ -216,51 +191,6 @@ export function createRouter(ctx: AppContext) {
         return;
       }
 
-      case 'card.created':
-      case 'card.updated':
-      case 'todo.created':
-      case 'todo.updated': {
-        if (event.actor.kind === 'agent') return;
-        const p = event.payload as {
-          id: string;
-          title: string;
-          assigneeIds?: string[];
-          assigneeId?: string | null;
-        };
-        const refs = (p.assigneeIds ?? (p.assigneeId ? [p.assigneeId] : [])).filter((r) =>
-          r.startsWith('agent:'),
-        );
-        for (const ref of refs) {
-          const target = ref.slice('agent:'.length);
-          const session =
-            target === 'coordinator'
-              ? await coordinatorOf(event.projectId)
-              : await sessionOfThread(target);
-          if (!session) continue;
-          // 同一对象指派给同一会话只唤醒一次
-          const [dup] = await ctx.db.db
-            .select({ id: agentWakeups.id })
-            .from(agentWakeups)
-            .where(
-              and(
-                eq(agentWakeups.sessionId, session.id),
-                eq(agentWakeups.reason, 'assignment'),
-                sql`${agentWakeups.item}->>'objectId' = ${p.id}`,
-              ),
-            )
-            .limit(1);
-          if (dup) continue;
-          await enqueueWake(ctx, session, 'assignment', {
-            type: 'assignment',
-            objectKind: event.type.startsWith('card') ? 'card' : 'todo',
-            objectId: p.id,
-            title: p.title,
-            by: event.actor.name,
-          });
-        }
-        return;
-      }
-
       case 'member.joined': {
         // 终验 R3 D3：文献线程查成员时导师还没加入，之后一直以为「导师不在」，调研笔记没送审。
         // 有人加入时：告诉协调者；清单里写着在等人加入 / 等这个人的线程直接唤醒，让它重新核对成员。
@@ -297,7 +227,7 @@ export function createRouter(ctx: AppContext) {
             type: 'system-note',
             text:
               `${who}刚加入了项目。你的进度清单里有在等人加入或等这个人的事项：先 list_members 重新核对成员，` +
-              '能继续的（比如 request_review 发起审阅）现在就做，并更新清单；之前写的「无法发起」之类的结论要改掉。',
+              '能继续的（比如继续整理文档）现在就做，并更新清单；之前写的「无法发起」之类的结论要改掉。',
           });
         }
         return;

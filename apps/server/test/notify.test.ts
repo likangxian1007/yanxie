@@ -92,14 +92,7 @@ async function makeInbox(
   userId: string,
   title: string,
   href = '/p/x',
-  kind:
-    | 'decision'
-    | 'review'
-    | 'mention'
-    | 'conflict'
-    | 'assignment'
-    | 'finished'
-    | 'recheck' = 'decision',
+  kind: 'decision' | 'mention' | 'conflict' | 'finished' | 'recheck' = 'decision',
   sourceId: string = newId('message'),
 ) {
   const [row] = await t.db.db
@@ -131,6 +124,18 @@ describe('订阅接口', () => {
       });
       expect(res.statusCode).toBe(401);
     }
+  });
+
+  it('不接受已移除的审阅通知事件', async () => {
+    const input = { name: '通知', provider: 'feishu', url: FEISHU_URL };
+    const eventTypes = ['review.updated'];
+    expect((await owner.req('POST', '/auth/me/notify', { ...input, eventTypes })).statusCode).toBe(
+      422,
+    );
+    const sub = await createSub(owner, input);
+    const result = await owner.req('PATCH', `/auth/me/notify/${sub.id}`, { eventTypes });
+    expect(result.statusCode).toBe(422);
+    expect((await owner.req('DELETE', `/auth/me/notify/${sub.id}`)).statusCode).toBe(204);
   });
 
   it('创建成功：地址只回打码版，原文不出现', async () => {

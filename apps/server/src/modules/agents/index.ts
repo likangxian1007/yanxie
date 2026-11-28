@@ -5,9 +5,11 @@ import { parse } from '../../lib/http';
 import { runtimeHooks } from '../../agents/runtime/hooks';
 import { requireProject } from '../auth/guard';
 import { enqueueWake } from '../../agents/runtime/wake';
+import { clearQueued, queuedMessageIdsOf } from '../timeline/queue';
 import { getThreadRow, refreshThread, threadVisibleTo } from '../threads/service';
 import type { ModuleDef } from '../types';
 import { getSession, listSteps, toAgentSession, updateSession } from './service';
+import { getSubagent, listSubagents, toSubagent } from '../../agents/runtime/subagents';
 
 /**
  * Agent 透明度（API.md §2.5）：导师和成员看协调者与各线程 agent 在做什么、怎么想的。
@@ -15,6 +17,7 @@ import { getSession, listSteps, toAgentSession, updateSession } from './service'
  */
 type P = { projectId: string };
 type PS = P & { sessionId: string };
+type PSS = PS & { subagentId: string };
 
 export const agentsModule: ModuleDef = {
   name: 'agents',
@@ -60,6 +63,27 @@ export const agentsModule: ModuleDef = {
       return listSteps(ctx, row.id, parse(AgentStepsQuery, req.query));
     });
 
+    /** 这个会话派出的子 agent（最新在前，最多 50 个） */
+    app.get<{ Params: PS }>('/projects/:projectId/agents/:sessionId/subagents', async (req) => {
+      const { user } = await requireProject(req, req.params.projectId, 'view');
+      const row = await visibleSession(req.params.projectId, req.params.sessionId, user.id);
+      return (await listSubagents(ctx, row.id, 50)).map(toSubagent);
+    });
+
+    /** 停下一个还在跑的子 agent；已经结束的原样返回 */
+    app.post<{ Params: PSS }>(
+      '/projects/:projectId/agents/:sessionId/subagents/:subagentId/stop',
+      async (req) => {
+        const { user } = await requireProject(req, req.params.projectId, 'write');
+        const row = await visibleSession(req.params.projectId, req.params.sessionId, user.id);
+        const sub = await getSubagent(ctx, row.id, req.params.subagentId);
+        if (!sub) throw new ApiError('not_found', '子 agent 不存在');
+        if (sub.status === 'running')
+          await runtimeHooks.subagents?.stop(sub.id, `被 ${user.name} 停下了`);
+        return toSubagent((await getSubagent(ctx, row.id, sub.id)) ?? sub);
+      },
+    );
+
     /**
      * 中止当前 turn，并丢掉还没开始的唤醒（成员刚发完消息、agent 还显示空闲时也能停）。
      * 返回 AgentStopResult：stopped = turn（中止了在跑的一轮）/ queued（取消了排队的一轮）/ none。
@@ -76,12 +100,15 @@ export const agentsModule: ModuleDef = {
           .from(agentWakeups)
           .where(and(unconsumed, eq(agentWakeups.wakes, true)))
           .limit(1);
+        // 排队中的消息也一起作废（停止 = 这一轮和排在后面的都不做了），之后摘掉「排队中」标记
+        const queued = await queuedMessageIdsOf(ctx, row.id);
         const aborted = runtimeHooks.stopSession ? await runtimeHooks.stopSession(row.id) : false;
         // 运行时没启动（或在别的实例上）时也要作废，免得之后又被拉起来
         await ctx.db.db
           .update(agentWakeups)
           .set({ consumedAt: new Date(), consumedTurnId: 'stopped' })
           .where(unconsumed);
+        await clearQueued(ctx, queued, actor);
         const stopped: AgentStopResult['stopped'] =
           aborted || row.status === 'running'
             ? 'turn'

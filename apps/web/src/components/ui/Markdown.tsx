@@ -1,4 +1,5 @@
-import { memo, type ReactNode } from 'react';
+import { withBase } from '@/lib/base-path';
+import { memo, useMemo, type ReactNode } from 'react';
 import { Link, useInRouterContext, useParams } from 'react-router';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -16,6 +17,11 @@ export interface MarkdownProps {
   className?: string;
   /** prose = 15/26（聊天、文档）；compact = 14/22（卡片、列表摘要） */
   size?: 'prose' | 'compact';
+  /**
+   * 接管某些链接的渲染（返回 undefined = 照常渲染）。
+   * 回复里的引用标记用它（features/scholar/components/CitedMarkdown.tsx）。
+   */
+  renderLink?: (href: string | undefined, children: ReactNode) => ReactNode | undefined;
 }
 
 const LINK_CLS = 'font-medium text-accent-text underline-offset-2 hover:underline';
@@ -77,10 +83,16 @@ function MarkdownLink({ href, children }: { href?: string | undefined; children?
         </InternalLink>
       );
   }
+  if (inRouter && href?.startsWith('/p/'))
+    return (
+      <Link to={href} className={LINK_CLS}>
+        {children}
+      </Link>
+    );
   const external = typeof href === 'string' && /^https?:/u.test(href);
   return (
     <a
-      href={href}
+      href={href?.startsWith('/api/v1/') ? withBase(href) : href}
       className={LINK_CLS}
       {...(external ? { target: '_blank', rel: 'noreferrer noopener' } : {})}
     >
@@ -139,7 +151,19 @@ export const Markdown = memo(function Markdown({
   children,
   className,
   size = 'prose',
+  renderLink,
 }: MarkdownProps) {
+  const comps = useMemo<Components>(
+    () =>
+      renderLink
+        ? {
+            ...components,
+            a: ({ href, children }) =>
+              renderLink(href, children) ?? <MarkdownLink href={href}>{children}</MarkdownLink>,
+          }
+        : components,
+    [renderLink],
+  );
   return (
     <div
       className={cn(
@@ -155,7 +179,7 @@ export const Markdown = memo(function Markdown({
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={comps}>
         {children}
       </ReactMarkdown>
     </div>

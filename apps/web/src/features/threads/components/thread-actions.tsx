@@ -2,7 +2,10 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   Archive,
+  GitBranch,
   ArchiveRestore,
+  Bell,
+  BellOff,
   Forward,
   Link2,
   Pencil,
@@ -28,11 +31,12 @@ import { canWrite, useMyRole, useThreads } from '@/lib/project';
 import { useMeUser } from '@/lib/session';
 import { ForwardDialog } from '@/features/workspace/components/ForwardDialog';
 import { LabelDialog, RenameDialog } from './ThreadActionDialogs';
-import { useDeleteThread, useUpdateThread } from '../thread-api';
+import { ForkDialog } from './ForkDialog';
+import { useCoordinatorMute, useDeleteThread, useUpdateThread } from '../thread-api';
 import { collectLabels } from '../thread-utils';
 import { tr } from '@/lib/i18n';
 
-type DialogKind = 'rename' | 'label' | 'forward' | 'delete' | null;
+type DialogKind = 'rename' | 'label' | 'forward' | 'fork' | 'delete' | null;
 
 /** 线程 / 会话的链接（个人会话在“我的工作区”下面）。 */
 export function threadHref(projectId: string, thread: Pick<Thread, 'id' | 'kind'>): string {
@@ -68,6 +72,23 @@ export function useThreadActions(thread: Thread, projectId: string) {
   const togglePin = usePinStore((s) => s.toggle);
   const update = useUpdateThread(projectId);
   const remove = useDeleteThread(projectId);
+  const mute = useCoordinatorMute(projectId);
+  const muted = Boolean(thread.coordinatorMutedAt);
+
+  const toggleMute = () =>
+    mute.mutate(
+      { id: thread.id, muted: !muted },
+      {
+        onSuccess: () =>
+          toast({
+            tone: 'success',
+            title: muted
+              ? tr('已解除禁言，协调者可以重新跟进这个线程')
+              : tr('已对这个线程禁言协调者，它不会再来干扰'),
+          }),
+        onError: (e) => toast.error(tr('没改成'), e.message),
+      },
+    );
 
   const patch = (p: { title?: string; label?: string | null; resolved?: boolean }, done: string) =>
     update.mutate(
@@ -138,6 +159,24 @@ export function useThreadActions(thread: Thread, projectId: string) {
           {thread.forwardedAt ? tr('再次转给协调者') : tr('转给协调者')}
         </MenuItem>
       )}
+      {writable && thread.kind === 'project' && (
+        <MenuItem
+          icon={muted ? <Bell strokeWidth={1.75} /> : <BellOff strokeWidth={1.75} />}
+          description={muted ? undefined : tr('协调者不再给它发消息、催促或打断（仍能看到对话）')}
+          onSelect={toggleMute}
+        >
+          {muted ? tr('解除对协调者的禁言') : tr('禁言协调者')}
+        </MenuItem>
+      )}
+      {writable && thread.kind === 'project' && thread.agentSessionId && (
+        <MenuItem
+          icon={<GitBranch strokeWidth={1.75} />}
+          description={tr('带着到现在的对话另开一条线，原线程不受影响')}
+          onSelect={() => setDialog('fork')}
+        >
+          {tr('分支出新线程')}
+        </MenuItem>
+      )}
       {writable && (
         <>
           <MenuSeparator />
@@ -191,6 +230,9 @@ export function useThreadActions(thread: Thread, projectId: string) {
             patch({ label }, label ? tr('标签改为「{label}」', { label }) : tr('已移除标签'))
           }
         />
+      )}
+      {dialog === 'fork' && (
+        <ForkDialog projectId={projectId} thread={thread} onClose={() => setDialog(null)} />
       )}
       {dialog === 'forward' && (
         <ForwardDialog

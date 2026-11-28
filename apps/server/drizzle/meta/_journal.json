@@ -190,6 +190,118 @@
       "when": 1793946458588,
       "tag": "0026_team_credits",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795100237182,
+      "tag": "0027_streamline_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795101930424,
+      "tag": "0028_simulated_publishing",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795103461126,
+      "tag": "0029_publishing_numbers",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795513913686,
+      "tag": "0030_usage_attribution",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795527619056,
+      "tag": "0031_dsh_parity_goal_model_mute",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795532632174,
+      "tag": "0032_project_todos_ui_prefs",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795536477448,
+      "tag": "0033_agent_context_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795609918498,
+      "tag": "0034_subagents",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795618972132,
+      "tag": "0035_compute_nodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795619369945,
+      "tag": "0036_compute_cloud_instances",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795636312438,
+      "tag": "0037_skill_library_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795661591875,
+      "tag": "0038_research_results",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795662830567,
+      "tag": "0039_notebook_envs",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795667548938,
+      "tag": "0040_compute_hosts",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795745542313,
+      "tag": "0041_pages",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1795750431795,
+      "tag": "0042_page_share",
+      "breakpoints": true
     }
   ]
 }

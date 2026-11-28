@@ -225,14 +225,27 @@ body {
   animation: var(--animate-beam);
 }
 
-/* 标题断行均衡、正文避免孤字 */
-h1,
-h2,
-h3 {
-  text-wrap: balance;
+/* 传统 vs 研协 对比示意：只过渡 transform / opacity */
+.cmp-move {
+  transition:
+    transform 0.8s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.4s ease;
 }
-p {
-  text-wrap: pretty;
+.cmp-fade {
+  transition: opacity 0.45s ease;
+}
+
+/* 标题断行均衡、正文避免孤字。放进 base 层：不分层的规则会压过 text-balance 等工具类，
+   导致首屏导语这类居中短段落没法单独改用 balance */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
 }
 
 /* 键盘焦点：统一强调蓝描边，鼠标点击不显示 */

@@ -88,19 +88,13 @@ try {
   const data = await operation('read_operation', { operationId, params: { projectId } });
   console.log(`已读取项目：${data.name} (${projectId})`);
   if (write) {
-    const todo = await operation('write_operation', {
-      operationId: 'POST /projects/:projectId/todos',
+    const doc = await operation('write_operation', {
+      operationId: 'POST /projects/:projectId/docs',
       params: { projectId },
       body: { title: '个人 Agent 接入示例' },
       idempotencyKey: randomUUID(),
     });
-    await operation('write_operation', {
-      operationId: 'PATCH /projects/:projectId/todos/:todoId',
-      params: { projectId, todoId: todo.id },
-      body: { done: true },
-      idempotencyKey: randomUUID(),
-    });
-    console.log(`已创建并完成示例待办：${todo.id}`);
+    console.log(`已创建示例文档：${doc.id}`);
     if (message) {
       await operation('write_operation', {
         operationId: 'POST /projects/:projectId/timeline',
@@ -110,7 +104,7 @@ try {
       });
       console.log('已写入示例消息（不唤醒站内 Agent）。');
     }
-  } else console.log('只读演示完成；传 --write 才会创建并完成示例待办。');
+  } else console.log('只读演示完成；传 --write 才会创建示例文档。');
 } catch (error) {
   console.error(error instanceof Error ? error.message : '请求失败');
   process.exitCode = 1;

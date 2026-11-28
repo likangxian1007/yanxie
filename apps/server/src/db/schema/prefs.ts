@@ -1,4 +1,5 @@
-import { pgTable, primaryKey, text } from 'drizzle-orm/pg-core';
+import { jsonb, pgTable, primaryKey, text } from 'drizzle-orm/pg-core';
+import type { PanelViewPref } from '@srh/shared';
 import { textArray, updatedAt } from './_helpers';
 import { projects, users } from './core';
 
@@ -20,3 +21,15 @@ export const userPins = pgTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.projectId] })],
 );
+
+/**
+ * user_ui_prefs：跟账号走、不分项目的界面偏好。panel_views 为辅助面板标签的顺序与显隐
+ * （[{ id, shown }]，null = 默认）。
+ */
+export const userUiPrefs = pgTable('user_ui_prefs', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  panelViews: jsonb('panel_views').$type<PanelViewPref[]>(),
+  updatedAt: updatedAt(),
+});

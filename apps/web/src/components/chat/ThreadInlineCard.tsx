@@ -1,3 +1,4 @@
+import { labelRoot } from '@/lib/label-path';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 import { ChevronRight, MessageSquare } from 'lucide-react';
@@ -53,7 +54,10 @@ export function ThreadInlineCard({
         <span className="flex items-center gap-2">
           <span className="truncate text-body font-medium text-fg">{thread.title}</span>
           {thread.label && (
-            <Badge color={paletteFromString(thread.label)} className="hidden sm:inline-flex">
+            <Badge
+              color={paletteFromString(labelRoot(thread.label))}
+              className="hidden sm:inline-flex"
+            >
               {thread.label}
             </Badge>
           )}

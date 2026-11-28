@@ -7,7 +7,7 @@ export const threadSummariesKey = (pid: string) => ['p', pid, 'thread-summaries'
 
 /** 这些事件可能改变产出数、未答决策或“在等谁”，到达时重新拉汇总 */
 const REFRESH_ON =
-  /^(decision\.|thread\.|inbox\.|review|message\.(created|updated|deleted)|claim\.conflict)/;
+  /^(decision\.|thread\.|inbox\.|message\.(created|updated|deleted)|claim\.conflict)/;
 
 /**
  * GET P/thread-summaries：每个项目线程的产出数、未答决策、在等哪些成员。

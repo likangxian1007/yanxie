@@ -8,6 +8,7 @@ import {
   ClaimResourceKind,
   ClaimStatus,
   DecisionState,
+  GoalStatus,
   InboxKind,
   MemoryType,
   MessageKind,
@@ -18,6 +19,7 @@ import {
   ThreadKind,
 } from './enums';
 import { tr } from './i18n';
+import { ProjectAgentSettings } from './agent-settings';
 
 /**
  * 实体 DTO：REST 响应与 WS 事件 payload 里出现的对象形状。
@@ -68,6 +70,8 @@ export const Project = z.object({
   createdAt: Iso,
   updatedAt: Iso,
   archivedAt: Iso.nullable(),
+  /** 项目级 agent 设置（协调者 / 线程默认模型与强度）；旧服务端不返回 */
+  agentSettings: ProjectAgentSettings.optional(),
 });
 export type Project = z.infer<typeof Project>;
 
@@ -109,6 +113,13 @@ export const OutputRef = z.object({
 });
 export type OutputRef = z.infer<typeof OutputRef>;
 
+/** 某次交付对应的成员原话和固定输入，保存于该条交付消息。 */
+export const DeliverySources = z.object({
+  requests: z.array(z.object({ id: Id, excerpt: z.string() })),
+  files: z.array(z.object({ id: Id, title: z.string() })),
+});
+export type DeliverySources = z.infer<typeof DeliverySources>;
+
 export const Message = z.object({
   id: Id,
   projectId: Id,
@@ -147,11 +158,48 @@ export const Thread = z.object({
   replyCount: z.number().int(),
   /** 个人会话被转发给 coordinator 的时间 */
   forwardedAt: Iso.nullable(),
+  lastForwardMessageId: Id.optional(),
+  recentDeliveries: z
+    .array(
+      z.object({
+        messageId: Id,
+        body: z.string(),
+        outputs: z.array(OutputRef),
+        createdAt: Iso,
+        sources: DeliverySources.optional(),
+      }),
+    )
+    .optional(),
   agentSessionId: Id.nullable(),
+  /** 成员对这个线程禁言了协调者的时间；null / 缺省 = 没有禁言 */
+  coordinatorMutedAt: Iso.nullable().optional(),
+  /** 谁禁言的 */
+  coordinatorMutedBy: ActorRef.nullable().optional(),
   lastActivityAt: Iso,
   createdAt: Iso,
 });
 export type Thread = z.infer<typeof Thread>;
+
+/**
+ * 会话上下文占用（对标 DSH 的 ContextMeter）：最近一次模型调用实际送出的 prompt tokens，
+ * 以及按来源的估算拆分。超过 limit 时下一轮开始前会自动压缩。
+ */
+export const AgentContextUsage = z.object({
+  /** 最近一次调用的 prompt tokens（模型返回的实际值） */
+  used: z.number(),
+  /** 模型窗口 */
+  window: z.number(),
+  /** 自动压缩线：整条 prompt 的上限 = window - 输出预留 */
+  limit: z.number(),
+  /** 估算拆分：系统提示（角色、记忆、目标等）、工具定义、对话（历史 + 本轮） */
+  parts: z.object({ system: z.number(), tools: z.number(), messages: z.number() }),
+  /** 有没有压缩摘要（较早的对话已并入摘要） */
+  summarized: z.boolean(),
+  at: Iso,
+  /** 刚手动压缩过，占用要等下一次调用才更新 */
+  stale: z.boolean().optional(),
+});
+export type AgentContextUsage = z.infer<typeof AgentContextUsage>;
 
 export const AgentSession = z.object({
   id: Id,
@@ -173,10 +221,27 @@ export const AgentSession = z.object({
   profile: z.string().nullable(),
   /** /goal 设定的持续目标 */
   goal: z.string().nullable(),
+  /** 持续目标的完整状态（状态、说明、谁设的）；没有目标为 null。旧服务端不返回 */
+  goalState: z
+    .object({
+      text: z.string(),
+      status: GoalStatus,
+      /** 受阻原因，或暂停 / 恢复时写的说明 */
+      note: z.string().nullable(),
+      setBy: ActorRef.nullable(),
+      setAt: Iso.nullable(),
+    })
+    .nullable()
+    .optional(),
+  /** true = 成员单独选过模型；false = 跟随项目默认（默认改了从下一次调用起跟着变） */
+  modelPinned: z.boolean().optional(),
+  /** 上下文占用（最近一次模型调用的快照）；还没调用过为 null。旧服务端不返回 */
+  context: AgentContextUsage.nullable().optional(),
   lastActivityAt: Iso,
   createdAt: Iso,
 });
 export type AgentSession = z.infer<typeof AgentSession>;
+export type GoalState = NonNullable<AgentSession['goalState']>;
 
 /** agent 的一步（思路、工具调用、结果），供导师查看“coordinator 里的思路”。 */
 export const AgentStep = z.object({
@@ -264,6 +329,7 @@ export const Routine = z.object({
 export type Routine = z.infer<typeof Routine>;
 
 export const FileObject = z.object({
+  visibility: z.enum(['project', 'personal']).optional(),
   id: Id,
   projectId: Id,
   name: z.string(),
@@ -326,6 +392,15 @@ export type OutputItem = OutputRef & {
   threadId: string | null;
   messageId: string | null;
   createdAt: string;
+  /** 产出所在线程的标题；协作台时间线为 null */
+  threadTitle?: string | null;
+  /** kind=file 时文件的 MIME 和大小（图片按 image/* 识别） */
+  mime?: string | null;
+  size?: number | null;
+  /** kind=page 时页面的最新版本 */
+  pageVersion?: number | null;
+  /** 最后修改时间：页面取最新版本发布时间，文件取文件修改时间，其余同 createdAt */
+  updatedAt?: string;
 };
 
 /**
@@ -339,5 +414,6 @@ export type ForwardMessageMeta = {
   threadId: string;
   threadTitle: string;
   summary: string;
+  sourceMessageId?: string;
   forwardedBy: ActorRef;
 };

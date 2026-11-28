@@ -36,7 +36,6 @@ const DOC_REF_RE = new RegExp(`^(doc_${ULID})(?:#(.*))?$`, 'su');
 const ID_RE = (prefix: string) => new RegExp(`^${prefix}_${ULID}$`, 'u');
 const EXP_RE = ID_RE('exp');
 const RESEARCH_RE = ID_RE('rrc');
-const CARD_RE = ID_RE('crd');
 const THREAD_RE = ID_RE('thr');
 const ANY_ID_RE = (prefix: string) => new RegExp(`${prefix}_${ULID}`, 'gu');
 
@@ -85,9 +84,7 @@ export function resolveResource(
         ? { label: tr('研究空间 {ref}', { ref }), href: `${base}/research/${ref}` }
         : { label: tr('研究空间 {ref}', { ref }), href: null };
     case 'card':
-      return CARD_RE.test(ref)
-        ? { label: tr('看板卡片'), href: `${base}/board` }
-        : { label: tr('看板卡片 {ref}', { ref }), href: null };
+      return { label: tr('内容已移除'), href: null };
     case 'file':
       return { label: tr('文件 {ref}', { ref }), href: null };
     case 'topic': {
@@ -108,7 +105,7 @@ export function guessResourceKind(rawRef: string): ClaimResourceKind {
   const ref = stripTypePrefix(rawRef.trim());
   if (DOC_REF_RE.test(ref)) return ref.includes('#') ? 'doc_section' : 'document';
   if (EXP_RE.test(ref)) return 'experiment';
-  if (CARD_RE.test(ref)) return 'card';
+  if (ID_RE('crd').test(ref)) return 'card';
   if (THREAD_RE.test(ref) || !/[/.*]/u.test(ref)) return 'topic';
   return 'file';
 }

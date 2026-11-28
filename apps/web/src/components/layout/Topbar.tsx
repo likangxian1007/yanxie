@@ -1,5 +1,5 @@
 import { DiscussionButton } from '@/features/discussion/DiscussionButton';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   Bell,
   Menu as MenuIcon,
@@ -115,6 +115,13 @@ export function Topbar({ scrolled, navigationProjectId }: TopbarProps) {
           </span>
         )}
       </div>
+      <Link
+        to={projectPath(projectId, 'press')}
+        aria-label={tr('期刊与会议')}
+        className="inline-flex min-h-11 shrink-0 items-center px-1 text-small font-medium text-fg md:hidden"
+      >
+        {tr('刊会')}
+      </Link>
       <div id="page-actions" className="flex min-w-0 shrink-0 items-center gap-2 max-md:gap-1" />
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
         {!blocked && !/\/(workspace|settings)(\/|$)/.test(location.pathname) && (

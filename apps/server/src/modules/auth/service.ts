@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { and, eq, gt } from 'drizzle-orm';
-import { ApiError, newId, type User } from '@srh/shared';
+import { ApiError, defaultAvatarRefFor, newId, type User } from '@srh/shared';
 import type { AppContext } from '../../context';
 import type { Db } from '../../db/client';
 import { authSessions, users } from '../../db/schema';
@@ -106,6 +106,8 @@ export async function createUser(
       name: input.name.trim(),
       passwordHash: await hashPassword(input.password),
       avatarColor: avatarColorFor(email),
+      // 新用户默认给一个人物 / 萌物头像，比首字母好认；随时可在设置里换
+      avatarUrl: defaultAvatarRefFor(email),
     })
     .returning();
   if (!row) throw new ApiError('internal', '创建用户失败');

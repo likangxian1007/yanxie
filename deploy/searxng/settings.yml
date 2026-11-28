@@ -41,7 +41,7 @@ ui:
 # 上游拦截，已关闭：google（access denied）、google scholar（access denied）、qwant（access denied）、
 #   duckduckgo（CAPTCHA / 证书校验失败）、wikipedia（too many requests）、wikidata（超时）
 # 没有结果，已关闭：mojeek、startpage
-# 学术检索主要走 paper_search（OpenAlex / Semantic Scholar / Crossref / arXiv），这里只保留 arxiv。
+# 学术检索主要走 paper_search（OpenAlex / Crossref / arXiv / Europe PMC），这里只保留 arxiv。
 # 换了服务器或上游恢复后，可以用 deploy/searxng/probe-engines.sh 重测，再调整这里。
 engines:
   - name: bing

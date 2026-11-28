@@ -38,6 +38,39 @@ describe('ContextMenu', () => {
     await vi.waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
   });
 
+  it('祖先成了 fixed 的包含块（如 content-visibility）时，锚点仍落在指针上', async () => {
+    // 模拟锚点被嵌在一个位于 (236, 178) 的包含块里：left/top 按它算，实际落点整体偏移
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    const spy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (!this.hasAttribute('data-context-anchor')) return real.call(this);
+        const left = parseFloat(this.style.left) + 236;
+        const top = parseFloat(this.style.top) + 178;
+        return new DOMRect(left, top, 0, 0);
+      });
+    try {
+      render(<Row onRename={() => {}} />);
+      screen
+        .getByText('会话一')
+        .dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 296,
+            clientY: 197,
+          }),
+        );
+      await screen.findByRole('menu');
+      const anchor = document.querySelector<HTMLElement>('[data-context-anchor]');
+      const r = anchor?.getBoundingClientRect();
+      expect(r?.left).toBe(296);
+      expect(r?.top).toBe(197);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('Shift + 右键保留浏览器原生菜单', () => {
     render(<Row onRename={() => {}} />);
     const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });

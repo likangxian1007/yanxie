@@ -4,6 +4,7 @@ import {
   type AgentSession,
   type ModelCatalog,
   type ModelInfo,
+  type ProjectAgentSettings,
   type ReasoningEffort,
 } from '@srh/shared';
 import { tr } from '@/lib/i18n';
@@ -184,3 +185,45 @@ export function groupModels(
       ].filter((g) => g.models.length > 0);
     });
 }
+
+/**
+ * 课题默认（设置 → 模型 → 协作台默认）下某个角色的模型 id：
+ * 设置了且目录里有就用它，否则用部署默认。个人会话没有课题默认，返回 null。
+ */
+export function projectDefaultModelId(
+  catalog: ModelCatalog | undefined,
+  settings: ProjectAgentSettings | null | undefined,
+  role: AgentSession['role'],
+): string | null {
+  if (role === 'personal' || !catalog) return null;
+  const wanted = role === 'coordinator' ? settings?.coordinatorModel : settings?.threadModel;
+  return findModel(catalog, wanted)?.id ?? catalog.defaultModel ?? null;
+}
+
+/** 会话是否跟随课题默认：旧服务端没有 modelPinned 时，按「和默认一致就算跟随」推断 */
+export function followsProjectDefault(
+  agent: Pick<AgentSession, 'role' | 'model' | 'modelPinned'>,
+  defaultId: string | null,
+): boolean {
+  if (agent.role === 'personal' || !defaultId) return false;
+  if (agent.modelPinned !== undefined) return !agent.modelPinned;
+  return agent.model === defaultId;
+}
+
+/** 最高强度时输入框上方的用量提醒（可关掉；对齐 DSH 的 max-effort banner） */
+export function showMaxEffortNotice(
+  effort: ReasoningEffort | null,
+  dismissedFor: string | null,
+  sessionKey: string | null,
+): boolean {
+  return effort === 'max' && dismissedFor !== sessionKey;
+}
+
+/** 选择器改的是谁的设置：协调者 / 一个项目线程 / 个人会话（个人会话不显示范围说明） */
+export type SessionControlScope = 'coordinator' | 'thread' | 'personal';
+
+export const SCOPE_HINT: Record<SessionControlScope, string | null> = {
+  coordinator: tr('协调者的模型，只影响协调者'),
+  thread: tr('只影响这个线程'),
+  personal: null,
+};

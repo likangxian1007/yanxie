@@ -9,7 +9,7 @@ import {
   type PdfTranslateKind,
 } from '@srh/shared';
 import type { AppConfig } from '../../config';
-import { decide, markLocalDown, recordCall } from '../../agents/llm/hybrid';
+import { decide, recordCall } from '../../agents/llm/hybrid';
 
 /**
  * 整篇 PDF 保版式翻译（ARCHITECTURE.md §7.8）。
@@ -223,30 +223,45 @@ function engineFor(config: AppConfig, target: HybridTarget): Engine {
 
 async function run(config: AppConfig, job: Job, pdf: Buffer) {
   const t0 = Date.now();
-  const decision = await decide(config, 'pdf-translate', 0, job.localOnly ? 'local_only' : 'auto');
+  // 外部翻译服务要一个能直连的 OpenAI 地址，所以只在 .env 本机模型与云端之间选（算力节点不参与）
+  const decision = await decide(config, 'pdf-translate', 0, job.localOnly ? 'local_only' : 'auto', {
+    envOnly: true,
+  });
+  const log = decision.log;
   let target = decision.target;
   job.fallback = decision.fallback;
-  if (target === 'cloud' && !config.llmConfigured)
+  if (target === 'cloud' && !config.llmConfigured) {
+    log.done(false);
     throw new Error('本地模型和云端模型都不可用，无法翻译 PDF');
+  }
   job.target = target;
+  if (target === 'local') log.attempt(decision.locals[0]!);
   try {
     await translateOnce(config, job, pdf, engineFor(config, target));
   } catch (err) {
     const engineFailed = err instanceof RemoteFailure && err.engine;
     if (target !== 'local' || job.localOnly || !engineFailed || !config.llmConfigured) {
       recordCall(callOf(config, target, job.fallback, t0, false));
+      log.done(false);
       throw err;
     }
     // 本地中途失败：整篇换云端重做
-    markLocalDown((err as Error).message);
+    log.fail(decision.locals[0]!, err);
+    log.cloud(true);
     recordCall(callOf(config, 'local', false, t0, false));
     target = 'cloud';
     job.target = 'cloud';
     job.fallback = true;
     job.progress = 0;
     job.stage = '';
-    await translateOnce(config, job, pdf, engineFor(config, 'cloud'));
+    try {
+      await translateOnce(config, job, pdf, engineFor(config, 'cloud'));
+    } catch (e) {
+      log.done(false);
+      throw e;
+    }
   }
+  log.done(true);
   recordCall(callOf(config, target, job.fallback, t0, true));
   await writeFile(
     join(job.dir, 'meta.json'),

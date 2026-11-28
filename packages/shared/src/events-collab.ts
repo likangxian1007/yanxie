@@ -21,6 +21,8 @@ import { BasisProposal, Plan, PlanVersion, TeamBasis } from './plans';
  */
 const IdOnly = z.object({ id: z.string() });
 
+const CardEvent = Card.extend({ actionSource: z.enum(['member_session', 'api_token']).optional() });
+
 export const COLLAB_EVENT_PAYLOADS = {
   'document.created': DocumentMeta,
   'document.updated': DocumentMeta,
@@ -35,8 +37,8 @@ export const COLLAB_EVENT_PAYLOADS = {
   'column.created': BoardColumn,
   'column.updated': BoardColumn,
   'column.deleted': IdOnly,
-  'card.created': Card,
-  'card.updated': Card,
+  'card.created': CardEvent,
+  'card.updated': CardEvent,
   'card.deleted': IdOnly,
   'todo.created': Todo,
   'todo.updated': Todo,

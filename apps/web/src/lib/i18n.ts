@@ -32,10 +32,11 @@ export async function bootI18n(): Promise<void> {
   registerDict(shared.default);
   registerServerDict(server.default);
   registerServerDict(shared.default);
+  if (/^\/press(?:\/|$)/u.test(location.pathname)) return;
   document.title = 'Thinkloft';
   document
     .querySelector('meta[name="description"]')
-    ?.setAttribute('content', 'Thinkloft: a multi-agent AI workspace for research teams');
+    ?.setAttribute('content', 'Thinkloft · Research collaboration and scholarly publishing');
 }
 
 /** 切换界面语言：记住选择后刷新，让所有页面（含已加载的模块）都换成新语言 */

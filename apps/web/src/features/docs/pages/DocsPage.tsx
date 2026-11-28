@@ -1,6 +1,7 @@
 import { previewReturnTo, resourcePageHref } from '@/features/resource-preview/links';
 import { ListToolbar } from '@/components/layout/ListToolbar';
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { absoluteUrl } from '@/lib/base-path';
 import { useMemo, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router';
@@ -106,6 +107,7 @@ export function DocsPage({ editorsOf }: DocsPageProps = {}) {
     ? (rawKind as DocKindFilter)
     : 'all';
   const [query, setQuery] = useListQueryState('q', '');
+  const queryInput = useImeSafeInput(query, setQuery);
   const [rawSort, setSort] = useListQueryState('sort', 'updated');
   const sort: DocSort = rawSort === 'title' ? 'title' : 'updated';
   const [rawView, setViewState] = useListQueryState('view', readView());
@@ -150,6 +152,8 @@ export function DocsPage({ editorsOf }: DocsPageProps = {}) {
     resourcePageHref(pid, { type: 'doc', id }, previewReturnTo(location));
 
   const actions: DocActions = {
+    onSubmitManuscript: (doc) =>
+      navigate(`/p/${pid}/press?${new URLSearchParams({ projectId: pid, docId: doc.id })}`),
     onOpen: (doc) => navigate(hrefOf(doc.id)),
     onOpenInNewTab: (doc) => {
       window.open(hrefOf(doc.id), '_blank', 'noopener');
@@ -267,18 +271,13 @@ export function DocsPage({ editorsOf }: DocsPageProps = {}) {
             </Button>
           </div>
         ) : empty && space === 'shared' ? (
-          <EmptyState
-            framed
-            icon={Inbox}
-            title={tr('还没有人分享文档给你')}
-            description={tr('别人把个人空间里的文档分享给你、或你打开过的分享链接，会出现在这里。')}
-          />
+          <EmptyState framed icon={Inbox} title={tr('还没有人分享文档给你')} />
         ) : empty && space === 'personal' ? (
           <EmptyState
             framed
             icon={Lock}
             title={tr('我的空间还是空的')}
-            description={tr('这里的文档只有你能看到，写好后可以分享给别人，或移到团队空间。')}
+
             action={
               canEdit ? (
                 <NewDocMenu
@@ -305,8 +304,7 @@ export function DocsPage({ editorsOf }: DocsPageProps = {}) {
               search={
                 <Input
                   type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  {...queryInput.inputProps}
                   placeholder={tr('搜索文档')}
                   aria-label={tr('搜索文档')}
                   leading={<Search strokeWidth={1.75} aria-hidden />}
@@ -364,14 +362,6 @@ export function DocsPage({ editorsOf }: DocsPageProps = {}) {
                             value: kind === 'latex' ? ' ' : '',
                             label: DOC_KIND_META[kind === 'all' ? 'doc' : kind].label,
                           })
-                    }
-                    description={
-                      searching
-                        ? tr('没有标题或内容包含“{query}”的{value}，换个关键词试试。', {
-                            query: query.trim(),
-                            value: kind === 'all' ? tr('文档') : DOC_KIND_META[kind].label,
-                          })
-                        : tr('可以用右上角的“新建”创建一份，或者回到全部文档。')
                     }
                     action={
                       <Button

@@ -57,7 +57,7 @@ export function ComposerCredits({
             <span className="whitespace-nowrap">{tr('余额不足 · 去充值')}</span>
           ) : (
             <span className="whitespace-nowrap">
-              <span className="max-sm:hidden">{label} </span>
+              <span className="hidden @lg/composer:inline">{label} </span>
               <span className="inline-block max-w-16 truncate align-bottom">{value}</span>
             </span>
           )}

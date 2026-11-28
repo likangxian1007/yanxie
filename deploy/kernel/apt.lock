@@ -1,0 +1,5 @@
+# 所有环境共用的系统包（Debian 13 trixie）。精确版本：Debian 点版本把旧版本下架时构建会直接失败，
+# 而不是悄悄换版本；此时用 envs/refresh-locks.sh 重新固定，或构建时传 --build-arg DEBIAN_SNAPSHOT=<时间戳> 走快照源。
+fonts-noto-cjk=1:20240730+repack1-1
+fonts-wqy-microhei=0.2.0-beta-4
+tini=0.19.0-3+b8

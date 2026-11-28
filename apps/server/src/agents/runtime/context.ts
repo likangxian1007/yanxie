@@ -2,17 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { BASIS_CLAIM_TYPE_LABEL } from '@srh/shared';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { AppContext } from '../../context';
-import {
-  memoryFiles,
-  personalMemory,
-  plans,
-  projectMembers,
-  teamBasis,
-  users,
-} from '../../db/schema';
+import { memoryFiles, projectMembers, threads, users } from '../../db/schema';
+import type { Boundary } from '@srh/shared';
+import { listProjectTodoRows, todoContext } from '../../modules/project-todos/service';
+import { boundariesFor, boundaryContext } from '../../modules/projects/boundaries';
 import type { ProjectRow, SessionRow, ThreadRow } from '../tools/types';
 import { clipToTokens, contextBudget, estimateTokens, type ContextBudget } from './budget';
 import { esc, localIso } from './wake';
@@ -105,7 +100,13 @@ export async function buildSystemPrompt(ctx: AppContext, input: PromptInput): Pr
   if (thread?.kind === 'project') {
     lines.push(
       `当前线程：${esc(thread.title)}（id ${thread.id}，为 ${esc(workingFor || '团队')}）`,
+      `线程标签：${thread.label ? esc(thread.label) : '（还没有，用 set_thread_label 打一个）'}`,
     );
+    if (thread.coordinatorMutedAt && session.role === 'thread') {
+      lines.push(
+        '成员禁言了协调者，不用等它：协调者不会给这个线程发消息、催促或改派，成员直接在这里和你协作；它仍能看到这里的对话。',
+      );
+    }
   }
   if (thread?.kind === 'personal') {
     lines.push(`当前个人会话：${esc(thread.title)}（id ${thread.id}）`, `主人：${esc(owner)}`);
@@ -117,6 +118,8 @@ export async function buildSystemPrompt(ctx: AppContext, input: PromptInput): Pr
       esc(thread.statusText.trim()),
     );
   }
+  const todos = await sessionTodos(ctx, session, project, thread);
+  if (todos) lines.push(todos);
   lines.push(
     `你的会话 id：${session.id}（你写的消息、认领以这个 id 作为作者）`,
     `链接写法：线程 [标题](#thr_…)，消息 [短标题](#msg_…)，文档 [标题](#doc_…)，实验 [标题](#exp_…)`,
@@ -125,16 +128,18 @@ export async function buildSystemPrompt(ctx: AppContext, input: PromptInput): Pr
     `</session-context nonce="${nonce}">`,
   );
 
-  const actorUserId =
-    input.requesterUserId ??
-    (thread?.kind === 'personal' ? thread.ownerUserId : null) ??
-    session.workingForUserId ??
-    undefined;
   const memory = await renderMemory(ctx, project.id, {
     budgetTokens: (input.budget ?? contextBudget(ctx.config)).memory,
-    ...(actorUserId ? { actorUserId } : {}),
   });
   const parts = [shared, role, lines.join('\n'), memory];
+  // 常驻规则：每轮从课题设置重新读，不在对话里，压缩后照样在（成员写的文字要转义）
+  const rules = sessionBoundaries(session, project, thread).map((r) => ({
+    ...r,
+    text: esc(r.text),
+    block: r.block.map(esc),
+  }));
+  const ruleBlock = boundaryContext(rules);
+  if (ruleBlock) parts.push(ruleBlock);
   if (session.contextSummary) {
     parts.push(
       `<context-summary>\n以下是你此前对话的压缩摘要（有损，承重事实请重新读取验证）：\n${clipToTokens(esc(session.contextSummary), (input.budget ?? contextBudget(ctx.config)).summary)}\n</context-summary>`,
@@ -143,194 +148,61 @@ export async function buildSystemPrompt(ctx: AppContext, input: PromptInput): Pr
   return parts.join('\n\n');
 }
 
+/**
+ * 这个会话要遵守的常驻规则：协调者遵守课题的，项目线程遵守课题的加本线程的；
+ * 个人会话是成员自己的工作区，不受课题规则约束。
+ */
+export function sessionBoundaries(
+  session: Pick<SessionRow, 'role'>,
+  project: Pick<ProjectRow, 'settings'>,
+  thread: Pick<ThreadRow, 'id' | 'kind'> | null,
+): Boundary[] {
+  if (session.role === 'personal') return [];
+  const threadId = session.role === 'thread' && thread?.kind === 'project' ? thread.id : null;
+  return boundariesFor(project.settings, threadId);
+}
+
+/**
+ * 会话上下文里的待办：线程 agent 带本线程的，协调者带整个项目的（ARCHITECTURE §5，压缩后仍在，
+ * 因为每轮都从账本重新读取，而不是留在对话里）。个人会话没有待办。
+ */
+export async function sessionTodos(
+  ctx: AppContext,
+  session: SessionRow,
+  project: ProjectRow,
+  thread: ThreadRow | null,
+): Promise<string> {
+  if (session.role === 'personal') return '';
+  if (session.role === 'thread' && thread?.kind !== 'project') return '';
+  const rows = await listProjectTodoRows(ctx, project.id, {
+    threadId: session.role === 'coordinator' ? undefined : thread!.id,
+  });
+  if (!rows.length) return '';
+  const ids = [...new Set(rows.map((r) => r.threadId).filter((x): x is string => Boolean(x)))];
+  const titles = new Map(
+    ids.length && session.role === 'coordinator'
+      ? (
+          await ctx.db.db
+            .select({ id: threads.id, title: threads.title })
+            .from(threads)
+            .where(and(eq(threads.projectId, project.id), inArray(threads.id, ids)))
+        ).map((t) => [t.id, t.title] as const)
+      : [],
+  );
+  return todoContext(rows, {
+    role: session.role === 'coordinator' ? 'coordinator' : 'thread',
+    threadTitle: (id) => titles.get(id),
+    esc,
+  });
+}
+
 export interface RenderMemoryOptions {
   /** <memory> 整块的 token 上限（默认 contextBudget().memory） */
   budgetTokens?: number;
-  /**
-   * 本轮代表的成员：触发本次唤醒的成员，其次个人会话主人、线程为之工作的成员；没有就是 undefined。
-   * 只用来挑这位成员自己的个人工作记忆；没有时不注入任何人的个人记忆。
-   */
-  actorUserId?: string;
 }
 
-/** <memory> 里方案相关各段占整块预算的上限比例（只按实际用量扣减，剩下的给项目记忆文件） */
-const PLAN_SHARE = { official: 0.3, basis: 0.2, personal: 0.1, exploration: 0.05 } as const;
-/** 单条团队依据 / 个人记忆正文的上限（token） */
-const PLAN_ITEM_TOKENS = 300;
-/** 单个探索副本说明的上限（token） */
-const EXPLORATION_ITEM_TOKENS = 80;
-/** 收尾行（「另有 N 个记忆文件未展开」与 </memory>）预留的 token */
 const MEMORY_TAIL_TOKENS = 40;
-export const EXPLORATION_LABEL = '探索中，非正式结论';
-const PLANS_PAGE = '「方案与依据」页面';
 
-/**
- * 按条放进一段，放不下就停，最后附「另有 N 条未展开」。
- * 返回渲染出的行（没有条目时为空数组）与估算 token。
- */
-function section(head: string[], items: string[][], cap: number, more: (n: number) => string) {
-  if (items.length === 0) return { lines: [] as string[], tokens: 0 };
-  const lines = [...head];
-  let tokens = estimateTokens(lines.join('\n'));
-  const tail = estimateTokens(more(items.length));
-  let shown = 0;
-  for (const item of items) {
-    const cost = estimateTokens(item.join('\n')) + 1;
-    if (tokens + cost + tail > cap) break;
-    lines.push(...item);
-    tokens += cost;
-    shown += 1;
-  }
-  // 一条都放不下就整段不出现，只留一句提示（标题本身也要占预算）
-  if (shown === 0) {
-    const only = [more(items.length)];
-    return { lines: only, tokens: estimateTokens(only.join('\n')) };
-  }
-  if (shown < items.length) {
-    lines.push(more(items.length - shown));
-    tokens += tail;
-  }
-  return { lines, tokens };
-}
-
-/** 方案与依据（plans 模块）渲染进 <memory> 的几段；整块预算由调用方给 */
-async function renderPlans(
-  ctx: AppContext,
-  projectId: string,
-  budget: number,
-  actorUserId: string | undefined,
-) {
-  const db = ctx.db.db;
-  const blocks: string[][] = [];
-  let used = 0;
-
-  // ---- 正式方案：版本号 + 要点；超出就截断，提示到页面看全文
-  const [official] = await db
-    .select()
-    .from(plans)
-    .where(
-      and(eq(plans.projectId, projectId), eq(plans.kind, 'official'), eq(plans.status, 'active')),
-    )
-    .limit(1);
-  if (official) {
-    const cap = Math.floor(budget * PLAN_SHARE.official);
-    const head = [
-      `\n## 正式方案：${esc(official.title)}（v${official.version}，团队当前采用的方案）`,
-      ...(official.summary.trim()
-        ? [`说明：${clipToTokens(esc(official.summary.trim()), Math.floor(cap / 4), '…')}`]
-        : []),
-    ];
-    const note = `\n…（正式方案 v${official.version} 超出记忆预算，已截断；全文在${PLANS_PAGE}，需要细节时请成员查看或贴出相关部分，不要凭截断的内容推断后文）`;
-    const room = Math.max(0, cap - estimateTokens(head.join('\n')) - estimateTokens(note));
-    const body = official.content.trim() ? esc(official.content.trim()) : '（正文为空）';
-    const block = [...head, clipToTokens(body, room, note)];
-    blocks.push(block);
-    used += estimateTokens(block.join('\n'));
-  }
-
-  // ---- 团队依据：已采纳且仍有效（含待复核），带类型和适用条件
-  const basisRows = await db
-    .select()
-    .from(teamBasis)
-    .where(
-      and(
-        eq(teamBasis.projectId, projectId),
-        inArray(teamBasis.status, ['active', 'needs_review']),
-      ),
-    )
-    .orderBy(desc(teamBasis.updatedAt));
-  basisRows.sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active'));
-  const basis = section(
-    ['\n## 团队依据（负责人已采纳；只在适用条件内成立，待复核的先别当作定论）'],
-    basisRows.map((r) => [
-      `- [${BASIS_CLAIM_TYPE_LABEL[r.claimType]}${r.status === 'needs_review' ? '，待复核' : ''}] ${esc(r.title)}` +
-        `（适用条件：${esc(r.conditions.trim() || '未写明')}${r.planVersion ? `；依据方案 v${r.planVersion}` : ''}）`,
-      ...(r.status === 'needs_review' && r.reviewReason.trim()
-        ? [`  待复核原因：${esc(clipToTokens(r.reviewReason.trim(), 60, '…'))}`]
-        : []),
-      `  ${clipToTokens(esc(r.content.trim()), PLAN_ITEM_TOKENS, '…（截断）').replace(/\n/gu, '\n  ')}`,
-    ]),
-    Math.floor(budget * PLAN_SHARE.basis),
-    (n) => `（另有 ${n} 条团队依据未展开，见${PLANS_PAGE}）`,
-  );
-  if (basis.lines.length) blocks.push(basis.lines);
-  used += basis.tokens;
-
-  // ---- 探索副本：只列标题和说明，明确不是正式结论
-  const explorations = await db
-    .select({
-      title: plans.title,
-      summary: plans.summary,
-      forkedFromVersion: plans.forkedFromVersion,
-      ownerName: users.name,
-    })
-    .from(plans)
-    .leftJoin(users, eq(users.id, plans.ownerId))
-    .where(
-      and(
-        eq(plans.projectId, projectId),
-        eq(plans.kind, 'exploration'),
-        eq(plans.status, 'active'),
-      ),
-    )
-    .orderBy(desc(plans.updatedAt));
-  const exp = section(
-    [
-      `\n## 探索副本（${EXPLORATION_LABEL}：成员在试的改法，没有经过负责人采纳，不能当作团队结论引用）`,
-    ],
-    explorations.map((r) => [
-      `- 「${EXPLORATION_LABEL}」${esc(r.title)}（${esc(r.ownerName ?? '成员')}${r.forkedFromVersion ? `，从正式方案 v${r.forkedFromVersion} 分叉` : ''}）` +
-        (r.summary.trim()
-          ? `：${clipToTokens(esc(r.summary.trim()), EXPLORATION_ITEM_TOKENS, '…').replace(/\n/gu, ' ')}`
-          : ''),
-    ]),
-    Math.floor(budget * PLAN_SHARE.exploration),
-    (n) => `（另有 ${n} 个探索副本未展开，见${PLANS_PAGE}）`,
-  );
-  if (exp.lines.length) blocks.push(exp.lines);
-  used += exp.tokens;
-
-  // ---- 个人工作记忆：只取本轮成员本人的；没有本轮成员、或他已不是项目成员，就不注入任何人的
-  const [who] = actorUserId
-    ? await db
-        .select({ name: users.name })
-        .from(projectMembers)
-        .innerJoin(users, eq(users.id, projectMembers.userId))
-        .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, actorUserId)))
-    : [];
-  if (actorUserId && who) {
-    const rows = await db
-      .select({ title: personalMemory.title, content: personalMemory.content })
-      .from(personalMemory)
-      .where(and(eq(personalMemory.projectId, projectId), eq(personalMemory.userId, actorUserId)))
-      .orderBy(desc(personalMemory.updatedAt));
-    const mine = section(
-      [
-        `\n## ${esc(who.name)}的个人工作记忆（只属于这位成员，用来理解这位成员的工作习惯和进行中的想法；不是团队结论，不要在团队可见的地方原样转述）`,
-      ],
-      rows.map((r) => [
-        `- ${esc(r.title)}`,
-        `  ${clipToTokens(esc(r.content.trim()), PLAN_ITEM_TOKENS, '…（截断）').replace(/\n/gu, '\n  ')}`,
-      ]),
-      Math.floor(budget * PLAN_SHARE.personal),
-      (n) => `（另有 ${n} 条个人工作记忆未展开，成员可在${PLANS_PAGE}查看）`,
-    );
-    if (mine.lines.length) blocks.push(mine.lines);
-    used += mine.tokens;
-  }
-
-  return { lines: blocks.flat(), tokens: used };
-}
-
-/**
- * <memory>：
- * 1. MEMORY.md（项目记忆索引）；
- * 2. 方案与依据：正式方案（版本号 + 要点，超出截断）、已采纳的团队依据（类型 + 适用条件）、
- *    探索副本（逐条标「探索中，非正式结论」）、本轮成员自己的个人工作记忆；
- * 3. 挑选的记忆文件（偏好类优先，其次最近更新），每个文件最多 4KB。
- * 整块不超过 budgetTokens：方案各段有各自的比例上限，只按实际用量扣；
- * MEMORY.md 最多占一半且不超过剩余；记忆文件放到预算用完为止。
- */
 export async function renderMemory(
   ctx: AppContext,
   projectId: string,
@@ -348,7 +220,6 @@ export async function renderMemory(
     .filter((r) => r.path !== 'MEMORY.md')
     .sort((a, b) => rank(a.type) - rank(b.type) || b.updatedAt.getTime() - a.updatedAt.getTime())
     .slice(0, MEMORY_EXTRA_FILES);
-  const planned = await renderPlans(ctx, projectId, budget, opts.actorUserId);
   const indexHead = ['<memory>', `## MEMORY.md（version ${index?.version ?? 0}）`];
   const indexNote = '\n…（MEMORY.md 超出记忆预算，已截断；memory_read 读全文）';
   const indexRoom = Math.max(
@@ -356,14 +227,13 @@ export async function renderMemory(
     Math.min(
       Math.floor(budget / 2),
       budget -
-        planned.tokens -
         estimateTokens(indexHead.join('\n')) -
         estimateTokens(indexNote) -
         MEMORY_TAIL_TOKENS,
     ),
   );
   const indexBody = clipToTokens(esc(index?.content ?? '（空）'), indexRoom, indexNote);
-  const out = [...indexHead, indexBody, ...planned.lines];
+  const out = [...indexHead, indexBody];
   let used = estimateTokens(out.join('\n'));
   let shown = 0;
   for (const f of others) {

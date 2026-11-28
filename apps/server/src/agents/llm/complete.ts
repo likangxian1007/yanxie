@@ -95,6 +95,25 @@ export function createChatModel(llm: LlmClient): ChatModel {
   };
 }
 
+/** agent 单次请求的输出上限（含推理 token）；一轮工具调用远用不到，主要防止上游按模型上限预授权 */
+export const AGENT_MAX_OUTPUT_TOKENS = 16_384;
+
+/**
+ * 上游模型接口的报错翻成给成员看的话；认不出来返回 null（保留原文）。
+ * 余额/额度类（HTTP 402、"requires more credits"）不能把上游原文和充值链接直接给用户看。
+ */
+export function friendlyUpstreamError(err: unknown): string | null {
+  const e = err as { status?: number; message?: string } | null;
+  const msg = String(e?.message ?? '');
+  if (
+    e?.status === 402 ||
+    /\b402\b|requires more credits|insufficient (credits|balance)/iu.test(msg)
+  ) {
+    return '这个模型暂时不可用（平台的上游额度不足，已通知运维）。可以在输入框左下角换成 DeepSeek 继续。';
+  }
+  return null;
+}
+
 /**
  * agent 运行时用的模型：每次请求按 req.route 在注册表里解析 provider / 模型 / 推理强度
  * （会话改了模型或强度，下一次请求立即生效）；没有 route 时退回 fallback（.env 主 provider）。
@@ -108,7 +127,13 @@ export function createRoutedChatModel(ctx: AppContext, fallback: ChatModel | nul
         return billed(ctx, primaryProvider(ctx), req, () => fallback.chat(req));
       }
       const r = await resolveModel(ctx, req.route.projectId, req.route.modelId, req.route.effort);
-      const extra = thinkingParams(r.provider.thinkingFormat, r.effort);
+      const extra = {
+        ...thinkingParams(r.provider.thinkingFormat, r.effort),
+        // OpenRouter 不传 max_tokens 时按模型上限（如 Kimi 131072）预授权，账户余额稍低就直接 402
+        ...(r.provider.thinkingFormat === 'openrouter'
+          ? { max_tokens: AGENT_MAX_OUTPUT_TOKENS }
+          : {}),
+      };
       const res = await billed(ctx, r.provider, req, () =>
         withRetry(req, () => streamOnce(clientFor(r.provider), r.info.model, req, extra)),
       );
@@ -142,6 +167,7 @@ async function billed(
     provider,
     model: bare,
     inputTokens: res.usage.input,
+    cachedInputTokens: res.usage.cached,
     outputTokens: res.usage.output,
     costUsd: res.costUsd ?? null,
   });

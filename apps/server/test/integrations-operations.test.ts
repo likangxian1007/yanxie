@@ -68,14 +68,14 @@ it('操作目录覆盖全部注册路由，MCP 可分页发现并描述开放操
   const catalog = response.json<{ coverage: { registered: number; unclassified: string[] } }>();
   expect(catalog.coverage.registered).toBeGreaterThan(100);
   expect(catalog.coverage.unclassified).toEqual([]);
-  const first = await tool(t, token, 'list_operations', { domain: 'todos', limit: 1 });
+  const first = await tool(t, token, 'list_operations', { domain: 'docs', limit: 1 });
   expect(first.isError).toBe(false);
   expect(first.data.total).toBeGreaterThan(1);
   expect(first.data.operations).toHaveLength(1);
   expect(first.data.nextOffset).toBe(1);
-  const next = await tool(t, token, 'list_operations', { domain: 'todos', limit: 1, offset: 1 });
+  const next = await tool(t, token, 'list_operations', { domain: 'docs', limit: 1, offset: 1 });
   expect(next.data.operations[0].id).not.toBe(first.data.operations[0].id);
-  const id = 'POST /projects/:projectId/todos';
+  const id = 'POST /projects/:projectId/docs';
   const desc = await tool(t, token, 'describe_operation', { operationId: id });
   expect(desc.isError).toBe(false);
   expect(desc.data).toMatchObject({
@@ -163,36 +163,36 @@ it('只读令牌可通过 REST 和 MCP 调用语义为读取的 POST 操作', as
   expect(result.data.error.code).toBe('forbidden');
 });
 
-it('同一幂等键跨 REST 与 MCP 重放任务和消息，不得因角色变化重放', async () => {
+it('同一幂等键跨 REST 与 MCP 重放文档和消息，不得因角色变化重放', async () => {
   const token = await mint(member, ['read', 'write']);
-  const todoOp = 'POST /projects/:projectId/todos';
-  const todoBody = { title: '复核幂等任务' };
-  const todo = await tool(t, token, 'write_operation', {
-    operationId: todoOp,
+  const docOp = 'POST /projects/:projectId/docs';
+  const docBody = { title: '核对幂等文档' };
+  const doc = await tool(t, token, 'write_operation', {
+    operationId: docOp,
     params: projectParams(),
-    body: todoBody,
-    idempotencyKey: 'todo_test_001',
+    body: docBody,
+    idempotencyKey: 'doc_test_001',
   });
-  expect(todo.isError).toBe(false);
-  expect(todo.data.status).toBe(201);
+  expect(doc.isError).toBe(false);
+  expect(doc.data.status).toBe(201);
   const replay = await rest(
     t,
     token,
     'POST',
-    `/projects/${project.id}/todos`,
-    todoBody,
-    'todo_test_001',
+    `/projects/${project.id}/docs`,
+    docBody,
+    'doc_test_001',
   );
   expect(replay.statusCode).toBe(201);
   expect(replay.headers['idempotency-replayed']).toBe('true');
-  expect(replay.json()).toEqual(todo.data.data);
+  expect(replay.json()).toEqual(doc.data.data);
   const conflict = await rest(
     t,
     token,
     'POST',
-    `/projects/${project.id}/todos`,
+    `/projects/${project.id}/docs`,
     { title: '不同的请求' },
-    'todo_test_001',
+    'doc_test_001',
   );
   expect(conflict.statusCode).toBe(409);
   const messageBody = { body: '工作流消息', agentVisible: false };
@@ -221,7 +221,7 @@ it('同一幂等键跨 REST 与 MCP 重放任务和消息，不得因角色变�
     ).statusCode,
   ).toBe(200);
   expect(
-    (await rest(t, token, 'POST', `/projects/${project.id}/todos`, todoBody, 'todo_test_001'))
+    (await rest(t, token, 'POST', `/projects/${project.id}/docs`, docBody, 'doc_test_001'))
       .statusCode,
   ).toBe(403);
   expect(
@@ -253,10 +253,10 @@ it('令牌写额度在 REST 与 MCP 间共享，成功的幂等重放不重复�
     expect(issued.statusCode).toBe(201);
     const token = issued.json<ApiTokenCreated>().token;
     const body = { title: '第一次写入' };
-    const path = `/projects/${setup.project.id}/todos`;
+    const path = `/projects/${setup.project.id}/docs`;
     expect((await rest(limited, token, 'POST', path, body, 'quota_test_001')).statusCode).toBe(201);
     const again = await tool(limited, token, 'write_operation', {
-      operationId: 'POST /projects/:projectId/todos',
+      operationId: 'POST /projects/:projectId/docs',
       params: { projectId: setup.project.id },
       body,
       idempotencyKey: 'quota_test_001',
@@ -264,7 +264,7 @@ it('令牌写额度在 REST 与 MCP 间共享，成功的幂等重放不重复�
     expect(again.isError).toBe(false);
     expect(again.data.replayed).toBe(true);
     const second = await tool(limited, token, 'write_operation', {
-      operationId: 'POST /projects/:projectId/todos',
+      operationId: 'POST /projects/:projectId/docs',
       params: { projectId: setup.project.id },
       body: { title: '第二次写入' },
     });

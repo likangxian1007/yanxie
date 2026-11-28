@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -26,7 +27,6 @@ vi.mock('@/features/versioning/components/ProposalBanner', () => ({ ProposalBann
 vi.mock('@/features/versioning/components/VersionHistorySheet', () => ({
   VersionHistorySheet: () => null,
 }));
-vi.mock('@/features/reviews', () => ({ RequestReviewDialog: () => null }));
 vi.mock('../editors/rich', () => ({ RichTextEditor: () => <textarea aria-label="编辑器" /> }));
 vi.mock('@/features/sharing/api', async (orig) => ({
   ...(await orig<object>()),
@@ -45,7 +45,10 @@ function App() {
 }
 
 it('返回、同步状态和文档操作共用工具栏，状态变化不重建编辑器', async () => {
-  const { rerender } = render(<App />);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(<App />, {
+    wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+  });
   const editor = await screen.findByRole('textbox', { name: '编辑器' });
   const back = screen.getByRole('link', { name: '全部文档' });
   const toolbar = back.parentElement!;

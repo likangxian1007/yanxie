@@ -1,4 +1,4 @@
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { ApiError, isId, newId, type ActorRef, type FileObject } from '@srh/shared';
@@ -128,6 +128,103 @@ export function toFile(row: FileRow): FileObject {
   };
 }
 
+/** 私人附件与个人文献共用所有者存储，按课题分目录。通用项目列表始终只查项目文件。 */
+export async function getConversationFile(
+  ctx: AppContext,
+  projectId: string,
+  fileId: string,
+  ownerId?: string | null,
+  db = ctx.db.db,
+): Promise<FileRow | null> {
+  const [row] = await db.select().from(files).where(eq(files.id, fileId));
+  if (!row) return null;
+  if (row.projectId === projectId && !row.ownerUserId) return row;
+  return ownerId &&
+    row.ownerUserId === ownerId &&
+    !row.projectId &&
+    row.path.startsWith(`attachments/${projectId}/`)
+    ? row
+    : null;
+}
+
+export function conversationDiskPath(ctx: AppContext, row: FileRow): string {
+  return diskPath(ctx, row.projectId ?? `personal/${row.ownerUserId}`, row.path);
+}
+
+function conversationDto(row: FileRow, projectId: string): FileObject {
+  return {
+    id: row.id,
+    projectId,
+    name: row.name,
+    path: row.path,
+    mime: row.mime,
+    size: row.size,
+    uploadedBy: row.uploadedBy,
+    createdAt: row.createdAt.toISOString(),
+    visibility: row.ownerUserId ? 'personal' : 'project',
+  };
+}
+
+/** 为每次交接冻结一份文件，之后的同名附件会有独立的地址。 */
+export async function storeConversationFile(
+  ctx: AppContext,
+  projectId: string,
+  ownerId: string | null,
+  actor: ActorRef,
+  name: string,
+  data: Buffer,
+  mime: string,
+): Promise<FileObject> {
+  const id = newId('file');
+  const path = normalizePath(`attachments/${projectId}/${id}/${baseName(normalizePath(name))}`);
+  if (data.length > MAX_FILE_BYTES) throw new ApiError('bad_request', '文件不能超过 20 MB');
+  const abs = diskPath(ctx, ownerId ? `personal/${ownerId}` : projectId, path);
+  await mkdir(dirname(abs), { recursive: true });
+  try {
+    await writeFile(abs, data, { flag: 'wx' });
+    const [row] = await ctx.db.db
+      .insert(files)
+      .values({
+        id,
+        projectId: ownerId ? null : projectId,
+        ownerUserId: ownerId,
+        name: baseName(path),
+        path,
+        mime,
+        size: data.length,
+        uploadedBy: actor,
+      })
+      .returning();
+    return conversationDto(row!, projectId);
+  } catch (err) {
+    await rm(abs, { force: true });
+    throw err;
+  }
+}
+
+/** 选择课题材料时，固定这次讨论读到的字节。个人会话只在自己的空间保存副本。 */
+export async function snapshotSharedFile(
+  ctx: AppContext,
+  projectId: string,
+  fileId: string,
+  ownerId: string | null,
+  actor: ActorRef,
+): Promise<FileObject> {
+  const file = await getFile(ctx, projectId, fileId);
+  if (!file) throw new ApiError('not_found', '请选择课题共享文件');
+  if (file.size > MAX_FILE_BYTES) throw new ApiError('bad_request', '文件不能超过 20 MB');
+  if (!ownerId && file.path.startsWith('attachments/')) return conversationDto(file, projectId);
+  return storeConversationFile(
+    ctx,
+    projectId,
+    ownerId,
+    actor,
+    file.name,
+    await readFile(conversationDiskPath(ctx, file)),
+    file.mime,
+  );
+}
+
 /** 列文件；给 dir 时只列该目录（含子目录）下的文件；按路径排序 */
 export async function listFiles(
   ctx: AppContext,
@@ -211,6 +308,8 @@ export async function writeProjectFile(
 ): Promise<{ file: FileObject; created: boolean }> {
   // 与已有文件只差大小写时视为同一个文件：沿用已有的路径原地覆盖
   const norm = (await getFileByPath(ctx, projectId, path))?.path ?? normalizePath(path);
+  if (norm.toLowerCase().startsWith('attachments/'))
+    throw new ApiError('conflict', '已发送的附件是固定版本，请另存一份');
   const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
   if (bytes.length > maxBytes) {
     throw new ApiError('bad_request', `文件不能超过 ${Math.round(maxBytes / 1048576)} MB`);
@@ -259,16 +358,17 @@ export async function readProjectFileText(
   projectId: string,
   pathOrId: string,
   maxBytes = 200_000,
+  ownerId?: string | null,
 ): Promise<{ file: FileObject; text: string; truncated: boolean }> {
   const row = isId('file', pathOrId)
-    ? await getFile(ctx, projectId, pathOrId)
+    ? await getConversationFile(ctx, projectId, pathOrId, ownerId)
     : await getFileByPath(ctx, projectId, pathOrId);
   if (!row) throw new ApiError('not_found', '文件不存在');
-  const file = toFile(row);
+  const file = conversationDto(row, projectId);
   if (!isTextMime(row.mime)) return { file, text: '', truncated: false };
   let handle;
   try {
-    handle = await open(diskPath(ctx, projectId, row.path), 'r');
+    handle = await open(conversationDiskPath(ctx, row), 'r');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new ApiError('not_found', '文件内容已丢失');

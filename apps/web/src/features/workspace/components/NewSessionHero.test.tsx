@@ -66,6 +66,8 @@ const SUMMARY: HarnessSummary = {
   profiles: [PROFILE],
 };
 
+const UUID = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/iu;
+
 const THREAD = {
   id: 'thr_new',
   projectId: 'prj_1',
@@ -108,6 +110,7 @@ describe('NewSessionHero', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/projects/prj_1/threads', {
+        requestId: expect.stringMatching(UUID),
         body: '帮我想几个选题',
         profile: 'idea-brainstorm',
         model: 'ds/other',
@@ -132,12 +135,17 @@ describe('NewSessionHero', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/projects/prj_1/threads', {
+        requestId: expect.stringMatching(UUID),
         body: '保留这段文字',
         profile: 'idea-brainstorm',
       }),
     );
     await waitFor(() => expect(input).not.toBeDisabled());
     expect(input).toHaveValue('保留这段文字');
+    const firstRequest = post.mock.calls[0]![1];
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1]![1]).toEqual(firstRequest);
   });
 
   it('没选 profile：不带 profile 字段', async () => {
@@ -146,7 +154,10 @@ describe('NewSessionHero', () => {
     fireEvent.change(input, { target: { value: '你好' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith('/projects/prj_1/threads', { body: '你好' }),
+      expect(post).toHaveBeenCalledWith('/projects/prj_1/threads', {
+        body: '你好',
+        requestId: expect.stringMatching(UUID),
+      }),
     );
   });
 });

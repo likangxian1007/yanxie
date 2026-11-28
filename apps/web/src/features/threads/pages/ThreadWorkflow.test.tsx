@@ -183,7 +183,6 @@ function setup(
     if (
       path.endsWith('/agents') ||
       path.endsWith('/claims') ||
-      path.endsWith('/reviews') ||
       path.endsWith('/docs') ||
       path === '/api/v1/inbox'
     )
@@ -361,7 +360,7 @@ describe('线程工作流', () => {
     fireEvent.click(screen.getByRole('tab', { name: '执行记录' }));
     expect(await screen.findByText('当前 agent')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: '产出' }));
-    expect(await screen.findByText('审阅', { selector: 'h2' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: '产出', selected: true })).toBeInTheDocument();
     await act(() => router.navigate(-1));
     expect(screen.getByRole('tab', { name: '执行记录' })).toHaveAttribute('aria-selected', 'true');
     await act(async () => {
@@ -369,7 +368,7 @@ describe('线程工作流', () => {
       fireEvent.click(screen.getByRole('tab', { name: '产出' }));
     });
     expect(screen.getByRole('tab', { name: '产出' })).toHaveAttribute('aria-selected', 'true');
-    await screen.findByText('审阅', { selector: 'h2' });
+    await screen.findByRole('tab', { name: '产出', selected: true });
     fireEvent.click(screen.getByRole('link', { name: '全部线程' }));
     expect(await screen.findByRole('searchbox', { name: '搜索线程' })).toHaveValue('扩散');
     expect(scroller.scrollTop).toBe(280);
@@ -430,7 +429,7 @@ describe('线程工作流', () => {
     expect(within(panel).queryByRole('button', { name: '发送' })).toBeDisabled();
     expect(within(panel).queryByRole('button', { name: '停止 agent' })).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('tab', { name: '产出' }));
-    await within(panel).findByText('审阅', { selector: 'h2' });
+    await within(panel).findByRole('tab', { name: '产出', selected: true });
     expect(within(panel).queryByRole('button', { name: '请导师审阅' })).not.toBeInTheDocument();
     expect(router.state.location.search).toContain('threadTab=outputs');
     await act(() => router.navigate(-1));

@@ -1,5 +1,5 @@
 import { motion, useReducedMotion, type HTMLMotionProps } from 'motion/react';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 export const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -41,8 +41,17 @@ export function SplitHeadline({
     >
       {segments.map((seg, si) => {
         let ci = -1;
-        // 英文/数字连成一组不断行（逐字 inline-block 之间处处可断，否则会出现 “A / I” 拆行）
-        const tokens = seg.text.match(/[A-Za-z0-9]+|[\s\S]/gu) ?? [];
+        // 英文/数字连成一组不断行（逐字 inline-block 之间处处可断，否则会出现 “A / I” 拆行）；
+        // 句读（，。、等）和破折号粘在前一个字/词上，避免被挤到下一行行首。
+        // 空格输出成普通空格：行尾会被吞掉，不占宽度、不会顶到下一行行首，居中也不偏
+        const lead = /^\s/u.test(seg.text);
+        const trail = /\s$/u.test(seg.text);
+        const tokens =
+          seg.text
+            .trim()
+            .match(
+              /(?:[A-Za-z0-9’'-]+|[^\s])(?:[，。、：；！？）」』,.:;!?)]|\s+[—–](?=\s|$))*|\s+/gu,
+            ) ?? [];
         const renderChar = (ch: string) => {
           ci++;
           const i = index++;
@@ -64,10 +73,14 @@ export function SplitHeadline({
             </motion.span>
           );
         };
+        // 每段是一个 inline-block：放得下时两段同排，放不下时优先在段与段之间换行，
+        // 而不是在词中间（如「自 / 己」「同一张桌 / 子」）断开；单段超宽时段内照常折行
         const words = (
-          <span key={si} aria-hidden className="inline">
+          <span key={si} aria-hidden className="inline-block">
             {tokens.map((tok, ti) =>
-              tok.length > 1 ? (
+              /^\s+$/u.test(tok) ? (
+                ' '
+              ) : tok.length > 1 ? (
                 <span key={`w${ti}`} className="inline-block whitespace-nowrap">
                   {Array.from(tok).map((c) => renderChar(c))}
                 </span>
@@ -77,7 +90,14 @@ export function SplitHeadline({
             )}
           </span>
         );
-        return seg.br ? [<br key={`br${si}`} />, words] : words;
+        // br 表示「本段另起一行」：插在本段之前
+        return (
+          <Fragment key={si}>
+            {seg.br ? <br /> : lead ? ' ' : null}
+            {words}
+            {trail ? ' ' : null}
+          </Fragment>
+        );
       })}
     </Tag>
   );
@@ -202,7 +222,8 @@ export function SectionHeading({
           <p
             className={cx(
               'max-w-2xl text-[15px] leading-7 text-muted sm:text-[17px]',
-              center && 'mx-auto',
+              // 居中的导语用 balance 均分各行，避免末行只剩「云端。」「订阅。」这类两三个字
+              center ? 'mx-auto text-balance' : 'text-pretty',
             )}
           >
             {desc}
@@ -230,18 +251,18 @@ function isScrolling() {
 }
 
 /** 每 interval 毫秒推进一次的步进器；减少动态时停在 still 帧 */
-export function useTicker(count: number, interval: number, still = count - 1) {
+export function useTicker(count: number, interval: number, still = count - 1, enabled = true) {
   const reduce = useReducedMotion();
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (reduce) return;
+    if (reduce || !enabled) return;
     const id = window.setInterval(() => {
       // 滚动中/后台时不推进：页面上同时有十几个演示动画，滚动时让出主线程，手机上才跟手
       if (document.hidden || isScrolling()) return;
       setTick((t) => (t + 1) % count);
     }, interval);
     return () => window.clearInterval(id);
-  }, [count, interval, reduce]);
+  }, [count, interval, reduce, enabled]);
   return reduce ? still : tick;
 }
 

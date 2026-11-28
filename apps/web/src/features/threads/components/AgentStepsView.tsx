@@ -17,6 +17,7 @@ import {
   type ToolCall,
 } from '../step-summary';
 import { useDocTitleContext } from '../use-doc-titles';
+import { stripNote, wakeSummary } from '../wake-text';
 import { Disclosure, RawData } from './StepDisclosure';
 import { ErrorCard } from './ThreadStates';
 import { tr } from '@/lib/i18n';
@@ -182,16 +183,13 @@ function ItemBody({ item, ctx }: { item: ActivityItem; ctx: SummaryContext }) {
       return <ToolsItem calls={item.calls} ctx={ctx} />;
     case 'note': {
       const step = item.step;
-      // name=wake：这一轮 agent 收到的原始输入，默认收起
+      // name=wake：这一轮 agent 收到了什么。原文是给模型的信封（消息头、内部提示），只给摘要
       if (step.name === 'wake') {
         return (
-          <Disclosure
-            summary={<span className="text-small text-fg-muted">{tr('查看这一轮收到的消息')}</span>}
-          >
-            <pre className="max-h-80 overflow-auto rounded-md border border-line bg-subtle px-3 py-2 font-mono text-caption font-normal whitespace-pre-wrap break-all text-fg-muted">
-              {step.content}
-            </pre>
-          </Disclosure>
+          <p className="text-small text-pretty break-words text-fg-muted">
+            <span className="font-medium text-fg">{tr('收到')}</span>
+            <span className="ml-1.5">{wakeSummary(step.content, step.data)}</span>
+          </p>
         );
       }
       // name=round_limit / error：步数用完自动续跑、或出错停下，醒目标出
@@ -223,27 +221,10 @@ function ItemBody({ item, ctx }: { item: ActivityItem; ctx: SummaryContext }) {
           </div>
         );
       }
-      // name=goal_reminder / nudge：运行时给 agent 的提醒（原文带 <system-note> 标签），只给一句人话，原文收起
-      if (step.name === 'goal_reminder' || step.name === 'nudge') {
-        return (
-          <Disclosure
-            summary={
-              <span className="text-small text-fg-muted">
-                {step.name === 'goal_reminder'
-                  ? tr('平台提醒 agent 对照任务目标')
-                  : tr('平台提醒 agent 收尾')}
-              </span>
-            }
-          >
-            <pre className="max-h-80 overflow-auto rounded-md border border-line bg-subtle px-3 py-2 font-mono text-caption font-normal whitespace-pre-wrap break-all text-fg-muted">
-              {step.content.replace(/<\/?system-note>/gu, '')}
-            </pre>
-          </Disclosure>
-        );
-      }
+      // goal_reminder / nudge 等给 agent 的提醒在 buildActivity 里已经去掉，不会到这里
       return (
         <p className="text-caption font-normal text-pretty break-words text-fg-subtle">
-          {step.content.replace(/<\/?system-note>/gu, '')}
+          {stripNote(step.content)}
         </p>
       );
     }

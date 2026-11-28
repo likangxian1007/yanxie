@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import type { ApiTokenCreated, DocumentMeta, FileObject, Project, Todo } from '@srh/shared';
+import type { ApiTokenCreated, DocumentMeta, FileObject, Project } from '@srh/shared';
 import { makeApp, setupProject, type Session, type TestApp } from './helpers';
 
 let t: TestApp;
@@ -61,7 +61,7 @@ async function tool(app: TestApp, token: string, name: string, args: Record<stri
   return { error: result.isError === true, data: JSON.parse(result.content[0]!.text) };
 }
 
-it('持久数据库重启后仍可重放同一任务且额度保持一致', async () => {
+it('持久数据库重启后仍可重放同一文档且额度保持一致', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'srh-idempotency-'));
   const options = {
     DATABASE_URL: `pglite:${join(dir, 'db')}`,
@@ -75,22 +75,22 @@ it('持久数据库重启后仍可重放同一任务且额度保持一致', asyn
     app = await makeApp(options);
     const setup = await setupProject(app.app, []);
     const token = await mint(setup.owner, ['read', 'write'], [setup.project.id]);
-    const path = `/projects/${setup.project.id}/todos`;
+    const path = `/projects/${setup.project.id}/docs`;
     const body = { title: '持久化任务' };
     const first = await request(app, token, 'POST', path, body, 'persistent_key_001');
     expect(first.statusCode).toBe(201);
-    const id = first.json<Todo>().id;
+    const id = first.json<DocumentMeta>().id;
     await app.close();
     app = undefined;
     app = await makeApp(options);
     const replay = await request(app, token, 'POST', path, body, 'persistent_key_001');
     expect(replay.statusCode).toBe(201);
     expect(replay.headers['idempotency-replayed']).toBe('true');
-    expect(replay.json<Todo>().id).toBe(id);
+    expect(replay.json<DocumentMeta>().id).toBe(id);
     expect((await request(app, token, 'POST', path, { title: '第二次写入' })).statusCode).toBe(201);
     expect((await request(app, token, 'POST', path, { title: '第三次写入' })).statusCode).toBe(429);
     const items = await request(app, token, 'GET', path);
-    expect(items.json<Todo[]>()).toHaveLength(2);
+    expect(items.json<DocumentMeta[]>()).toHaveLength(2);
   } finally {
     await app?.close();
     await rm(dir, { recursive: true, force: true });

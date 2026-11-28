@@ -122,5 +122,15 @@
   "飞书": "Feishu",
   "高": "High",
   "高亮不包含批注正文，请独立创建批注": "Highlights don't include annotation text. Create an annotation separately",
-  "（未写地址）": "(no URL)"
+  "（未写地址）": "(no URL)",
+  "至少要改目标文字、状态或清除目标": "Change the goal text or status, or clear the goal",
+  "推进中": "Active",
+  "已暂停": "Paused",
+  "受阻": "Blocked",
+  "基础模型": "Base model",
+  "方法来源": "Method source",
+  "参数来源": "Parameter source",
+  "选择理由": "Rationale",
+  "全部取值": "All values",
+  "收敛结果": "Convergence"
 }

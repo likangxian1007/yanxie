@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HELP_MODULES, localizeModule, moduleText, TOOL_MODULES } from '@/features/help/content';
+import { HELP_GUIDES } from '@/features/help/content';
 import { introForPath, introHow } from './module-intros';
 import { localizeStep, TOUR_STEPS } from './tour-steps';
 
@@ -30,10 +30,8 @@ describe('触屏文案不讲键盘快捷键', () => {
   });
 
   it('帮助中心各模块在触屏上不提快捷键（文档编辑器和斜杠指令除外）', () => {
-    for (const m of [...HELP_MODULES, ...TOOL_MODULES]) {
-      // 文档编辑器的快捷键只在桌面上用；斜杠指令本身就是在输入框里打字
-      if (m.id === 'docs' || m.id === 'slash') continue;
-      const text = moduleText(localizeModule(m, true));
+    for (const m of HELP_GUIDES) {
+      const text = m.instructions;
       expect(text, m.id).not.toMatch(/⌘|按 E|G 然后/u);
     }
   });

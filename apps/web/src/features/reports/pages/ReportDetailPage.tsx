@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Report } from '@srh/shared';
 import {
@@ -9,10 +10,9 @@ import {
   Ellipsis,
   FileOutput,
   FileSymlink,
-  ListTodo,
+  Mic,
   RefreshCw,
   SearchX,
-  Send,
   Trash2,
   TriangleAlert,
   Undo2,
@@ -35,16 +35,15 @@ import { ApiRequestError } from '@/lib/api';
 import { useMotionPreset } from '@/lib/motion';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { canWrite, useMyRole, useProjectId } from '@/lib/project';
-import { RequestReviewDialog } from '@/features/reviews';
 import {
   useDeleteReport,
   useRegenerateReport,
   useReport,
+  reportSync,
   useReportsRealtime,
   useSaveReportAsDocument,
   useUpdateReport,
 } from '../api';
-import { PlanTodosDialog } from '../components/PlanTodosDialog';
 import { ActorAvatar, ReportStatusBadge } from '../components/ReportBits';
 import { ReportEditor, ReportReader } from '../components/ReportEditor';
 import {
@@ -54,11 +53,14 @@ import {
   RegeneratePopover,
   ReportSources,
 } from '../components/ReportPanels';
+import { fetchDocMarkdown } from '@/features/docs/detail/api';
 import { downloadText, reportFileName, reportMarkdown } from '../lib/export';
 import { formatPeriod } from '../lib/period';
+import { appendSection } from '../lib/transcribe';
+import { TranscribeDialog } from '../components/TranscribeDialog';
 import { tr, trServer } from '@/lib/i18n';
 
-/** 组会汇报详情：生成中 → 草稿编辑（自动保存）→ 定稿只读；导出、存为文档、拆成待办 */
+/** 组会汇报详情：生成中 → 草稿编辑（自动保存）→ 定稿只读；导出、存为文档 */
 export function ReportDetailPage() {
   const pid = useProjectId();
   const { reportId = '' } = useParams();
@@ -109,6 +111,10 @@ export function ReportDetailPage() {
     );
   }
 
+  const doc = query.data.documentId;
+  if (doc && query.data.stats?.materials?.length) {
+    return <Navigate replace to={`/p/${pid}/docs/${doc}`} />;
+  }
   return <ReportView pid={pid} report={query.data} />;
 }
 
@@ -181,13 +187,15 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
   const regenerate = useRegenerateReport(pid, report.id);
   const remove = useDeleteReport(pid, report.id);
   const saveDoc = useSaveReportAsDocument(pid, report.id);
-  const [todos, setTodos] = useState({ open: false, key: 0 });
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const qc = useQueryClient();
+  const sync = useMemo(() => reportSync(qc, pid, report.id), [qc, pid, report.id]);
 
   const generating = report.status === 'generating';
   const final = report.status === 'final';
-  const editable = canEdit && report.status === 'draft';
+  const linkedDraft = Boolean(report.documentId && report.stats?.materials?.length);
+  const editable = canEdit && report.status === 'draft' && !linkedDraft;
 
   const runRegenerate = (instructions: string) =>
     regenerate.mutate(instructions, {
@@ -206,13 +214,27 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
   const saveTitle = (title: string) =>
     update.mutate({ title }, { onError: (err) => toast.error(tr('标题没能保存'), err.message) });
 
-  const exportMd = () => {
-    downloadText(reportFileName(report), reportMarkdown(report));
+  const exportMd = async () => {
+    try {
+      const content =
+        report.documentId && report.stats?.materials?.length
+          ? (await fetchDocMarkdown(pid, report.documentId)).markdown
+          : reportMarkdown(report);
+      downloadText(reportFileName(report), content);
+    } catch (err) {
+      toast.error(tr('导出失败，请稍后再试'), err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  /** 转写稿作为一节追加到正文末尾，走正文同一个同步器（乐观并发、立即保存） */
+  const insertTranscript = (markdown: string) => {
+    const current = sync.field('content', report).value;
+    sync.edit('content', appendSection(current, markdown), { immediate: true });
+    toast.success(tr('已插入汇报末尾'));
   };
 
   const docHref = (id: string) => `/p/${pid}/docs/${id}`;
   const openDocument = () => navigate(docHref(report.documentId ?? ''));
-  const openTodos = () => setTodos((t) => ({ open: true, key: t.key + 1 }));
   const saveAsDocument = () =>
     saveDoc.mutate(undefined, {
       onSuccess: ({ document }) =>
@@ -284,7 +306,7 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
             {tr('改回草稿')}
           </Button>
         )}
-        {canEdit && !final && (
+        {canEdit && !final && !linkedDraft && (
           <RegeneratePopover
             compact={mobile}
             onConfirm={runRegenerate}
@@ -292,14 +314,13 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
             disabled={generating}
           />
         )}
-        {!mobile && canEdit && (
+        {editable && !mobile && (
           <Button
             variant="secondary"
-            leftIcon={<ListTodo strokeWidth={1.75} aria-hidden />}
-            disabled={generating}
-            onClick={openTodos}
+            leftIcon={<Mic strokeWidth={1.75} aria-hidden />}
+            onClick={() => setTranscribing(true)}
           >
-            {tr('拆成待办')}
+            {tr('录音转写')}
           </Button>
         )}
         {!mobile &&
@@ -324,16 +345,6 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
               </Button>
             )
           ))}
-        {!mobile && canEdit && (
-          <Button
-            variant="secondary"
-            leftIcon={<Send strokeWidth={1.75} aria-hidden />}
-            disabled={generating}
-            onClick={() => setReviewOpen(true)}
-          >
-            {tr('请求审阅')}
-          </Button>
-        )}
         <Menu
           align="end"
           label={tr('更多操作')}
@@ -345,13 +356,12 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
         >
           {mobile && (
             <>
-              {canEdit && (
+              {editable && (
                 <MenuItem
-                  icon={<Send strokeWidth={1.75} aria-hidden />}
-                  disabled={generating}
-                  onSelect={() => setReviewOpen(true)}
+                  icon={<Mic strokeWidth={1.75} aria-hidden />}
+                  onSelect={() => setTranscribing(true)}
                 >
-                  {tr('请求审阅')}
+                  {tr('录音转写')}
                 </MenuItem>
               )}
               {report.documentId ? (
@@ -372,15 +382,6 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
                   </MenuItem>
                 )
               )}
-              {canEdit && (
-                <MenuItem
-                  icon={<ListTodo strokeWidth={1.75} aria-hidden />}
-                  disabled={generating}
-                  onSelect={openTodos}
-                >
-                  {tr('拆成待办')}
-                </MenuItem>
-              )}
               <MenuSeparator />
             </>
           )}
@@ -391,16 +392,7 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
           >
             {tr('导出 Markdown')}
           </MenuItem>
-          {canEdit && report.documentId && (
-            <MenuItem
-              icon={<FileOutput strokeWidth={1.75} aria-hidden />}
-              disabled={generating}
-              onSelect={saveAsDocument}
-              description={tr('再生成一份新的协同文档')}
-            >
-              {tr('重新存为协同文档')}
-            </MenuItem>
-          )}
+
           {canEdit && (
             <>
               <MenuSeparator />
@@ -419,7 +411,7 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
       {report.error && !generating && (
         <GenerateErrorCard
           error={report.error}
-          canRetry={canEdit}
+          canRetry={canEdit && !linkedDraft}
           retrying={regenerate.isPending}
           onRetry={() => runRegenerate('')}
         />
@@ -455,28 +447,17 @@ function ReportView({ pid, report }: { pid: string; report: Report }) {
 
       <ReportSources report={report} />
 
-      {canEdit && (
-        <PlanTodosDialog
-          key={todos.key}
-          pid={pid}
-          reportId={report.id}
-          content={report.content}
-          open={todos.open}
-          onOpenChange={(open) => setTodos((t) => ({ ...t, open }))}
-        />
-      )}
-      {canEdit && (
-        <RequestReviewDialog
-          open={reviewOpen}
-          onOpenChange={setReviewOpen}
-          defaultTarget={{ kind: 'report', id: report.id, title: report.title || tr('组会汇报') }}
-        />
-      )}
+      <TranscribeDialog
+        open={transcribing}
+        onOpenChange={setTranscribing}
+        onInsert={insertTranscript}
+      />
+
       <Dialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={tr('删除这份汇报？')}
-        description={tr('删除后无法恢复。已经存为协同文档的副本和拆出来的待办不受影响。')}
+        description={tr('删除后无法恢复。已存为协同文档的副本会保留。')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmDelete(false)}>

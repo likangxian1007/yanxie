@@ -11,13 +11,15 @@ import type {
   Project,
   ProjectMember,
   Routine,
+  Subagent,
   Thread,
   WorkClaim,
 } from '@srh/shared';
 import { invalidateHarness } from './harness';
 import { qk, type ThreadListFilter } from './query-keys';
 import { useRealtimeStore, type ActivityEntry } from './realtime-store';
-import { tr } from '@/lib/i18n';
+import { describeActivity } from './activity';
+import { linkTemporaryMessage } from './message-keys';
 
 /**
  * 把 /ws 项目事件写进 react-query 缓存（payload 是变更后的完整对象，直接替换）。
@@ -59,15 +61,15 @@ export function upsertMessage(
   if (!found) {
     const first = pages[0] ?? { items: [], nextCursor: null };
     // 去掉同作者、同正文的乐观占位
-    const items = first.items.filter(
-      (m) =>
-        !(
-          m.id.startsWith('tmp_') &&
-          m.body === msg.body &&
-          m.author.id === msg.author.id &&
-          m.agentVisible === msg.agentVisible
-        ),
-    );
+    const items = first.items.filter((m) => {
+      const optimistic =
+        m.id.startsWith('tmp_') &&
+        m.body === msg.body &&
+        m.author.id === msg.author.id &&
+        m.agentVisible === msg.agentVisible;
+      if (optimistic) linkTemporaryMessage(msg.id, m.id);
+      return !optimistic;
+    });
     pages[0] = { ...first, items: [msg, ...items] };
   }
   return { ...data, pages };
@@ -90,6 +92,7 @@ export function updateMessageCaches(qc: QueryClient, msg: Message, temporaryId?:
     const channel = key[prefix.length] ?? 'all';
     const matches =
       channel === 'all' || (channel === 'agent' ? msg.agentVisible : !msg.agentVisible);
+    if (temporaryId) linkTemporaryMessage(msg.id, temporaryId);
     qc.setQueryData<MessagePages>(key, (data) => {
       const clean = temporaryId ? removeMessage(data, temporaryId) : data;
       return matches ? upsertMessage(clean, msg) : removeMessage(clean, msg.id);
@@ -129,6 +132,25 @@ export function upsertThread(qc: QueryClient, pid: string, thread: Thread) {
   }
 }
 
+/** 子 agent 列表上限（与 GET …/subagents 一致） */
+const SUBAGENT_LIST_LIMIT = 50;
+
+/**
+ * 子 agent 派出 / 进度 / 结束：upsert 到它所属会话的列表缓存（新→旧）。
+ * 晚到的旧快照（updatedAt 更早）不覆盖新的；列表还没加载过就不建缓存，等查询自己拉。
+ */
+export function upsertSubagent(qc: QueryClient, sub: Subagent) {
+  qc.setQueryData<Subagent[]>(qk.subagents(sub.projectId, sub.sessionId), (list) => {
+    if (!list) return list;
+    const old = list.find((x) => x.id === sub.id);
+    if (old && old.updatedAt > sub.updatedAt) return list;
+    const next = upsertById(list, sub, true) ?? list;
+    return [...next]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .slice(0, SUBAGENT_LIST_LIMIT);
+  });
+}
+
 /** 个人会话被删除：从所有线程列表里拿掉，详情缓存清掉。 */
 export function removeThread(qc: QueryClient, pid: string, threadId: string) {
   for (const [key, data] of qc.getQueriesData<Thread[]>({ queryKey: qk.threadsRoot(pid) })) {
@@ -142,119 +164,35 @@ export function removeThread(qc: QueryClient, pid: string, threadId: string) {
   qc.removeQueries({ queryKey: qk.thread(pid, threadId), exact: true });
 }
 
-const THREAD_HREF = (pid: string, threadId: string | null, kind?: string) =>
-  threadId ? `/p/${pid}/${kind === 'personal' ? 'workspace' : 'threads'}/${threadId}` : `/p/${pid}`;
-
-function describe(
-  event: AnyProjectEvent,
-  qc: QueryClient,
-): Omit<ActivityEntry, 'seq' | 'type' | 'actor' | 'threadId' | 'createdAt'> | null {
-  const pid = event.projectId;
-  switch (event.type) {
-    case 'message.created': {
-      const m = event.payload;
-      if (m.kind === 'forward') return { text: tr('把个人会话转发给了协调者'), href: `/p/${pid}` };
-      if (!m.threadId)
-        return {
-          text: m.agentVisible ? tr('在协作台发言') : tr('在团队讨论发言'),
-          href: `/p/${pid}`,
-        };
-      const t = qc.getQueryData<Thread>(qk.thread(pid, m.threadId));
-      if (t?.kind === 'personal') return null;
-      return {
-        text: tr('回复了线程{value}', { value: t ? tr('「{title}」', { title: t.title }) : '' }),
-        href: THREAD_HREF(pid, m.threadId),
-      };
-    }
-    case 'thread.created':
-      if (event.payload.kind === 'personal') return null;
-      return {
-        text: tr('开了线程「{title}」', { title: event.payload.title }),
-        href: THREAD_HREF(pid, event.payload.id),
-      };
-    case 'thread.updated':
-      if (event.payload.kind === 'personal') return null;
-      if (event.payload.resolved)
-        return {
-          text: tr('完成了线程「{title}」', { title: event.payload.title }),
-          href: THREAD_HREF(pid, event.payload.id),
-        };
-      return null;
-    case 'decision.updated':
-      if (event.payload.state !== 'answered') return null;
-      return {
-        text: tr('回答了决策「{question}」', { question: event.payload.question }),
-        href: THREAD_HREF(pid, event.payload.threadId),
-      };
-    case 'decision.created':
-      return {
-        text: tr('请人拍板：{question}', { question: event.payload.question }),
-        href: THREAD_HREF(pid, event.payload.threadId),
-      };
-    case 'memory.updated':
-      return {
-        text: tr('更新了项目记忆 {path}', { path: event.payload.path }),
-        href: `/p/${pid}/settings?tab=memory`,
-      };
-    case 'claim.created':
-      return {
-        text: tr('认领了 {resourceRef}：{intent}', {
-          resourceRef: event.payload.resourceRef,
-          intent: event.payload.intent,
-        }),
-        href: null,
-      };
-    case 'claim.conflict':
-      return {
-        text: tr('与他人的认领重叠：{resourceRef}', {
-          resourceRef: event.payload.claim.resourceRef,
-        }),
-        href: null,
-      };
-    case 'member.joined':
-      return { text: tr('加入了项目'), href: `/p/${pid}/settings?tab=members` };
-    case 'document.created':
-      return {
-        text: tr('新建了文档「{title}」', { title: event.payload.title }),
-        href: `/p/${pid}/docs/${event.payload.id}`,
-      };
-    case 'experiment.created':
-      return {
-        text: tr('新建了实验「{title}」', { title: event.payload.title }),
-        href: `/p/${pid}/experiments/${event.payload.id}`,
-      };
-    case 'experiment.log_created':
-      return {
-        text: tr('追加了一条实验日志'),
-        href: `/p/${pid}/experiments/${event.payload.experimentId}`,
-      };
-    case 'review.created':
-      return {
-        text: tr('请求审阅「{title}」', { title: event.payload.title }),
-        href: `/p/${pid}/reviews/${event.payload.id}`,
-      };
-    case 'review.updated':
-      if (event.payload.status === 'approved')
-        return {
-          text: tr('「{title}」已全部 LGTM', { title: event.payload.title }),
-          href: `/p/${pid}/reviews/${event.payload.id}`,
-        };
-      if (event.payload.status === 'changes_requested')
-        return {
-          text: tr('「{title}」被要求修改', { title: event.payload.title }),
-          href: `/p/${pid}/reviews/${event.payload.id}`,
-        };
-      return null;
-    case 'report.created':
-      return {
-        text: tr('开始生成组会汇报「{title}」', { title: event.payload.title }),
-        href: `/p/${pid}/reports/${event.payload.id}`,
-      };
-    case 'file.created':
-      return { text: tr('上传了 {name}', { name: event.payload.name }), href: null };
-    default:
-      return null;
+/** 线程缓存（详情或任一列表）：动态描述用来判断个人线程、取标题 */
+export function cachedThread(qc: QueryClient, pid: string, threadId: string): Thread | undefined {
+  const detail = qc.getQueryData<Thread>(qk.thread(pid, threadId));
+  if (detail) return detail;
+  for (const [, list] of qc.getQueriesData<Thread[]>({ queryKey: qk.threadsRoot(pid) })) {
+    const hit = Array.isArray(list) ? list.find((t) => t.id === threadId) : undefined;
+    if (hit) return hit;
   }
+  return undefined;
+}
+
+/** 事件 → 面板动态条目；不进面板的返回 null。历史补拉（“加载更早”）也用它。 */
+export function activityEntryOf(
+  qc: QueryClient,
+  event: AnyProjectEvent,
+  known?: ReadonlyMap<string, Thread>,
+): ActivityEntry | null {
+  const summary = describeActivity(event, {
+    thread: (id) => known?.get(id) ?? cachedThread(qc, event.projectId, id),
+  });
+  if (!summary) return null;
+  return {
+    seq: event.seq,
+    type: event.type,
+    actor: event.actor,
+    threadId: event.threadId,
+    createdAt: event.createdAt,
+    ...summary,
+  };
 }
 
 export function applyEvent(qc: QueryClient, event: AnyProjectEvent, meId: string | null) {
@@ -347,6 +285,9 @@ export function applyEvent(qc: QueryClient, event: AnyProjectEvent, meId: string
       );
       break;
     }
+    case 'agent.subagent':
+      upsertSubagent(qc, event.payload);
+      break;
     case 'memory.updated': {
       const f: MemoryFile = event.payload;
       const { content: _content, ...meta } = f;
@@ -423,15 +364,6 @@ export function applyEvent(qc: QueryClient, event: AnyProjectEvent, meId: string
       break;
   }
 
-  const summary = describe(event, qc);
-  if (summary) {
-    store.pushActivity(pid, {
-      seq: event.seq,
-      type: event.type,
-      actor: event.actor,
-      threadId: event.threadId,
-      createdAt: event.createdAt,
-      ...summary,
-    });
-  }
+  const entry = activityEntryOf(qc, event);
+  if (entry) store.pushActivity(pid, entry);
 }

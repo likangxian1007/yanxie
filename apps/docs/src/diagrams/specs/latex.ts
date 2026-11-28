@@ -1,0 +1,168 @@
+import { FileCode, FileWarning, Hash, Hourglass, Play, ScrollText } from 'lucide-react';
+import type { FlowSpec } from '../types';
+
+/**
+ * LaTeX 编译（modules/documents/latex：config.ts LATEX_TIMEOUT_MS 90000、LATEX_MAX_CONCURRENCY 2、
+ * LATEX_RATE_PER_MIN 20、LATEX_SANDBOX；service.ts MAX_WAITERS 12；runner.ts tectonic --untrusted）
+ */
+export const latexCompile: FlowSpec = {
+  title: { zh: '一次 LaTeX 编译', en: 'One LaTeX compile' },
+  height: 330,
+  narrowHeight: 640,
+  nodes: [
+    {
+      id: 'save',
+      x: 78,
+      y: 84,
+      w: 126,
+      tone: 'user',
+      icon: FileCode,
+      label: { zh: '编译', en: 'Compile' },
+      sub: { zh: 'Ctrl+S · 停手 2.5 秒', en: 'Ctrl+S · 2.5 s idle' },
+      narrow: { x: 180, y: 36, w: 170 },
+    },
+    {
+      id: 'hash',
+      x: 240,
+      y: 84,
+      w: 126,
+      tone: 'neutral',
+      icon: Hash,
+      label: { zh: '内容哈希', en: 'Content hash' },
+      sub: { zh: '没变就用上次结果', en: 'Unchanged → reuse' },
+      narrow: { x: 180, y: 126, w: 170 },
+    },
+    {
+      id: 'queue',
+      x: 402,
+      y: 84,
+      w: 126,
+      tone: 'neutral',
+      icon: Hourglass,
+      label: { zh: '排队限流', en: 'Queue & rate' },
+      sub: { zh: '并发 2 · 每分钟 20 次', en: '2 at once · 20/min' },
+      narrow: { x: 180, y: 216, w: 170 },
+    },
+    {
+      id: 'run',
+      x: 562,
+      y: 84,
+      w: 126,
+      tone: 'service',
+      icon: Play,
+      label: { zh: 'Tectonic', en: 'Tectonic' },
+      sub: { zh: '临时目录 · 90 秒', en: 'Temp dir · 90 s' },
+      narrow: { x: 180, y: 310, w: 170 },
+    },
+    {
+      id: 'pdf',
+      x: 562,
+      y: 236,
+      w: 126,
+      tone: 'store',
+      label: { zh: 'PDF + 日志', en: 'PDF + log' },
+      sub: { zh: 'pdfId = SHA-1 前 20 位', en: 'pdfId = SHA-1[0:20]' },
+      narrow: { x: 268, y: 418, w: 150 },
+    },
+    {
+      id: 'issues',
+      x: 380,
+      y: 236,
+      w: 150,
+      tone: 'neutral',
+      icon: FileWarning,
+      label: { zh: '问题列表', en: 'Issue list' },
+      sub: { zh: '文件 + 行号', en: 'File + line' },
+      narrow: { x: 92, y: 418, w: 150 },
+    },
+    {
+      id: 'editor',
+      x: 176,
+      y: 236,
+      w: 150,
+      tone: 'user',
+      icon: ScrollText,
+      label: { zh: '跳到出错行', en: 'Jump to line' },
+      sub: { zh: '可交给 AI 修复', en: 'Or let AI fix it' },
+      narrow: { x: 180, y: 556, w: 170 },
+    },
+  ],
+  edges: [
+    { id: 's-h', from: 'save', to: 'hash' },
+    {
+      id: 'h-s',
+      from: 'hash',
+      to: 'save',
+      dashed: true,
+      bend: 34,
+      tone: 'success',
+      label: { zh: '命中缓存', en: 'cache hit' },
+      hideNarrowLabel: true,
+    },
+    { id: 'h-q', from: 'hash', to: 'queue' },
+    { id: 'q-r', from: 'queue', to: 'run' },
+    { id: 'r-p', from: 'run', to: 'pdf' },
+    { id: 'p-i', from: 'pdf', to: 'issues', label: { zh: 'main.log', en: 'main.log' } },
+    { id: 'i-e', from: 'issues', to: 'editor' },
+  ],
+  steps: [
+    {
+      caption: {
+        zh: '点「编译」或按 Ctrl+S；开着自动编译时，停止输入 2.5 秒后自动编。前端先等本地修改被服务端确认（最多 4 秒），保证编的是刚敲进去的内容。',
+        en: 'Click Compile or press Ctrl+S; with auto-compile on, it fires 2.5 s after you stop typing. The browser first waits for the server to confirm local edits (up to 4 s), so the compile sees what you just typed.',
+      },
+      nodes: ['save'],
+      edges: [],
+      ms: 3200,
+    },
+    {
+      caption: {
+        zh: '服务端读 Y.Doc 里的整个工程，对编译器和每个文件算 SHA-256。内容没变就直接返回上次结果，不占限流名额，所以自动编译在没改内容时几乎免费。',
+        en: 'The server reads the whole project from the Y.Doc and hashes the compiler plus every file with SHA-256. If nothing changed it returns the last result without using any rate quota, so idle auto-compiles are nearly free.',
+      },
+      nodes: ['save', 'hash'],
+      edges: ['s-h', 'h-s'],
+      packets: [{ edge: 's-h' }, { edge: 'h-s', tone: 'success', delay: 1200 }],
+      ms: 3400,
+    },
+    {
+      caption: {
+        zh: '真要编时排队：全站同时最多 2 个编译进程，排队超过 12 个返回“编译服务正忙”；每个项目每分钟最多 20 次，超出 429。同一篇文档同时只跑一个。',
+        en: 'A real compile queues: at most 2 compiler processes site-wide, with over 12 waiting it answers “busy”; each project gets 20 compiles a minute, then 429. One document compiles one at a time.',
+      },
+      nodes: ['queue'],
+      edges: ['h-q'],
+      packets: [{ edge: 'h-q' }],
+      ms: 3400,
+    },
+    {
+      caption: {
+        zh: '把工程写进临时目录，运行 tectonic --untrusted（禁 shell-escape，只能读写工作目录内的文件），超时 90 秒杀掉整个进程组。部署可再设 LATEX_SANDBOX=bwrap 关进只读文件系统。',
+        en: 'The project is written to a temp dir and tectonic runs with --untrusted (no shell-escape, file access limited to the work dir), killed as a process group after 90 s. Deployments can add LATEX_SANDBOX=bwrap for a read-only filesystem.',
+      },
+      nodes: ['run'],
+      edges: ['q-r'],
+      packets: [{ edge: 'q-r' }],
+      ms: 3600,
+    },
+    {
+      caption: {
+        zh: '收回 main.pdf 和日志。PDF 放进内存缓存，pdfId 是内容 SHA-1 的前 20 位；pdfId 没变，前端就不重新下载。',
+        en: 'main.pdf and the logs come back. The PDF goes into an in-memory cache keyed by pdfId, the first 20 hex of its SHA-1; if pdfId is unchanged the browser does not download it again.',
+      },
+      nodes: ['run', 'pdf'],
+      edges: ['r-p'],
+      packets: [{ edge: 'r-p', label: { zh: 'PDF', en: 'PDF' } }],
+    },
+    {
+      caption: {
+        zh: '日志解析成带文件和行号的问题列表（! 信息 + l.<行号>，或 file:line: 格式）。点一条就跳到对应文件的那一行，也可以交给 AI 只改这几行。',
+        en: 'The log is parsed into issues with file and line (“! message” + l.<line>, or file:line: format). Click one to jump to that line in that file, or hand just those lines to the AI to fix.',
+      },
+      nodes: ['pdf', 'issues', 'editor'],
+      edges: ['p-i', 'i-e'],
+      packets: [{ edge: 'p-i' }, { edge: 'i-e', delay: 1000 }],
+      ms: 3400,
+    },
+  ],
+};

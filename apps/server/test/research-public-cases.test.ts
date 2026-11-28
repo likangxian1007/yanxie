@@ -13,7 +13,6 @@ import type {
   ResearchRecord,
   ResearchSnapshot,
   ResearchSource,
-  Review,
 } from '@srh/shared';
 import { writeProjectFile } from '../src/modules/files/service';
 import { setupCollabApp, type CollabTestApp } from './collab/helpers';
@@ -130,20 +129,6 @@ async function finish(
     baseVersion: record.version,
     status: 'completed',
   });
-  const review = await request<Review>('POST', `${P}/reviews`, {
-    targetKind: 'research_record',
-    targetId: record.id,
-    title: `复核：${record.title}`,
-    summary: '公开资料演示案例；检查版本及来源，不表示研究结论普遍成立',
-    reviewerIds: ['usr_reviewer'],
-  });
-  const verdict = await t.app.inject({
-    method: 'POST',
-    url: `${P}/reviews/${review.id}/verdict`,
-    headers: t.as('usr_reviewer'),
-    payload: { verdict: 'lgtm' },
-  });
-  expect(verdict.statusCode, verdict.body).toBe(200);
   const exported = await request<{
     record: ResearchRecord;
     sources: ResearchSource[];
@@ -171,13 +156,16 @@ async function finish(
     expect(out.statusCode, out.body).toBe(200);
     expect(out.body).toContain(evidence[0]!.snapshotId);
   }
-  // 后续编辑不改变旧审阅绑定的证据版本。
+  // 后续编辑保留原资料版本。
   await request('PATCH', `${R}/records/${record.id}`, {
     baseVersion: completed.version,
     title: `${record.title}（后续记录）`,
   });
-  const reviewed = await request<Review>('GET', `${P}/reviews/${review.id}`);
-  expect(reviewed.snapshot).toBe(review.snapshot);
+  const current = await request<{ snapshots: ResearchSnapshot[] }>(
+    'GET',
+    `${R}/records/${record.id}/export?format=json`,
+  );
+  expect(current.snapshots.map((s) => s.id)).toEqual(exported.snapshots.map((s) => s.id));
   return finding;
 }
 async function link(record: ResearchRecord, material: ResearchSource, related?: ResearchRecord) {
@@ -198,16 +186,14 @@ beforeAll(async () => {
   storage = await mkdtemp(join(tmpdir(), 'srh-public-cases-'));
   t = await setupCollabApp({ STORAGE_DIR: storage });
   await t.seedUser(actor.id, actor.name);
-  await t.seedUser('usr_reviewer', '案例复核者');
   await t.seedProject(PID, actor.id);
-  await t.addMember(PID, 'usr_reviewer', 'member');
 }, 60_000);
 afterAll(async () => {
   await t?.close();
   if (storage) await rm(storage, { recursive: true, force: true });
 });
 
-describe('public research cases: offline evidence → analysis → review → export', () => {
+describe('public research cases: offline evidence → analysis → export', () => {
   it('computational: executes a fixed Iris nearest-centroid comparison and preserves input/configuration', async () => {
     const rows = (await text('iris.csv'))
       .trim()

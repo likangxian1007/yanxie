@@ -7,6 +7,7 @@ import {
   TodoPriority,
 } from './enums';
 import { DocCommentAnchor, DocumentKind, ExperimentLink, MetricValue } from './entities-collab';
+import { ReportMaterialRef } from './entities-collab';
 import { ResourceSpace } from './sharing';
 import { tr } from './i18n';
 
@@ -280,6 +281,7 @@ export type ExperimentLogCreateInput = z.input<typeof ExperimentLogCreateInput>;
 // ---------------------------------------------------------------- 审阅
 
 export const ReviewCreateInput = z.object({
+  versionId: z.string().min(1).max(80).optional(),
   targetKind: ReviewTargetKind,
   targetId: z.string(),
   title: z.string().trim().min(1).max(120),
@@ -302,6 +304,7 @@ export const ReviewCommentUpdateInput = z.object({ resolved: z.boolean() });
 // ---------------------------------------------------------------- 组会汇报
 
 export const ReportCreateInput = z.object({
+  materials: z.array(ReportMaterialRef).min(1).max(20).optional(),
   title: z.string().trim().max(120).optional(),
   periodStart: z.string(),
   periodEnd: z.string(),
@@ -327,6 +330,7 @@ export const ReportTodosInput = z.object({
     .array(
       z.object({
         title: z.string().trim().min(1).max(200),
+        entryKey: z.string().min(1).max(500).optional(),
         assigneeId: z.string().nullable().default(null),
       }),
     )

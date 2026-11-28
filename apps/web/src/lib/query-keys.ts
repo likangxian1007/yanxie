@@ -38,6 +38,8 @@ export const qk = {
 
   agents: (pid: string) => ['p', pid, 'agents'] as const,
   agentSteps: (pid: string, sid: string) => ['p', pid, 'agent-steps', sid] as const,
+  /** 某个主 agent 会话派出的子 agent（新→旧，最多 50） */
+  subagents: (pid: string, sid: string) => ['p', pid, 'subagents', sid] as const,
 
   memory: (pid: string) => ['p', pid, 'memory'] as const,
   memoryFile: (pid: string, path: string) => ['p', pid, 'memory-file', path] as const,

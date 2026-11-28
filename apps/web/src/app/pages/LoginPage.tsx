@@ -5,7 +5,7 @@ import type { User } from '@srh/shared';
 import { Button } from '@/components/ui';
 import { api, ApiRequestError } from '@/lib/api';
 import { qk } from '@/lib/query-keys';
-import { safeNext } from '@/lib/session';
+import { authHref, safeNext } from '@/lib/session';
 import { AuthLayout } from './AuthLayout';
 import { FormField } from './FormField';
 import { splitApiErrors } from './form-errors';
@@ -40,7 +40,9 @@ export function LoginPage() {
     try {
       await api.post<User>('/auth/login', { email: email.trim(), password });
       await qc.invalidateQueries({ queryKey: qk.me });
-      navigate(invite ? `/invite/${invite}` : next, { replace: true });
+      navigate(invite ? authHref(`/invite/${encodeURIComponent(invite)}`, next) : next, {
+        replace: true,
+      });
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 401) {
         setError(tr('邮箱或密码不对，请再试一次。'));
@@ -58,7 +60,7 @@ export function LoginPage() {
     }
   };
 
-  const registerHref = `/register${invite ? `?invite=${encodeURIComponent(invite)}` : ''}`;
+  const registerHref = authHref('/register', next, invite);
 
   return (
     <AuthLayout

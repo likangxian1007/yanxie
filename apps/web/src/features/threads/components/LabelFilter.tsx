@@ -1,3 +1,4 @@
+import { labelRoot } from '@/lib/label-path';
 import { useMemo } from 'react';
 import type { Thread } from '@srh/shared';
 import { cn } from '@/lib/cn';
@@ -85,7 +86,7 @@ export function LabelFilter({
           l,
           value === l,
           () => onChange(value === l ? undefined : l),
-          paletteVar(paletteFromString(l)),
+          paletteVar(paletteFromString(labelRoot(l))),
         ),
       )}
       {hasUnlabeled &&

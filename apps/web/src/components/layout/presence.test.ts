@@ -32,7 +32,6 @@ describe('在线位置', () => {
     ['document', ['p', 'p', 'docs'], '文档'],
     ['paper', ['p', 'p', 'library', 'papers'], '论文'],
     ['notebook', ['p', 'p', 'notebooks'], 'Notebook'],
-    ['review', ['p', 'p', 'reviews'], '审阅'],
     ['proposal', ['p', 'p', 'proposals'], '改动提案'],
     ['report', ['p', 'p', 'reports'], '组会汇报'],
   ])('显示已知的%s标题', (view, key, label) => {

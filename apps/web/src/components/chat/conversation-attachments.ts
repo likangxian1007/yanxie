@@ -82,7 +82,13 @@ function updateFile(
   }));
 }
 
-async function uploadFile(key: string, projectId: string, id: string, file: File) {
+async function uploadFile(
+  key: string,
+  projectId: string,
+  id: string,
+  file: File,
+  personal: boolean,
+) {
   const previous = uploads.get(id);
   previous?.abort();
   const controller = new AbortController();
@@ -92,13 +98,16 @@ async function uploadFile(key: string, projectId: string, id: string, file: File
   form.append('file', file);
   form.append('path', attachmentPath(id, file.name));
   try {
-    const response = await fetch(resolveApiUrl(`/projects/${projectId}/files`), {
-      method: 'POST',
-      body: form,
-      credentials: 'include',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
+    const response = await fetch(
+      resolveApiUrl(`/projects/${projectId}/files?attachment=${personal ? 'personal' : 'project'}`),
+      {
+        method: 'POST',
+        body: form,
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      },
+    );
     if (!response.ok) {
       let message =
         response.status === 413 ? tr('文件不能超过 20 MB') : tr('文件上传失败，请重试。');
@@ -117,7 +126,11 @@ async function uploadFile(key: string, projectId: string, id: string, file: File
       throw new Error(tr('服务器返回的文件信息无法识别，请重试。'));
     }
     const result = FileObject.safeParse(payload);
-    if (!result.success || result.data.projectId !== projectId) {
+    if (
+      !result.success ||
+      result.data.projectId !== projectId ||
+      (personal && result.data.visibility !== 'personal')
+    ) {
       throw new Error(tr('服务器返回的文件信息无法识别，请重试。'));
     }
     if (uploads.get(id) !== controller) return;
@@ -166,12 +179,38 @@ export function clearSubmittedAttachments(
   }));
 }
 
+export function appendFileToDraft(
+  userId: string | undefined,
+  projectId: string,
+  threadId: string | null,
+  channel: ConversationChannel,
+  file: FileObject,
+): boolean {
+  if (!userId) return false;
+  const key = draftKey(userId, projectId, threadId, channel);
+  const draft = useAttachmentStore.getState().drafts[key] ?? EMPTY;
+  if (draft.files.some((item) => item.fileId === file.id)) return true;
+  if (draft.files.length >= LIMIT) {
+    updateDraft(key, (current) => ({ ...current, notice: tr('每条消息最多添加 20 个附件。') }));
+    return false;
+  }
+  updateDraft(key, (current) => ({
+    files: [
+      ...current.files,
+      { id: clientId(), status: 'ready', fileId: file.id, name: file.name, size: file.size },
+    ],
+    notice: null,
+  }));
+  return true;
+}
+
 /** 会话内暂存上传状态；按用户、项目、线程与消息频道隔离。 */
 export function useConversationAttachments(
   userId: string | undefined,
   projectId: string,
   threadId: string | null,
   channel: ConversationChannel,
+  personal = false,
 ) {
   const key = userId ? draftKey(userId, projectId, threadId, channel) : null;
   const draft = useAttachmentStore((state) => (key ? (state.drafts[key] ?? EMPTY) : EMPTY));
@@ -195,11 +234,13 @@ export function useConversationAttachments(
       }));
       for (const item of entries) {
         if (item.status === 'uploading' && item.file)
-          void uploadFile(key, projectId, item.id, item.file);
+          void uploadFile(key, projectId, item.id, item.file, personal);
       }
     },
-    [key, projectId],
+    [key, projectId, personal],
   );
+  const addShared = (file: FileObject) =>
+    appendFileToDraft(userId, projectId, threadId, channel, file);
   const remove = useCallback(
     (id: string) => {
       if (!key) return;
@@ -218,9 +259,9 @@ export function useConversationAttachments(
       if (!key) return;
       const item = useAttachmentStore.getState().drafts[key]?.files.find((file) => file.id === id);
       if (!item?.file || item.status !== 'error' || item.file.size > MAX_BYTES) return;
-      void uploadFile(key, projectId, item.id, item.file);
+      void uploadFile(key, projectId, item.id, item.file, personal);
     },
-    [key, projectId],
+    [key, projectId, personal],
   );
   const clearSubmitted = useCallback(
     (ids: readonly string[]) => {
@@ -230,6 +271,7 @@ export function useConversationAttachments(
   );
   return {
     projectId,
+    personal,
     files: draft.files,
     notice: draft.notice,
     fileIds: draft.files.flatMap((file) =>
@@ -238,6 +280,7 @@ export function useConversationAttachments(
     isUploading: draft.files.some((file) => file.status === 'uploading'),
     hasErrors: draft.files.some((file) => file.status === 'error'),
     add,
+    addShared,
     remove,
     retry,
     clearSubmitted,

@@ -1,0 +1,196 @@
+import { BookOpen, Globe, Search, ShieldCheck } from 'lucide-react';
+import type { FlowSpec } from '../types';
+
+/**
+ * 联网三件套（agents/tools/web.ts CACHE_TTL_MS = 10 分钟、200 条；websearch/general.ts SearXNG → DuckDuckGo；
+ * websearch/scholarly.ts 四源 RRF 1/(10+rank)；websearch/net.ts 公网守卫，重定向 ≤ 5）
+ */
+export const webSearch: FlowSpec = {
+  title: { zh: 'agent 的三个联网工具', en: 'The agent’s three web tools' },
+  height: 350,
+  narrowHeight: 640,
+  nodes: [
+    {
+      id: 'agent',
+      x: 62,
+      y: 175,
+      w: 96,
+      tone: 'agent',
+      label: { zh: 'agent', en: 'agent' },
+      narrow: { x: 180, y: 34, w: 140 },
+    },
+    {
+      id: 'cache',
+      x: 190,
+      y: 175,
+      w: 116,
+      tone: 'store',
+      label: { zh: '结果缓存', en: 'Result cache' },
+      sub: { zh: '10 分钟 · 200 条', en: '10 min · 200 entries' },
+      narrow: { x: 180, y: 116, w: 160 },
+    },
+    {
+      id: 'searx',
+      x: 384,
+      y: 52,
+      w: 140,
+      tone: 'service',
+      icon: Search,
+      label: { zh: 'web_search', en: 'web_search' },
+      sub: { zh: '自托管 SearXNG', en: 'Self-hosted SearXNG' },
+      narrow: { x: 92, y: 226, w: 150 },
+    },
+    {
+      id: 'ddg',
+      x: 566,
+      y: 52,
+      w: 118,
+      tone: 'neutral',
+      label: { zh: 'DuckDuckGo', en: 'DuckDuckGo' },
+      sub: { zh: 'HTML 版', en: 'HTML page' },
+      narrow: { x: 92, y: 316, w: 150 },
+    },
+    {
+      id: 'scholar',
+      x: 384,
+      y: 175,
+      w: 140,
+      tone: 'service',
+      icon: BookOpen,
+      label: { zh: 'paper_search', en: 'paper_search' },
+      sub: { zh: 'OpenAlex · S2\nCrossref · arXiv', en: 'OpenAlex · S2\nCrossref · arXiv' },
+      narrow: { x: 268, y: 226, w: 150 },
+    },
+    {
+      id: 'rrf',
+      x: 566,
+      y: 175,
+      w: 118,
+      tone: 'neutral',
+      label: { zh: '倒数排名融合', en: 'Rank fusion' },
+      sub: { zh: 'Σ 1/(10 + rank)', en: 'Σ 1/(10 + rank)' },
+      narrow: { x: 268, y: 330, w: 150 },
+    },
+    {
+      id: 'guard',
+      x: 384,
+      y: 298,
+      w: 140,
+      tone: 'neutral',
+      icon: ShieldCheck,
+      label: { zh: 'fetch_url', en: 'fetch_url' },
+      sub: { zh: '公网守卫 · 两次验 IP', en: 'Public only · IP checked twice' },
+      narrow: { x: 180, y: 446, w: 180 },
+    },
+    {
+      id: 'page',
+      x: 566,
+      y: 298,
+      w: 118,
+      tone: 'neutral',
+      icon: Globe,
+      label: { zh: '网页 / PDF', en: 'Page / PDF' },
+      sub: { zh: '抽正文 · 分段返回', en: 'Extract · paginate' },
+      narrow: { x: 180, y: 556, w: 180 },
+    },
+  ],
+  edges: [
+    { id: 'a-c', from: 'agent', to: 'cache' },
+    {
+      id: 'c-s',
+      from: 'cache',
+      to: 'searx',
+    },
+    {
+      id: 's-d',
+      from: 'searx',
+      to: 'ddg',
+      dashed: true,
+      tone: 'warning',
+      label: { zh: '回退', en: 'fallback' },
+      hideNarrowLabel: true,
+    },
+    {
+      id: 'c-p',
+      from: 'cache',
+      to: 'scholar',
+    },
+    { id: 'p-r', from: 'scholar', to: 'rrf' },
+    {
+      id: 'a-g',
+      from: 'agent',
+      to: 'guard',
+      bend: 30,
+      narrowBend: 70,
+    },
+    { id: 'g-p', from: 'guard', to: 'page' },
+  ],
+  steps: [
+    {
+      caption: {
+        zh: 'agent 有三个联网工具：web_search 搜网页，paper_search 查文献，fetch_url 抓一个网页或 PDF 的正文。只有部署打开 AGENT_WEB 时才出现在工具表里。',
+        en: 'Agents get three web tools: web_search for the web, paper_search for literature, and fetch_url to read one page or PDF. They only appear when the deployment enables AGENT_WEB.',
+      },
+      nodes: ['agent'],
+      edges: [],
+    },
+    {
+      caption: {
+        zh: '两个搜索工具先查进程内缓存：同一个检索式和参数 10 分钟内不重复打上游，最多存 200 条。主要是为了保护学术 API 的限额。',
+        en: 'Both search tools check an in-process cache first: the same query and options do not hit upstream again for 10 minutes, with up to 200 entries kept. Mainly to protect scholarly API quotas.',
+      },
+      nodes: ['agent', 'cache'],
+      edges: ['a-c'],
+      packets: [{ edge: 'a-c', label: { zh: '检索式', en: 'query' } }],
+    },
+    {
+      caption: {
+        zh: 'web_search 先问自托管的 SearXNG：它把查询同时发给多个搜索引擎再合并，不需要 API Key。SearXNG 没配、报错或返回零条时，回退到 DuckDuckGo 的 HTML 版。',
+        en: 'web_search asks the self-hosted SearXNG first, which fans the query out to several engines and merges them, no API key needed. If SearXNG is missing, errors or returns nothing, it falls back to DuckDuckGo’s HTML page.',
+      },
+      nodes: ['cache', 'searx', 'ddg'],
+      edges: ['c-s', 's-d'],
+      packets: [{ edge: 'c-s' }, { edge: 's-d', tone: 'warning', delay: 1300 }],
+      ms: 3600,
+    },
+    {
+      caption: {
+        zh: 'paper_search 并发查 OpenAlex、Semantic Scholar、Crossref、arXiv 四个源，任何一个失败都不影响其他源，每个源的状态写进返回结果。',
+        en: 'paper_search queries OpenAlex, Semantic Scholar, Crossref and arXiv in parallel; one failing source never blocks the others, and each source’s status is reported back.',
+      },
+      nodes: ['cache', 'scholar'],
+      edges: ['c-p'],
+      packets: [{ edge: 'c-p' }],
+    },
+    {
+      caption: {
+        zh: '同一篇论文按 DOI、arXiv 号或规范化标题合并成一条，分数用倒数排名融合累加 1/(10 + 名次)：在越多源里出现、排得越靠前，分越高；引用数只轻微加权。',
+        en: 'Records of the same paper merge by DOI, arXiv id or normalised title, scored by reciprocal rank fusion, summing 1/(10 + rank): more sources and higher ranks score higher; citations add only a light bonus.',
+      },
+      nodes: ['scholar', 'rrf'],
+      edges: ['p-r'],
+      packets: [{ edge: 'p-r', label: { zh: 'RRF', en: 'RRF' } }],
+      ms: 3400,
+    },
+    {
+      caption: {
+        zh: 'fetch_url 只连公网：解析出的地址先过一遍私有、回环、链路本地等网段，建连时再验一次实际 IP 防 DNS rebinding；重定向手动跟随最多 5 跳，每跳重查。',
+        en: 'fetch_url only reaches the public internet: resolved addresses are checked against private, loopback and link-local ranges, then re-checked at connect time against DNS rebinding; redirects are followed by hand, at most 5, each re-checked.',
+      },
+      nodes: ['agent', 'guard'],
+      edges: ['a-g'],
+      packets: [{ edge: 'a-g', label: { zh: 'URL', en: 'URL' } }],
+      ms: 3600,
+    },
+    {
+      caption: {
+        zh: '抓到后网页走 Readability 抽正文（最多读 4 MB），PDF 走 pdf.js（最多 25 MB），默认每次返回 20000 字，更长的用 start_char 续读。',
+        en: 'Pages go through Readability for the main text (reading up to 4 MB), PDFs through pdf.js (up to 25 MB); 20000 chars come back by default, and longer ones continue with start_char.',
+      },
+      nodes: ['guard', 'page'],
+      edges: ['g-p'],
+      packets: [{ edge: 'g-p' }],
+      ms: 3400,
+    },
+  ],
+};

@@ -1,0 +1,20 @@
+/* 转写进度条的不定状态：只动 transform（STYLE：动画只用 transform / opacity） */
+@keyframes transcribe-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.transcribe-indeterminate {
+  animation: transcribe-indeterminate 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transcribe-indeterminate {
+    animation: none;
+    transform: none;
+  }
+}

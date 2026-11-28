@@ -335,24 +335,6 @@ const WRITE_TOOLS: ToolDef[] = [
     }),
   },
   {
-    name: 'create_todo',
-    title: '建待办',
-    description: '创建项目共享待办。',
-    write: true,
-    schema: () => ({
-      projectId: z.string().min(1),
-      title: z.string().min(1).max(200),
-      notes: z.string().max(5000).optional(),
-      priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
-      dueAt: z.string().optional(),
-      assigneeId: z.string().optional(),
-      idempotencyKey: z
-        .string()
-        .regex(/^[A-Za-z0-9_-]{8,128}$/u)
-        .optional(),
-    }),
-  },
-  {
     name: 'mark_inbox_done',
     title: '标记收件箱处理完',
     description: '标记自己的提醒已处理；这不会完成提醒关联的任务或审批。',

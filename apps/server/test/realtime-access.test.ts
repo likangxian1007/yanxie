@@ -216,7 +216,7 @@ describe('visibility filtering', () => {
     b.ws.terminate();
   });
 
-  it('todo.created with ownerUserId only reaches that user; shared todos reach everyone', async () => {
+  it('retired private and shared todo events never reach connected clients', async () => {
     const a = await connect(owner);
     const b = await connect(member);
     const actor = { kind: 'user' as const, id: member.user.id, name: '李四' };
@@ -236,11 +236,8 @@ describe('visibility filtering', () => {
       f.op === 'event' && f.event.type === 'todo.created'
         ? (f.event.payload as { id: string }).id
         : null;
-    await b.waitFor((f) => todoId(f) === 'tdo_private');
-    await b.waitFor((f) => todoId(f) === 'tdo_shared');
-    await a.waitFor((f) => todoId(f) === 'tdo_shared');
     await marker(a, b);
-    expect(a.frames.some((f) => todoId(f) === 'tdo_private')).toBe(false);
+    expect([...a.frames, ...b.frames].some((f) => todoId(f))).toBe(false);
     a.ws.terminate();
     b.ws.terminate();
   });
@@ -264,19 +261,20 @@ describe('visibility filtering', () => {
     await o.req('POST', `/projects/${p.id}/timeline`, { body: '移除后' });
     await t.app.ctx.bus.publish({
       projectId: p.id,
-      type: 'todo.created',
-      payload: { id: 'tdo_after', title: '移除后的待办', ownerUserId: null } as never,
+      type: 'report.deleted',
+      payload: { id: 'rpt_after' },
       actor: { kind: 'system', id: null, name: '系统' },
     });
     await a.waitFor(
       (f) =>
         f.op === 'event' && f.event.type === 'message.created' && f.event.payload.body === '移除后',
     );
-    await a.waitFor((f) => f.op === 'event' && f.event.type === 'todo.created');
+    await a.waitFor((f) => f.op === 'event' && f.event.type === 'report.deleted');
     await sleep(100);
     const after = eventsOf(b).filter(
       (e) =>
-        e.type === 'todo.created' || (e.type === 'message.created' && e.payload.body === '移除后'),
+        e.type === 'report.deleted' ||
+        (e.type === 'message.created' && e.payload.body === '移除后'),
     );
     expect(after).toEqual([]);
 

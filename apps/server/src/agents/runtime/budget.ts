@@ -1,3 +1,4 @@
+import type { AgentContextUsage } from '@srh/shared';
 import type { AppConfig } from '../../config';
 import type { ChatMessage } from '../llm/complete';
 
@@ -83,6 +84,35 @@ export function contextBudget(
     compactChunk: Math.min(60_000, Math.round(prompt * 0.5)),
     keepRecentTurns: 2,
     keepRecentShare: 0.5,
+  };
+}
+
+/**
+ * 上下文占用快照（前端的上下文占用环）：used 用模型返回的实际 prompt tokens；
+ * 模型没报（0）时用估算拆分之和兜底。拆分是估算，只用来看「大头在哪」。
+ */
+export function contextSnapshot(input: {
+  used: number;
+  budget: ContextBudget;
+  systemTokens: number;
+  toolTokens: number;
+  messageTokens: number;
+  summarized: boolean;
+  now?: Date;
+}): AgentContextUsage {
+  const parts = {
+    system: input.systemTokens,
+    tools: input.toolTokens,
+    messages: input.messageTokens,
+  };
+  const estimate = parts.system + parts.tools + parts.messages;
+  return {
+    used: input.used > 0 ? input.used : estimate,
+    window: input.budget.window,
+    limit: input.budget.prompt,
+    parts,
+    summarized: input.summarized,
+    at: (input.now ?? new Date()).toISOString(),
   };
 }
 

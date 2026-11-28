@@ -58,15 +58,12 @@ export function downloadText(filename: string, text: string, type = 'text/markdo
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/** “整理了 12 个线程 · 5 个实验 · 3 个审阅” */
 export function statsSummary(stats: ReportStats | null): string | null {
   if (!stats) return null;
   const parts = [
     stats.threads ? tr('{threads} 个线程', { threads: stats.threads }) : '',
     stats.experiments ? tr('{experiments} 个实验', { experiments: stats.experiments }) : '',
-    stats.reviews ? tr('{reviews} 个审阅', { reviews: stats.reviews }) : '',
     stats.documents ? tr('{documents} 份文档', { documents: stats.documents }) : '',
-    stats.todos ? tr('{todos} 条待办', { todos: stats.todos }) : '',
   ].filter(Boolean);
   if (parts.length === 0) {
     return stats.messages

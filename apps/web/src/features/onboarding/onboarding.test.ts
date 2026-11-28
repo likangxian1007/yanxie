@@ -38,14 +38,13 @@ describe('角色 → 引导版本', () => {
       'threads',
       'workspace',
       'docs',
-      'reviews',
       'reports',
       'inbox',
       'search',
     ]);
     const advisor = stepsFor('advisor').map((s) => s.id);
     expect(advisor).toEqual(
-      expect.arrayContaining(['coordinator', 'threads', 'inbox', 'reviews', 'reports', 'phone']),
+      expect.arrayContaining(['coordinator', 'threads', 'inbox', 'reports', 'phone']),
     );
     expect(stepsFor('guest').length).toBeLessThan(stepsFor('member').length);
     for (const v of ['member', 'advisor', 'guest'] as const) {
@@ -222,7 +221,7 @@ describe('模块介绍', () => {
   it('只在模块首页出现', () => {
     expect(introForPath('/p/prj_1')?.label).toBe('协作台');
     expect(introForPath('/p/prj_1/docs')?.label).toBe('文档');
-    expect(introForPath('/p/prj_1/reviews')?.anchor).toBe('reviews');
+    expect(introForPath('/p/prj_1/reviews')).toBeNull();
     expect(introForPath('/p/prj_1/docs/doc_1')).toBeNull();
     expect(introForPath('/p/prj_1/settings')).toBeNull();
     expect(introForPath('/p/prj_1/help')).toBeNull();

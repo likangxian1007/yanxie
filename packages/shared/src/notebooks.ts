@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ActorRef } from './entities';
 import { tr } from './i18n';
+import { NotebookEnvId } from './notebook-envs';
 
 const Id = z.string();
 
@@ -91,6 +92,8 @@ export const Notebook = z.object({
   updatedBy: ActorRef.nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** 计算环境（见 notebook-envs.ts）；旧 notebook 为 general */
+  env: NotebookEnvId,
 });
 export type Notebook = z.infer<typeof Notebook>;
 
@@ -118,11 +121,15 @@ export const NotebookCreateInput = z.object({
   experimentId: Id.nullable().default(null),
   /** 从 .ipynb 导入：nbformat v4 JSON（对象或字符串） */
   ipynb: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  /** 计算环境；不传 = 课题的默认环境 */
+  env: NotebookEnvId.optional(),
 });
 export type NotebookCreateInput = z.input<typeof NotebookCreateInput>;
 
 export const NotebookUpdateInput = z.object({
   title: z.string().trim().min(1).max(200).optional(),
+  /** 换计算环境：当前内核会被关闭，变量清空，下次运行在新环境里启动 */
+  env: NotebookEnvId.optional(),
 });
 export type NotebookUpdateInput = z.input<typeof NotebookUpdateInput>;
 

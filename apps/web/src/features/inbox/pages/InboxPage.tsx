@@ -1,5 +1,6 @@
 import { ListToolbar } from '@/components/layout/ListToolbar';
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion, type Variants } from 'motion/react';
@@ -35,7 +36,7 @@ function countByKind(items: InboxItem[]): Record<InboxKind, number> {
   return counts;
 }
 
-/** 待我处理：决策、审阅、@、冲突预警、指派，按优先级排好，处理完标为完成。 */
+/** 待我处理：决策、@、冲突预警、指派，按优先级排好，处理完标为完成。 */
 export function InboxPage() {
   const pid = useProjectId();
   useListStateScope('inbox');
@@ -44,6 +45,7 @@ export function InboxPage() {
   const [rawFilter, setFilter] = useListQueryState('kind', 'all');
   const filter: InboxFilter = rawFilter in INBOX_KIND_META ? (rawFilter as InboxFilter) : 'all';
   const [search, setSearch] = useListQueryState('q', '');
+  const searchInput = useImeSafeInput(search, setSearch);
   const listRef = useRef<HTMLUListElement>(null);
   const { variants, stagger } = useMotionPreset();
 
@@ -110,7 +112,7 @@ export function InboxPage() {
     handOffFocus(item);
     patchItem.mutate({ item, patch: { done: true } });
     toast({
-      title: tr('已标为完成'),
+      title: tr('提醒已归档'),
       description: item.title,
       tone: 'success',
       action: {
@@ -188,19 +190,9 @@ export function InboxPage() {
     bodyKey = `${tab}-empty`;
     body =
       tab === 'pending' ? (
-        <EmptyState
-          framed
-          icon={Inbox}
-          title={tr('没有待处理的事项')}
-          description={tr('需要你拍板的决策、请你审阅的内容和 @ 你的消息会出现在这里。')}
-        />
+        <EmptyState framed icon={Inbox} title={tr('没有待处理的事项')} />
       ) : (
-        <EmptyState
-          framed
-          icon={CircleCheck}
-          title={tr('还没有已完成的事项')}
-          description={tr('标为完成的事项会收在这里，需要时可以随时移回待处理。')}
-        />
+        <EmptyState framed icon={CircleCheck} title={tr('暂无已归档提醒')} />
       );
   } else if (visible.length === 0 && (filter !== 'all' || search.trim())) {
     bodyKey = `${tab}-filtered-empty`;
@@ -215,7 +207,7 @@ export function InboxPage() {
                 filterLabel: INBOX_KIND_META[filter].filterLabel,
               })
         }
-        description={tr('这一类已经处理完了。')}
+
         action={
           <Button
             variant="secondary"
@@ -240,7 +232,7 @@ export function InboxPage() {
           initial="hidden"
           animate="visible"
           onKeyDown={onListKeyDown}
-          aria-label={tab === 'pending' ? tr('待处理事项') : tr('已完成事项')}
+          aria-label={tab === 'pending' ? tr('待处理事项') : tr('已归档提醒')}
           className="research-list relative"
         >
           <AnimatePresence mode="popLayout">
@@ -290,8 +282,7 @@ export function InboxPage() {
             type="search"
             aria-label={tr('搜索待处理事项')}
             placeholder={tr('搜索事项')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            {...searchInput.inputProps}
           />
         }
         filters={
@@ -319,7 +310,7 @@ export function InboxPage() {
                       </span>
                     ),
                   },
-                  { value: 'done', label: tr('已完成') },
+                  { value: 'done', label: tr('已归档') },
                 ]}
               />
             }

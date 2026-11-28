@@ -1,7 +1,9 @@
+import { ReportMaterial } from '@srh/shared';
 import { previewReturnTo, resourcePageHref } from '@/features/resource-preview/links';
 import { useLocation } from 'react-router';
 import { ListToolbar } from '@/components/layout/ListToolbar';
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { useState } from 'react';
 import { motion } from 'motion/react';
 import { Presentation, Sparkles } from 'lucide-react';
@@ -23,7 +25,8 @@ export function ReportsPage() {
   const { variants, stagger } = useMotionPreset();
   const query = useReports(pid);
   useReportsRealtime(pid);
-  const [dialog, setDialog] = useState({ open: false, key: 0 });
+  const initial = ReportMaterial.safeParse(location.state?.meetingSource);
+  const [dialog, setDialog] = useState({ open: initial.success, key: 0 });
 
   const openDialog = () => setDialog((d) => ({ open: true, key: d.key + 1 }));
   const generateButton = canEdit ? (
@@ -38,6 +41,7 @@ export function ReportsPage() {
 
   const reports = query.data ?? [];
   const [search, setSearch] = useListQueryState('q', '');
+  const searchInput = useImeSafeInput(search, setSearch);
   const [status, setStatus] = useListQueryState('status', 'all');
   const visible = reports.filter(
     (report) =>
@@ -57,8 +61,7 @@ export function ReportsPage() {
             type="search"
             aria-label={tr('搜索汇报')}
             placeholder={tr('搜索汇报')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            {...searchInput.inputProps}
           />
         }
         filters={
@@ -146,6 +149,7 @@ export function ReportsPage() {
         <GenerateReportDialog
           key={dialog.key}
           pid={pid}
+          initialMaterial={dialog.key === 0 && initial.success ? initial.data : undefined}
           open={dialog.open}
           onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
         />

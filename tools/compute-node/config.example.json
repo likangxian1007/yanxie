@@ -1,0 +1,44 @@
+{
+  "server": "http://127.0.0.1:8787",
+  "token": "cnt_在研协「算力」页添加节点后得到",
+  "name": "我的 Core Ultra 笔记本",
+  "labels": ["intel", "core-ultra"],
+  "services": [
+    { "kind": "llm", "baseUrl": "http://127.0.0.1:8000/v3", "model": "qwen3-4b", "device": "GPU" },
+    {
+      "kind": "embedding",
+      "baseUrl": "http://127.0.0.1:8001/v3",
+      "model": "qwen3-embedding-0.6b",
+      "device": "NPU"
+    }
+  ],
+  "python": "C:/Users/me/miniforge3/python.exe",
+  "allowScripts": false,
+  "maxCores": 6,
+  "dataDirs": ["D:/research-data"],
+  "gateway": {
+    "enabled": true,
+    "port": 47831,
+    "origins": ["http://127.0.0.1:8787", "https://srh.example.com"],
+    "whisperUrl": "http://127.0.0.1:8002/v3/audio/transcriptions",
+    "whisperModel": "whisper",
+    "whisperDevice": "NPU"
+  },
+  "jobs": {
+    "ov-benchmark": {
+      "description": "OpenVINO benchmark_app：测一个 IR 模型在指定设备上的时延与吞吐",
+      "command": ["benchmark_app", "-m", "{model}", "-d", "{device}", "-t", "{seconds}"],
+      "params": {
+        "model": { "type": "path", "label": "模型 .xml 路径" },
+        "device": { "values": ["CPU", "GPU", "NPU"], "label": "设备" },
+        "seconds": { "type": "int", "default": 10, "label": "测试秒数" }
+      },
+      "timeoutSec": 600
+    },
+    "node-info": {
+      "description": "打印节点上的 Node.js 版本（连通性自检）",
+      "command": ["node", "--version"],
+      "params": {}
+    }
+  }
+}

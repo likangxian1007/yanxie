@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
   ApiError,
@@ -10,19 +10,16 @@ import {
   sheetCellChanges,
   shortHash,
   type ActorRef,
-  type AnyProjectEvent,
   type ChangeProposal,
   type HunkDecision,
   type ProposalHunk,
   type ProposalListQuery,
   type ProposalTargetKind,
-  type Review,
 } from '@srh/shared';
 import type { AppContext } from '../../context';
-import { agentSessions, changeProposals, projectMembers } from '../../db/schema';
+import { agentSessions, changeProposals } from '../../db/schema';
 import { withLiveDocument } from '../../realtime/collab';
-import { notFound, SYSTEM_ACTOR } from '../collab-common';
-import { closeReview, createReview, giveVerdict } from '../reviews/service';
+import { notFound } from '../collab-common';
 import { docFromState, currentYState, notebookCells, sheetSnapshots, targetInfo } from './content';
 import type { TargetInfo } from './content';
 import {
@@ -38,8 +35,8 @@ import { getSettings } from './settings';
 
 /**
  * 改动提案（API.md §2.18.2）：agent 改文档 / notebook 时不直接写正文，而是在草稿上改，
- * 生成一组改动块，配一条审阅（targetKind = proposal）。成员逐块接受 / 拒绝后合入，
- * 或者审阅人全部 LGTM 后自动整体合入。同一个 agent 线程对同一对象的连续修改叠加到同一份开放的提案里。
+ * 成员逐块接受或拒绝改动，再合入正文。
+ * 同一个 agent 线程对同一对象的连续修改叠加到同一份开放的提案里。
  */
 type Row = typeof changeProposals.$inferSelect;
 
@@ -149,7 +146,7 @@ async function toDto(
     explanation: row.explanation,
     author: row.author,
     threadId: row.threadId,
-    reviewId: row.reviewId,
+    reviewId: null,
     status: row.status,
     unit: format === 'blocks' ? 'block' : format === 'lines' ? 'line' : null,
     hunks: row.hunks,
@@ -241,45 +238,8 @@ export async function shouldPropose(
   return !settings.agentDirectWrite;
 }
 
-/** 审阅人：负责人和导师；没有就请其他成员（最多 10 人） */
-async function defaultReviewers(ctx: AppContext, projectId: string): Promise<string[]> {
-  const rows = await ctx.db.db
-    .select({ userId: projectMembers.userId, role: projectMembers.role })
-    .from(projectMembers)
-    .where(eq(projectMembers.projectId, projectId));
-  const leads = rows.filter((r) => r.role === 'owner' || r.role === 'advisor');
-  const pool = leads.length ? leads : rows.filter((r) => r.role === 'member');
-  return pool.map((r) => r.userId).slice(0, 10);
-}
-
 function countLine(hunks: ProposalHunk[]): string {
   return `共 ${hunks.length} 处改动`;
-}
-
-async function attachReview(ctx: AppContext, actor: ActorRef, row: Row, info: TargetInfo) {
-  // 个人空间的文档：审阅人是所有者本人（负责人 / 导师看不到别人的个人空间）
-  const reviewerIds = info.ownerUserId
-    ? [info.ownerUserId]
-    : await defaultReviewers(ctx, row.projectId);
-  if (!reviewerIds.length) return;
-  try {
-    const review = await createReview(ctx, actor, row.projectId, {
-      targetKind: 'proposal',
-      targetId: row.id,
-      title: `改动提案：${info.title}`.slice(0, 120),
-      // 同一线程后续的修改会叠加进这份提案，说明和改动数以「改动」页签（实时）为准，这里只写固定的引导
-      summary: '改动和说明见「改动」页签。可以逐条接受或拒绝，全部审阅人 LGTM 后自动合入。',
-      reviewerIds,
-      threadId: row.threadId,
-    });
-    await ctx.db.db
-      .update(changeProposals)
-      .set({ reviewId: review.id })
-      .where(eq(changeProposals.id, row.id));
-    row.reviewId = review.id;
-  } catch (err) {
-    console.error('[versioning] 改动提案的审阅创建失败', err);
-  }
 }
 
 export interface ProposeResult {
@@ -359,15 +319,14 @@ export async function proposeEdit(
     })
     .returning();
   const proposal = await publish(ctx, actor, row!, 'proposal.created');
-  await attachReview(ctx, actor, row!, info);
-  return { proposal: { ...proposal, reviewId: row!.reviewId }, draft, created: true };
+  return { proposal, draft, created: true };
 }
 
 /** 给 agent 的提示：改动没有进正文 */
 export function proposalNotice(p: ChangeProposal, created: boolean): string {
   return (
     `这次修改${created ? '已存为一份新的' : '已叠加到'}改动提案（${p.id}，${countLine(p.hunks)}），` +
-    '正文暂未改变，要等成员审阅后合入。继续修改同一对象会叠加到这份提案里；' +
+    '正文暂未改变，成员可逐项选择后合入。继续修改同一对象会叠加到这份提案里；' +
     '读文档 / notebook 读到的是正文当前内容，不含提案里的改动。'
   );
 }
@@ -435,15 +394,6 @@ async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function finishReview(ctx: AppContext, projectId: string, reviewId: string | null) {
-  if (!reviewId) return;
-  try {
-    await closeReview(ctx, SYSTEM_ACTOR, projectId, reviewId, { force: true });
-  } catch (err) {
-    if (!(err instanceof ApiError && err.code === 'conflict')) throw err;
-  }
-}
-
 export async function mergeProposal(
   ctx: AppContext,
   actor: ActorRef,
@@ -452,19 +402,6 @@ export async function mergeProposal(
   raw: unknown,
 ): Promise<ChangeProposal> {
   const input = ProposalMergeInput.parse(raw ?? {});
-  if (input.lgtm) {
-    const row = await findRow(ctx, projectId, id);
-    if (row.reviewId && row.status === 'open') {
-      // 先合入再 LGTM：LGTM 触发的自动合入会发现提案已经合入
-      const merged = await mergeLocked(ctx, actor, projectId, id, input);
-      try {
-        await giveVerdict(ctx, actor, projectId, row.reviewId, { verdict: 'lgtm' });
-      } catch {
-        // 不是审阅人或审阅已关闭：只合入
-      }
-      return merged;
-    }
-  }
   return mergeLocked(ctx, actor, projectId, id, input);
 }
 
@@ -529,7 +466,6 @@ function mergeLocked(
       .where(eq(changeProposals.id, id))
       .returning();
     const dto = await publish(ctx, actor, next!, 'proposal.updated');
-    await finishReview(ctx, projectId, row.reviewId);
     return dto;
   });
 }
@@ -539,7 +475,6 @@ export async function closeProposal(
   actor: ActorRef,
   projectId: string,
   id: string,
-  opts: { closeReview?: boolean } = { closeReview: true },
 ): Promise<ChangeProposal> {
   return withLock(id, async () => {
     const row = await findRow(ctx, projectId, id);
@@ -550,80 +485,6 @@ export async function closeProposal(
       .where(eq(changeProposals.id, id))
       .returning();
     const dto = await publish(ctx, actor, next!, 'proposal.updated');
-    if (opts.closeReview) await finishReview(ctx, projectId, row.reviewId);
     return dto;
-  });
-}
-
-// ---------------------------------------------------------------- 审阅联动
-
-/** 审阅快照：改动列表的 markdown */
-export async function proposalSnapshot(
-  ctx: AppContext,
-  projectId: string,
-  id: string,
-): Promise<string> {
-  const p = await toDto(ctx, await findRow(ctx, projectId, id));
-  const out = [`# ${p.title}`, ''];
-  if (p.explanation) out.push(p.explanation, '');
-  out.push(`${countLine(p.hunks)}。`, '');
-  for (const [i, h] of p.hunks.entries()) {
-    out.push(`## 改动 ${i + 1}`, '');
-    if (h.kind === 'text') {
-      out.push('```diff', ...h.old.map((s) => `- ${s}`), ...h.new.map((s) => `+ ${s}`), '```', '');
-    } else if (h.kind === 'cell') {
-      out.push(`${h.sheet}!${h.ref}：「${h.old}」→「${h.new}」`, '');
-    } else {
-      const label = h.op === 'add' ? '新增单元格' : h.op === 'remove' ? '删除单元格' : '修改单元格';
-      out.push(`${label} ${h.cellId}`, '', '```diff');
-      out.push(
-        ...h.old
-          .split('\n')
-          .filter(Boolean)
-          .map((s) => `- ${s}`),
-      );
-      out.push(
-        ...h.new
-          .split('\n')
-          .filter(Boolean)
-          .map((s) => `+ ${s}`),
-        '```',
-        '',
-      );
-    }
-  }
-  return out.join('\n').slice(0, 60_000);
-}
-
-/** 审阅全部 LGTM → 整体合入（没决定的视为接受，冲突的跳过）；审阅被人关闭 → 提案一并关闭 */
-export function startReviewBridge(ctx: AppContext): void {
-  ctx.bus.onEvent((ev: AnyProjectEvent) => {
-    if (ev.type !== 'review.updated') return;
-    const review = ev.payload as Review;
-    if (review.targetKind !== 'proposal') return;
-    if (review.status !== 'approved' && review.status !== 'closed') return;
-    void (async () => {
-      const [row] = await ctx.db.db
-        .select({ id: changeProposals.id, status: changeProposals.status })
-        .from(changeProposals)
-        .where(
-          and(
-            eq(changeProposals.projectId, ev.projectId),
-            inArray(changeProposals.id, [review.targetId]),
-          ),
-        );
-      if (!row || row.status !== 'open') return;
-      if (review.status === 'approved') {
-        await mergeProposal(ctx, ev.actor, ev.projectId, row.id, {
-          acceptPending: true,
-          skipConflicts: true,
-        });
-      } else if (!review.supersededById) {
-        await closeProposal(ctx, ev.actor, ev.projectId, row.id, { closeReview: false });
-      }
-    })().catch((err) => {
-      if (err instanceof ApiError && err.code === 'conflict') return;
-      console.error('[versioning] 审阅联动失败', err);
-    });
   });
 }

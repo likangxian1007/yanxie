@@ -194,6 +194,9 @@ export function createMemberAccessPolicy(
     },
     canSeeEvent(user, event) {
       if (removed.has(`${event.projectId}:${user.id}`)) return false;
+      // 老版本写入的任务事件可能含个人数据，重连时也不向成员发送。
+      if (/^(board|column|card|todo|review|plan|basis_proposal|team_basis)\./u.test(event.type))
+        return false;
       if (event.type === 'inbox.created' || event.type === 'inbox.updated') {
         return event.payload.userId === user.id;
       }
@@ -203,11 +206,6 @@ export function createMemberAccessPolicy(
       }
       // 个人空间的文档、论文及其评论、版本、提案：只推给所有者与分享到的人
       if (!canSeeResourceEvent(user.id, event)) return false;
-      // 个人待办只推给主人（todo.deleted 只带 id，无法过滤，可接受）
-      if (event.type === 'todo.created' || event.type === 'todo.updated') {
-        const owner = event.payload.ownerUserId;
-        if (owner && owner !== user.id) return false;
-      }
       return threadVisible(user, event.threadId);
     },
     canSeeEphemeral(user, event) {

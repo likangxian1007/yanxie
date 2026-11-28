@@ -330,7 +330,7 @@ describe('attachments', () => {
   it('fileIds attach file outputs, recorded in meta and listed in P/outputs', async () => {
     const file = await upload(member, '结果.txt', 'acc=0.91');
     const msg = await post(member, { body: '结果见附件', fileIds: [file.id] });
-    expect(msg.meta).toEqual({ fileIds: [file.id] });
+    expect(msg.meta).toMatchObject({ fileIds: [file.id], messageOutputs: [{ ref: file.id }] });
     expect(msg.outputs).toHaveLength(1);
     expect(msg.outputs[0]).toMatchObject({ kind: 'file', ref: file.id, title: '结果.txt' });
 

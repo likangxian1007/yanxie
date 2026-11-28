@@ -1,0 +1,10 @@
+
+## ---- 研协 Notebook（deploy/kernel/envs/r/Rprofile.site）
+local({
+  options(bitmapType = "cairo")
+  # Notebook 只渲染 PNG：图只输出一种格式，单元格输出不至于太大
+  options(jupyter.plot_mimetypes = c("text/plain", "image/png"))
+  options(repr.plot.width = 7, repr.plot.height = 4.5, repr.plot.res = 120)
+  # 内核网络只放行 PyPI，install.packages() 连不上 CRAN；预装包清单见研协「计算环境」
+  options(repos = c(CRAN = "https://cloud.r-project.org"))
+})

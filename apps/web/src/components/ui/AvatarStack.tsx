@@ -8,6 +8,8 @@ export interface AvatarStackMember {
   id: string;
   name: string;
   color?: number | undefined;
+  /** 头像（User.avatarUrl 的取值）；不传时按 id 从成员头像索引里找 */
+  src?: string | null | undefined;
   kind?: AvatarKind;
   activity?: string | undefined;
 }
@@ -33,7 +35,15 @@ const Faces = memo(
       <span className="inline-flex items-center" aria-hidden>
         {members.slice(0, max).map((m, i) => (
           <span key={m.id} className={cn('inline-flex', i > 0 && '-ml-1')}>
-            <Avatar name={m.name} color={m.color} kind={m.kind} size={size} ring />
+            <Avatar
+              name={m.name}
+              color={m.color}
+              src={m.src}
+              userId={m.id}
+              kind={m.kind}
+              size={size}
+              ring
+            />
           </span>
         ))}
         {members.length > max && (
@@ -50,7 +60,13 @@ const Faces = memo(
     a.members.length === b.members.length &&
     a.members.every((m, i) => {
       const n = b.members[i]!;
-      return m.id === n.id && m.name === n.name && m.color === n.color && m.kind === n.kind;
+      return (
+        m.id === n.id &&
+        m.name === n.name &&
+        m.color === n.color &&
+        m.src === n.src &&
+        m.kind === n.kind
+      );
     }),
 );
 
@@ -93,7 +109,14 @@ export const AvatarStack = forwardRef<HTMLDivElement, AvatarStackProps>(function
         <ul className="max-h-80 overflow-y-auto px-2 pb-2">
           {unique.map((m) => (
             <li key={m.id} className="flex items-center gap-2.5 py-2">
-              <Avatar name={m.name} color={m.color} kind={m.kind} size={24} />
+              <Avatar
+                name={m.name}
+                color={m.color}
+                src={m.src}
+                userId={m.id}
+                kind={m.kind}
+                size={24}
+              />
               <span className="min-w-0">
                 <span className="block break-words text-small text-fg">{m.name}</span>
                 {m.activity && (

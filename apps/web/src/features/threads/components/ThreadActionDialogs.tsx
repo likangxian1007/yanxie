@@ -1,3 +1,4 @@
+import { labelRoot } from '@/lib/label-path';
 import { useId, useState } from 'react';
 import { Tag, X } from 'lucide-react';
 import { Button, Dialog, Input } from '@/components/ui';
@@ -177,7 +178,7 @@ function LabelSwatch({ label }: { label: string }) {
     <span
       aria-hidden
       className="size-2 rounded-full"
-      style={{ background: paletteVar(paletteFromString(label)) }}
+      style={{ background: paletteVar(paletteFromString(labelRoot(label))) }}
     />
   );
 }

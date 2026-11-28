@@ -2,13 +2,9 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { RouteObject } from 'react-router';
 // 列表页的数据模块静态引入：预取时不必先多等一跳去下载它们（线上一跳几百毫秒）。
 // 这些模块只有查询定义和小工具，编辑器等大依赖仍跟着各自页面懒加载。
-import { boardQueryOptions, boardsQueryOptions } from '@/features/board/data';
 import { inboxQueryOptions } from '@/features/inbox/inbox-api';
-import { plansOverviewQueryOptions } from '@/features/plans/api';
 import { reportsQueryOptions } from '@/features/reports/api';
-import { reviewsQueryOptions } from '@/features/reviews/api';
-import { todosQueryOptions } from '@/features/todos/data';
-import { ACTIVE_PROJECT_THREADS, agentsQueryOptions, threadsQueryOptions } from '@/lib/project';
+import { agentsQueryOptions, threadsQueryOptions } from '@/lib/project';
 import { tr } from '@/lib/i18n';
 
 type RoutesModule = () => Promise<RouteObject[]>;
@@ -67,21 +63,12 @@ export function lazyRoutes(specs: LazyRouteSpec[], load: RoutesModule): RouteObj
   }));
 }
 
-/** 看板、待办、实验的指派选择器都会读进行中的项目线程。 */
-const prefetchActiveThreads = (qc: QueryClient, pid: string) =>
-  qc.prefetchQuery(threadsQueryOptions(pid, ACTIVE_PROJECT_THREADS));
-
 /** 协作功能路由表（相对 /p/:projectId）。 */
 export const COLLAB_LAZY: LazyRouteGroup[] = [
   {
     name: 'notebooks',
     specs: [{ path: 'notebooks/:notebookId', title: 'Notebook' }],
     load: () => import('@/features/notebooks/routes').then((m) => m.notebookRoutes),
-  },
-  {
-    name: 'tasks',
-    specs: [{ path: 'tasks', title: tr('任务') }],
-    load: () => import('@/features/tasks/routes').then((m) => m.tasksRoutes),
   },
   {
     name: 'retired',
@@ -101,25 +88,22 @@ export const COLLAB_LAZY: LazyRouteGroup[] = [
     load: () => import('@/features/docs/routes').then((m) => m.docsRoutes),
   },
   {
-    name: 'board',
-    specs: [{ path: 'board', title: tr('看板') }],
-    load: () => import('@/features/board/routes').then((m) => m.boardRoutes),
-    // 看板列表 → 默认看板详情是两跳请求，提前走完
-    prefetch: async (qc, pid) => {
-      const [boards] = await Promise.all([
-        qc.ensureQueryData(boardsQueryOptions(pid)),
-        prefetchActiveThreads(qc, pid),
-      ]);
-      const first = boards[0];
-      if (first) await qc.prefetchQuery(boardQueryOptions(pid, first.id));
-    },
-  },
-  {
-    name: 'todos',
-    specs: [{ path: 'todos', title: tr('待办') }],
-    load: () => import('@/features/todos/routes').then((m) => m.todosRoutes),
-    prefetch: (qc, pid) =>
-      Promise.all([qc.prefetchQuery(todosQueryOptions(pid)), prefetchActiveThreads(qc, pid)]),
+    name: 'publishing',
+    // 期刊与会议、投稿和稿件在课题里打开（侧栏保留）；顶层 /press、/submit、/publishing 仍可直接访问
+    specs: [
+      { path: 'publishing', title: tr('我的稿件') },
+      { path: 'publishing/all', title: tr('我的稿件') },
+      { path: 'publishing/submissions/:id', title: tr('我的稿件') },
+      { path: 'publishing/invitations/:token', title: tr('我的稿件') },
+      { path: 'press/:venue?/:article?', title: tr('期刊与会议') },
+      { path: 'submit/:venue', title: tr('投稿') },
+      { path: 'submit/:venue/new', title: tr('投稿') },
+      { path: 'submit/:venue/intake/:submissionId', title: tr('投稿') },
+      { path: 'submit/:venue/manuscripts/:submissionId', title: tr('投稿') },
+      { path: 'submit/:venue/commit', title: tr('投稿') },
+    ],
+    idle: false,
+    load: () => import('@/features/publishing/routes').then((m) => m.publishingRoutes),
   },
   {
     name: 'research',
@@ -135,14 +119,9 @@ export const COLLAB_LAZY: LazyRouteGroup[] = [
     load: () => import('@/features/research/routes').then((m) => m.researchRoutes),
   },
   {
-    name: 'reviews',
-    specs: [
-      { path: 'reviews', title: tr('审阅') },
-      { path: 'reviews/:reviewId', title: tr('审阅详情') },
-      { path: 'proposals/:proposalId', title: tr('改动提案') },
-    ],
-    load: () => import('@/features/reviews/routes').then((m) => m.reviewsRoutes),
-    prefetch: (qc, pid) => qc.prefetchQuery(reviewsQueryOptions(pid)),
+    name: 'versioning',
+    specs: [{ path: 'proposals/:proposalId', title: tr('改动提案') }],
+    load: () => import('@/features/versioning/routes').then((m) => m.versioningRoutes),
   },
   {
     name: 'reports',
@@ -154,10 +133,30 @@ export const COLLAB_LAZY: LazyRouteGroup[] = [
     prefetch: (qc, pid) => qc.prefetchQuery(reportsQueryOptions(pid)),
   },
   {
-    name: 'plans',
-    specs: [{ path: 'plans', title: tr('方案与依据') }],
-    load: () => import('@/features/plans/routes').then((m) => m.plansRoutes),
-    prefetch: (qc, pid) => qc.prefetchQuery(plansOverviewQueryOptions(pid)),
+    name: 'pages',
+    specs: [{ path: 'outputs', title: tr('产出') }],
+    load: () => import('@/features/pages/routes').then((m) => m.pagesRoutes),
+  },
+  {
+    name: 'results',
+    specs: [
+      { path: 'results', title: tr('成果') },
+      { path: 'results/:resultId', title: tr('成果') },
+    ],
+    load: () => import('@/features/results/routes').then((m) => m.resultsRoutes),
+  },
+  {
+    name: 'skills-library',
+    specs: [{ path: 'skills', title: tr('技能库') }],
+    load: () => import('@/features/skills-library/routes').then((m) => m.skillsLibraryRoutes),
+  },
+  {
+    name: 'project-tools',
+    specs: [
+      { path: 'memory', title: tr('项目记忆') },
+      { path: 'routines', title: tr('定时任务') },
+    ],
+    load: () => import('@/features/project-tools/routes').then((m) => m.projectToolsRoutes),
   },
   {
     name: 'library',
@@ -213,6 +212,11 @@ export const PROJECT_LAZY: LazyRouteGroup[] = [
     name: 'settings',
     specs: [{ path: 'settings', title: tr('设置') }],
     load: () => import('@/features/settings/routes').then((m) => m.settingsRoutes),
+  },
+  {
+    name: 'usage',
+    specs: [{ path: 'usage', title: tr('用量') }],
+    load: () => import('@/features/usage/routes').then((m) => m.usageRoutes),
   },
   {
     name: 'help',

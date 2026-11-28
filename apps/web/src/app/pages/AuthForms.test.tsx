@@ -15,11 +15,11 @@ vi.mock('@/lib/api', async (orig) => {
   return { ...mod, api: { ...mod.api, post: (...args: unknown[]) => post(...args) } };
 });
 
-function wrap(ui: ReactNode) {
+function wrap(ui: ReactNode, path = '/') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -36,6 +36,23 @@ const validation = (issues: { path: string; message: string }[]) =>
   });
 
 beforeEach(() => post.mockReset());
+
+describe('从群里的邀请打开具体材料', () => {
+  const query = new URLSearchParams({
+    next: '/p/p1/threads/t1?tab=outputs#msg_2',
+    invite: 'project-token',
+  });
+  it.each([
+    [<LoginPage />, '/login', '注册', '/register'],
+    [<RegisterPage />, '/register', '登录', '/login'],
+  ] as const)('切换入口保留邀请、标签和消息位置', (page, path, label, destination) => {
+    wrap(page, `${path}?${query}`);
+    expect(screen.getByRole('link', { name: label })).toHaveAttribute(
+      'href',
+      `${destination}?${query}`,
+    );
+  });
+});
 
 describe('注册表单', () => {
   it('提前写明密码规则', () => {

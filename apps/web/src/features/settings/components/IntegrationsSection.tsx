@@ -186,9 +186,7 @@ export function IntegrationsSection() {
             <p className="text-caption text-fg-subtle">
               {tr('把 ')}
               <code className="font-mono">srh_pat_…</code>{' '}
-              {tr(
-                '换成你自己的令牌。只读令牌接进去只能看； 写操作（发消息、建待办）有每天的次数上限，超了会返回中文提示。',
-              )}
+              {tr('替换为自己的令牌。写操作有每日次数上限。')}
             </p>
           </div>
         </SettingsCard>
@@ -370,7 +368,7 @@ function CreateTokenDialog({
           <div className="min-w-0">
             <p className="text-small font-medium text-fg">{tr('允许写入')}</p>
             <p className="mt-0.5 text-caption text-fg-subtle">
-              {tr('关闭时只能读（看项目、线程、文档）；打开后才能发消息、改待办、编辑内容。')}
+              {tr('开启后可以发送消息和编辑内容。')}
             </p>
           </div>
           <Switch checked={canWrite} onCheckedChange={setCanWrite} label={tr('允许写入')} />

@@ -66,7 +66,9 @@ export function VersionHistorySheet({
   targetId,
   title,
   editable,
+  initialVersionId,
 }: {
+  initialVersionId?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   pid: string;
@@ -82,7 +84,7 @@ export function VersionHistorySheet({
   const versions = useVersions(pid, targetKind, targetId, open);
   const save = useSaveVersion(pid, targetKind, targetId);
   const [note, setNote] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialVersionId ?? null);
 
   const list = versions.data ?? [];
   const current = list.find((v) => v.id === selected) ?? null;

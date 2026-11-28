@@ -93,9 +93,7 @@ function VersioningForm({ pid, settings }: { pid: string; settings: VersioningSe
     <div className="flex flex-col gap-4">
       <SettingsCard
         title={tr('agent 的修改方式')}
-        description={tr(
-          '默认 agent 改别人的文档、表格、LaTeX 和 notebook 时，不直接写进正文，而是生成一份改动提案，请负责人和导师审阅；可以逐条接受或拒绝，全部 LGTM 后自动合入。',
-        )}
+        description={tr('默认生成改动提案。打开提案逐条接受或拒绝，再合入正文。')}
       >
         <div className="flex items-start justify-between gap-4 rounded-md border border-line px-3 py-3">
           <div className="min-w-0">

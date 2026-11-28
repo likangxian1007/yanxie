@@ -1,3 +1,4 @@
+import { canWrite, useMyRole } from '@/lib/project';
 import { useRef, useState } from 'react';
 import { PAPER_PDF_MAX_BYTES } from '@srh/shared';
 import { useNavigate } from 'react-router';
@@ -27,8 +28,12 @@ export function ImportDialog({
   onOpenChange: (v: boolean) => void;
 }) {
   const navigate = useNavigate();
+  const canPublish = canWrite(useMyRole(fromProject ?? ''));
   const pid = usePersonalLibrary();
-  const imp = useImportPaper(pid);
+  const [destination, setDestination] = useState<'personal' | 'project'>('personal');
+  const target = canPublish && destination === 'project' && fromProject ? fromProject : pid;
+  const projectImport = typeof target === 'string';
+  const imp = useImportPaper(target);
   const [mode, setMode] = useState<Mode>('id');
   const [value, setValue] = useState('');
   const [tags, setTags] = useState('');
@@ -79,16 +84,21 @@ export function ImportDialog({
         tone: 'success',
         title:
           inputs.length === 1 && dup === 1
-            ? tr('个人库里已经有这篇')
-            : tr('已导入个人库 {value} 篇', { value: inputs.length - dup }),
+            ? tr('资料库里已经有这篇')
+            : tr('已导入 {value} 篇论文', { value: inputs.length - dup }),
         description:
           dup && inputs.length > 1
             ? tr('{dup} 篇已存在，没有重复导入', { dup })
-            : tr('仅自己可见，解析进度会自动更新'),
+            : projectImport
+              ? tr('课题成员可以打开原文。')
+              : tr('仅自己可见，解析进度会自动更新'),
       });
       reset();
       onOpenChange(false);
-      navigate(libraryPath(pid, inputs.length === 1 && last ? last : undefined));
+      navigate(
+        libraryPath(target, inputs.length === 1 && last ? last : undefined) +
+          (fromProject && !projectImport ? `?fromProject=${encodeURIComponent(fromProject)}` : ''),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('导入失败'));
     } finally {
@@ -119,10 +129,10 @@ export function ImportDialog({
       onOpenChange={(v) => {
         if (!busy) onOpenChange(v);
       }}
-      title={tr('导入到个人库')}
+      title={tr('导入论文')}
       description={
         fromProject
-          ? tr('论文先保存在你的个人库，项目成员看不到。本次导入不会发布到项目。')
+          ? tr('加入课题时只导入原文。个人笔记和批注可在阅读页选择发布。')
           : tr('论文和阅读记录默认仅自己可见。支持 arXiv、DOI、PDF 链接与文件上传。')
       }
       size="sm"
@@ -145,6 +155,30 @@ export function ImportDialog({
       }
     >
       <div className="flex flex-col gap-3">
+        {fromProject && (
+          <fieldset className="mb-3 flex flex-wrap gap-4 text-small" disabled={busy}>
+            <legend className="mb-1 font-medium">{tr('保存位置')}</legend>
+            <label>
+              <input
+                type="radio"
+                name="import-scope"
+                checked={!projectImport}
+                onChange={() => setDestination('personal')}
+              />{' '}
+              {tr('仅存个人')}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="import-scope"
+                disabled={!canPublish}
+                checked={projectImport}
+                onChange={() => setDestination('project')}
+              />{' '}
+              {tr('加入当前课题')}
+            </label>
+          </fieldset>
+        )}
         <Tabs
           variant="segmented"
           layoutId="lib-import-mode"

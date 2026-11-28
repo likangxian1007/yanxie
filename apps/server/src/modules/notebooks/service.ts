@@ -2,8 +2,10 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
   ApiError,
+  DEFAULT_NOTEBOOK_ENV,
   newId,
   NotebookCreateInput,
+  NotebookEnvId,
   NotebookUpdateInput,
   type ActorRef,
   type Notebook,
@@ -13,6 +15,8 @@ import { notebooks } from '../../db/schema';
 import { parse } from '../../lib/http';
 import { closeDocumentConnections, liveDocument, withLiveDocument } from '../../realtime/collab';
 import { notFound } from '../collab-common';
+import { envDef } from './envs/catalog';
+import { projectDefaultEnv } from './envs/service';
 import {
   cellsOf,
   fromIpynb,
@@ -36,7 +40,26 @@ export function toNotebook(row: NotebookRow): Notebook {
     updatedBy: row.updatedBy ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    env: envIdOf(row.env),
   };
+}
+
+export function envIdOf(raw: string | null | undefined): NotebookEnvId {
+  const parsed = NotebookEnvId.safeParse(raw);
+  return parsed.success ? parsed.data : DEFAULT_NOTEBOOK_ENV;
+}
+
+/** 写进 notebook 元数据（导出 .ipynb 用）的内核信息 */
+export function kernelMetadata(env: NotebookEnvId) {
+  return envDef(env).language === 'r'
+    ? {
+        kernelspec: { name: 'ir', display_name: 'R', language: 'R' },
+        language_info: { name: 'R', file_extension: '.r', mimetype: 'text/x-r-source' },
+      }
+    : {
+        kernelspec: { name: 'python3', display_name: 'Python 3 (ipykernel)', language: 'python' },
+        language_info: { name: 'python', file_extension: '.py', mimetype: 'text/x-python' },
+      };
 }
 
 export async function findNotebookRow(
@@ -81,15 +104,18 @@ export async function createNotebook(
 ): Promise<Notebook> {
   const input = parse(NotebookCreateInput, raw);
   if (input.experimentId) throw new ApiError('validation_failed', '实验功能已移除');
+  const env = input.env ?? (await projectDefaultEnv(ctx, projectId));
+  const language = envDef(env).language;
   const doc = new Y.Doc();
   if (input.ipynb !== undefined) {
     const nb = fromIpynb(input.ipynb);
     doc.transact(() => {
-      doc.getMap('meta').set('language', 'python');
+      doc.getMap('meta').set('language', language);
       replaceNotebook(doc, nb);
     });
   } else {
-    initNotebook(doc);
+    initNotebook(doc, language);
+    doc.getMap('meta').set('metadata', kernelMetadata(env));
   }
   const now = new Date();
   const event = await ctx.db.db.transaction(async (tx) => {
@@ -99,7 +125,8 @@ export async function createNotebook(
         id: newId('notebook'),
         projectId,
         title: input.title,
-        language: 'python',
+        language,
+        env,
         cellCount: cellsOf(doc).length,
         ydocState: Y.encodeStateAsUpdate(doc),
         createdBy: actor,
@@ -133,6 +160,9 @@ export async function updateNotebook(
       .update(notebooks)
       .set({
         ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.env !== undefined
+          ? { env: input.env, language: envDef(input.env).language }
+          : {}),
         updatedBy: actor,
         updatedAt: new Date(),
       })

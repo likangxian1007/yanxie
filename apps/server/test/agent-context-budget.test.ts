@@ -4,6 +4,7 @@ import { startAgentRuntime } from '../src/agents/runtime';
 import {
   clipToTokens,
   contextBudget,
+  contextSnapshot,
   estimateTokens,
   messagesTokens,
   OMITTED_TOOL_OUTPUT,
@@ -70,6 +71,22 @@ describe('budget.ts', () => {
     expect(tools.slice(0, 3)).toEqual(Array(3).fill(OMITTED_TOOL_OUTPUT(1000)));
     expect(tools.slice(3)).toEqual([big, big, big]);
     expect(messagesTokens(msgs)).toBeLessThanOrEqual(3500);
+  });
+
+  it('contextSnapshot：优先用模型返回的实际 tokens，没有时用估算之和', () => {
+    const b = contextBudget();
+    const now = new Date('2026-11-24T10:00:00.000Z');
+    const base = { budget: b, systemTokens: 9000, toolTokens: 3000, messageTokens: 6000, now };
+    const real = contextSnapshot({ ...base, used: 21_000, summarized: false });
+    expect(real).toEqual({
+      used: 21_000,
+      window: b.window,
+      limit: b.prompt,
+      parts: { system: 9000, tools: 3000, messages: 6000 },
+      summarized: false,
+      at: now.toISOString(),
+    });
+    expect(contextSnapshot({ ...base, used: 0, summarized: true }).used).toBe(18_000);
   });
 
   it('clipToTokens 截断并附说明', () => {
@@ -205,6 +222,15 @@ describe('上下文预算（整轮）', () => {
     expect(sys).toContain('<context-summary>');
     expect(sys).toContain('摘要：成员让读 big.txt');
     expect(coordinator.status).toBe('idle');
+    // 上下文占用快照：压缩线 = 整条 prompt 预算，压缩后标记有摘要，拆分是估算
+    const usage = coordinator.context!;
+    expect(usage.limit).toBe(budget.prompt);
+    expect(usage.window).toBe(budget.window);
+    expect(usage.summarized).toBe(true);
+    expect(usage.used).toBeGreaterThan(0);
+    const estimate = usage.parts.system + usage.parts.tools + usage.parts.messages;
+    expect(estimate).toBeGreaterThan(0);
+    expect(estimate).toBeLessThanOrEqual(budget.prompt);
   }, 120_000);
 
   it('压缩失败：记日志，本轮改用截断的历史继续，不超预算', async () => {

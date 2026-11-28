@@ -39,6 +39,7 @@ export function ActorAvatar({ actor, size = 20 }: { actor: ActorRef; size?: Avat
       name={member?.user.name ?? trServer(actor.name)}
       color={member?.user.avatarColor}
       src={member?.user.avatarUrl}
+      userId={actor.id}
       size={size}
     />
   );

@@ -10,7 +10,7 @@ import { DraftPreview } from './render/DeckPreview';
 import { tr } from '@/lib/i18n';
 
 const REPORT_PRESET = tr(
-  '根据项目上下文（最近的线程、实验记录、审阅和待办）写一份组会汇报：本期目标、主要进展、关键实验结果（给出数字）、遇到的问题与风险、下期计划。',
+  '根据项目上下文（最近的线程、研究材料和文档）写一份组会汇报：本期目标、主要进展、关键实验结果（给出数字）、遇到的问题与风险、下期计划。',
 );
 
 const PAGE_OPTIONS = [

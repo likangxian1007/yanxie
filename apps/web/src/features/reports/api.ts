@@ -5,7 +5,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
-import type { DocumentMeta, Report, ReportCreateInput } from '@srh/shared';
+import type { DocumentMeta, Report, ReportCreateInput, ReportMaterial } from '@srh/shared';
 import { api } from '@/lib/api';
 import { useProjectEvent } from '@/lib/realtime';
 import { useMeUser } from '@/lib/session';
@@ -17,6 +17,19 @@ import {
 } from '@/features/collab-kit/conflict/use-field-sync';
 
 /** 组会汇报的数据层：列表、详情、写操作与 report.* 事件。 */
+
+export function useReportMaterials(pid: string, q = '', enabled = true) {
+  return useQuery({
+    queryKey: ['p', pid, 'report-materials', q],
+    enabled: Boolean(pid) && enabled,
+    staleTime: 15000,
+    queryFn: ({ signal }) =>
+      api.get<ReportMaterial[]>(`/projects/${pid}/reports/materials`, {
+        query: { q },
+        signal,
+      }),
+  });
+}
 
 const base = (pid: string) => `/projects/${pid}/reports`;
 
@@ -154,26 +167,5 @@ export function useSaveReportAsDocument(pid: string, id: string) {
     mutationFn: () =>
       api.post<{ report: Report; document: DocumentMeta }>(`${base(pid)}/${id}/document`),
     onSuccess: ({ report }) => writeReport(qc, pid, report),
-  });
-}
-
-export interface PlanTodoItem {
-  title: string;
-  assigneeId: string | null;
-}
-
-/** 拆成待办：POST P/reports/:id/todos { items } → 新建的待办（数组，或 { todos }） */
-export function useCreateReportTodos(pid: string, id: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (items: PlanTodoItem[]) => {
-      const res = await api.post<unknown>(`${base(pid)}/${id}/todos`, { items });
-      if (Array.isArray(res)) return res.length;
-      if (res && typeof res === 'object' && 'todos' in res && Array.isArray(res.todos)) {
-        return res.todos.length;
-      }
-      return items.length;
-    },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ck.todos(pid) }),
   });
 }

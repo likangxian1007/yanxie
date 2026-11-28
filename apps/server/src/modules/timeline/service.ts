@@ -1,6 +1,8 @@
+import type { Db } from '../../db/client';
 import { and, asc, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import {
   ApiError,
+  OutputRef,
   newId,
   type ActorRef,
   type Message,
@@ -22,11 +24,33 @@ export interface NewOutput {
   title: string;
 }
 
+/** 资料库同一产出去重，每条消息仍能展示当时附上的那一版。 */
+function messageOutputs(
+  row: MessageRow,
+  indexed: (typeof outputs.$inferSelect)[],
+): Message['outputs'] {
+  const found = indexed
+    .filter((o) => o.messageId === row.id)
+    .map((o) => ({ id: o.id, kind: o.kind, ref: o.ref, title: o.title }));
+  const snapshot = row.meta.messageOutputs;
+  if (!Array.isArray(snapshot)) return found;
+  return snapshot.flatMap((value) => {
+    const parsed = OutputRef.safeParse(value);
+    if (!parsed.success) return [];
+    return [
+      found.find((o) => o.kind === parsed.data.kind && o.ref === parsed.data.ref) ?? parsed.data,
+    ];
+  });
+}
+
 /** 批量把消息行转成 DTO：一次查反应、产出、根线程 */
-export async function toMessages(ctx: AppContext, rows: MessageRow[]): Promise<Message[]> {
+export async function toMessages(
+  ctx: AppContext,
+  rows: MessageRow[],
+  db = ctx.db.db,
+): Promise<Message[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const db = ctx.db.db;
   const [reacts, outs, roots] = await Promise.all([
     db
       .select()
@@ -58,9 +82,7 @@ export async function toMessages(ctx: AppContext, rows: MessageRow[]): Promise<M
       meta: row.meta,
       agentVisible: row.agentVisible,
       reactions: [...byEmoji.values()],
-      outputs: outs
-        .filter((o) => o.messageId === row.id)
-        .map((o) => ({ id: o.id, kind: o.kind, ref: o.ref, title: o.title })),
+      outputs: messageOutputs(row, outs),
       rootOfThreadId: rootBy.get(row.id) ?? null,
       editedAt: row.editedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
@@ -149,40 +171,76 @@ export async function createMessage(ctx: AppContext, input: CreateMessageInput):
     input.body,
     input.mentions,
   );
+  const row = await ctx.db.db.transaction((tx) => insertMessage(tx, input, mentions));
+  return announceMessage(ctx, input, row, mentions);
+}
+
+export async function insertMessage(
+  db: Db,
+  input: CreateMessageInput,
+  mentions: MessageMention[] = [],
+): Promise<MessageRow> {
   const id = input.id ?? newId('message');
-  const event = await ctx.db.db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(messages)
+  const meta = { ...input.meta, ...(mentions.length ? { mentions } : {}) };
+  const [row] = await db
+    .insert(messages)
+    .values({
+      id,
+      projectId: input.projectId,
+      threadId: input.threadId,
+      authorKind: input.author.kind,
+      authorId: input.author.id,
+      authorName: input.author.name,
+      kind: input.kind ?? 'text',
+      body: input.body,
+      meta,
+      agentVisible: input.agentVisible ?? true,
+    })
+    .returning();
+  const attached: Message['outputs'] = [];
+  for (const output of input.outputs ?? []) {
+    const [added] = await db
+      .insert(outputs)
       .values({
-        id,
+        id: newId('output'),
         projectId: input.projectId,
         threadId: input.threadId,
-        authorKind: input.author.kind,
-        authorId: input.author.id,
-        authorName: input.author.name,
-        kind: input.kind ?? 'text',
-        body: input.body,
-        meta: { ...input.meta, ...(mentions.length ? { mentions } : {}) },
-        agentVisible: input.agentVisible ?? true,
+        messageId: id,
+        ...output,
       })
-      .returning();
-    for (const o of input.outputs ?? []) {
-      await tx
-        .insert(outputs)
-        .values({
-          id: newId('output'),
-          projectId: input.projectId,
-          threadId: input.threadId,
-          messageId: id,
-          kind: o.kind,
-          ref: o.ref,
-          title: o.title,
-        })
-        .onConflictDoNothing();
-    }
-    return row!;
-  });
-  const message = (await toMessages(ctx, [event]))[0]!;
+      .onConflictDoNothing()
+      .returning({ id: outputs.id });
+    const [indexed] = added
+      ? [added]
+      : await db
+          .select({ id: outputs.id })
+          .from(outputs)
+          .where(
+            and(
+              eq(outputs.projectId, input.projectId),
+              eq(outputs.kind, output.kind),
+              eq(outputs.ref, output.ref),
+            ),
+          );
+    if (!indexed) throw new ApiError('conflict', '产出已变化，请重新发送');
+    attached.push({ ...output, id: indexed.id });
+  }
+  if (!attached.length) return row!;
+  const [withOutputs] = await db
+    .update(messages)
+    .set({ meta: { ...meta, messageOutputs: attached } })
+    .where(eq(messages.id, id))
+    .returning();
+  return withOutputs!;
+}
+
+export async function announceMessage(
+  ctx: AppContext,
+  input: CreateMessageInput,
+  row: MessageRow,
+  mentions: MessageMention[] = [],
+): Promise<Message> {
+  const message = (await toMessages(ctx, [row]))[0]!;
   await ctx.bus.publish({
     projectId: input.projectId,
     threadId: input.threadId,

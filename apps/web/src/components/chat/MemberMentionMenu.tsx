@@ -145,7 +145,13 @@ export function useMemberMentions({
               onClick={() => pick(m)}
               className={`flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-2 text-left ${i === selected ? 'bg-accent-soft text-accent-text' : 'text-fg hover:bg-subtle'}`}
             >
-              <Avatar aria-hidden name={m.user.name} color={m.user.avatarColor} size={24} />
+              <Avatar
+                aria-hidden
+                name={m.user.name}
+                color={m.user.avatarColor}
+                src={m.user.avatarUrl}
+                size={24}
+              />
               <span className="min-w-0">
                 <span className="block truncate text-small">{m.user.name}</span>
                 <span className="block truncate text-caption text-fg-muted">{m.user.email}</span>

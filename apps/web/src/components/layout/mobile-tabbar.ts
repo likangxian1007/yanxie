@@ -1,4 +1,4 @@
-import { BadgeCheck, Inbox, ListTree, MessagesSquare } from 'lucide-react';
+import { FileText, Inbox, LibraryBig, MessagesSquare } from 'lucide-react';
 import { HELP_NAV } from '@/features/help/nav';
 import { MAIN_NAV, SETTINGS_NAV, type NavItem } from './nav-items';
 import { tr } from '@/lib/i18n';
@@ -16,16 +16,16 @@ export interface Tab {
 
 export const TABS: Tab[] = [
   { key: 'timeline', to: '', label: tr('协作台'), icon: MessagesSquare },
-  { key: 'threads', to: 'threads', label: tr('线程'), icon: ListTree },
+  { key: 'docs', to: 'docs', label: tr('文档'), icon: FileText },
   { key: 'inbox', to: 'inbox', label: tr('待我处理'), icon: Inbox },
-  { key: 'reviews', to: 'reviews', label: tr('审阅'), icon: BadgeCheck },
+  { key: 'library', to: 'library', label: tr('项目文献库'), icon: LibraryBig },
 ];
 
 const TAB_PATHS = new Set(TABS.map((t) => t.to));
 
 /** 「更多」里的页面：主导航里没进标签栏的 + 设置 + 帮助 */
 export const MORE_NAV: NavItem[] = [
-  ...MAIN_NAV.filter((item) => !TAB_PATHS.has(item.to)),
+  ...MAIN_NAV.filter((item) => !TAB_PATHS.has(item.to) && item.to !== 'press'),
   SETTINGS_NAV,
   HELP_NAV,
 ];

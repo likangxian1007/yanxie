@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Link2,
   Paperclip,
+  AppWindow,
   PencilLine,
   Presentation,
   type LucideIcon,
@@ -28,6 +29,7 @@ const OUTPUT_ICON: Record<OutputKind, LucideIcon> = {
   experiment: FlaskConical,
   report: Presentation,
   research: FlaskConical,
+  page: AppWindow,
 };
 
 export interface ThreadOutputsProps {
@@ -158,12 +160,7 @@ export function ThreadOutputs({
   return (
     <div className="flex flex-col gap-8">
       {empty ? (
-        <EmptyState
-          tone="agent"
-          icon={FolderOpen}
-          title={tr('还没有产出')}
-          description={tr('agent 写的文档、跑的实验、改过的文件都会汇总在这里，方便你逐个查看。')}
-        />
+        <EmptyState tone="agent" icon={FolderOpen} title={tr('还没有产出')} />
       ) : (
         <>
           <section aria-label={tr('成果')}>

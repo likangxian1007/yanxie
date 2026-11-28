@@ -25,8 +25,7 @@ async function main() {
     max: 5,
     sources: PAPER_SOURCES,
     sort: 'relevance',
-    mailto: '',
-    semanticScholarKey: '',
+    mailto: 'ops@thinkloft.io',
   });
   console.log(p.status);
   for (const x of p.results)

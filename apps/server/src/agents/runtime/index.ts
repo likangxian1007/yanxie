@@ -10,6 +10,8 @@ import { closeAllMcp, closeIdleMcp } from '../mcp/manager';
 import { runtimeHooks } from './hooks';
 import { createDepsWatcher } from './followups';
 import { createRouter } from './router';
+import { sideQuestion } from './btw';
+import { createSubagentRunner, recoverOrphanSubagents } from './subagents';
 import { compact, loadHistory, RESUME_NOTE, runTurn, SHUTDOWN } from './turn';
 import { enqueueWake, onWake } from './wake';
 
@@ -54,6 +56,8 @@ export function startAgentRuntime(
   const stallMs = opts.stallMs ?? 20 * 60 * 1000;
   const router = createRouter(ctx);
   const deps = createDepsWatcher(ctx, { debounceMs: opts.depsDebounceMs });
+  const subagents = createSubagentRunner(ctx, chat);
+  runtimeHooks.subagents = subagents;
 
   const running = new Map<string, AbortController>();
   const again = new Set<string>();
@@ -150,7 +154,7 @@ export function startAgentRuntime(
       .from(agentSessions)
       .where(and(eq(agentSessions.projectId, projectId), eq(agentSessions.role, 'coordinator')));
     const [t] = await ctx.db.db.select().from(threads).where(eq(threads.id, threadId));
-    if (!coord || !t || t.resolved) return;
+    if (!coord || !t || t.resolved || t.coordinatorMutedAt) return;
     await enqueueWake(ctx, coord, 'stalled-thread', {
       type: 'stalled',
       threadId,
@@ -273,11 +277,15 @@ export function startAgentRuntime(
       .from(agentWakeups)
       .where(and(isNull(agentWakeups.consumedAt), eq(agentWakeups.wakes, true)));
     rows.forEach((r) => kick(r.id));
+    // 上一个进程里被打断的子 agent：标成失败并告诉主 agent
+    await recoverOrphanSubagents(ctx);
   })().catch((err: unknown) => console.error('[agent] 恢复积压唤醒失败', err));
 
   runtimeHooks.stopSession = async (sessionId) => {
     const ac = running.get(sessionId);
     ac?.abort();
+    // 成员停下主 agent：它派出的子 agent 一起停（它们结束时的唤醒随后在下面被作废）
+    await subagents.stopForSession(sessionId);
     const i = queue.indexOf(sessionId);
     if (i >= 0) queue.splice(i, 1);
     // 跑的过程中又来的唤醒也不再续跑
@@ -299,6 +307,8 @@ export function startAgentRuntime(
       effort: 'off',
     });
   };
+  runtimeHooks.sideQuestion = (sessionId, question, userId) =>
+    sideQuestion(ctx, chat, sessionId, question, userId);
   runtimeHooks.fireRoutine = async (_ctx, routine) => {
     const target = routine.targetThreadId
       ? (
@@ -347,6 +357,9 @@ export function startAgentRuntime(
       delete runtimeHooks.stopSession;
       delete runtimeHooks.fireRoutine;
       delete runtimeHooks.compactSession;
+      delete runtimeHooks.sideQuestion;
+      delete runtimeHooks.subagents;
+      subagents.shutdown();
       void closeAllMcp();
       deps.stop();
       // 停机（部署重启）打断的一轮：turn 收尾时记成 queued 并补一条「接着做」，重启后自动恢复（终验 R3 D1）

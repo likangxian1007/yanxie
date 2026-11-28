@@ -318,6 +318,38 @@ export const documentsModule: ModuleDef = {
       return applyDocumentEdit(ctx, actor, projectId, docId, parse(DocumentEdit, req.body));
     });
 
+    // 「仅本地」时网页直连本机网关（docs/compute.md §5.1）：服务器只拼好提示词，不调用模型
+    app.post<{ Params: DocParams }>(`${P}/docs/:docId/ai/prompt`, async (req) => {
+      const { projectId, docId } = req.params;
+      await requireDoc(req, 'edit');
+      const input = parse(DocumentAiInput, req.body ?? {});
+      if (needsSelection(input.action) && !input.selection.trim()) {
+        throw new ApiError('validation_failed', '先选中要处理的内容');
+      }
+      const row = await getRow(ctx, projectId, docId);
+      const content = await readDocument(ctx, projectId, docId);
+      return {
+        system: aiSystemPrompt(row.kind, input.action),
+        user:
+          input.action === 'latex_fix' && row.kind === 'latex'
+            ? latexFixUserPrompt({
+                title: row.title,
+                selection: input.selection,
+                prompt: input.prompt,
+                document: content.markdown,
+              })
+            : aiUserPrompt({
+                title: row.title,
+                kind: row.kind,
+                action: input.action,
+                selection: input.selection,
+                prompt: input.prompt,
+                context: content.markdown,
+              }),
+        temperature: input.action === 'table' || input.action === 'latex_fix' ? 0.2 : 0.6,
+      };
+    });
+
     app.post<{ Params: DocParams }>(`${P}/docs/:docId/ai`, async (req, reply) => {
       const { projectId, docId } = req.params;
       const access = await requireDoc(req, 'edit');

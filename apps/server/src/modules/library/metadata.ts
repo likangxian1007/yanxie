@@ -1,3 +1,4 @@
+import { arxivSlot } from '../../websearch/arxiv-gate';
 import { arxivIdFromDoi, normalizeArxivId, normalizeDoi, type PaperAuthor } from '@srh/shared';
 import type { PaperBibMeta } from '../../db/schema/library';
 import { FetchError, fetchJson, fetchText } from './net';
@@ -101,9 +102,12 @@ export function parseArxivEntry(xml: string): PaperMeta | null {
 }
 
 export async function arxivMeta(id: string, mailto: string): Promise<PaperMeta | null> {
-  const xml = await fetchText(
-    `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}&max_results=1`,
-    { mailto, timeoutMs: 30_000 },
+  // 和学术检索共用 arXiv 闸门：全进程单连接、每 3 秒最多一次
+  const xml = await arxivSlot(() =>
+    fetchText(
+      `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}&max_results=1`,
+      { mailto, timeoutMs: 30_000 },
+    ),
   );
   return parseArxivEntry(xml);
 }

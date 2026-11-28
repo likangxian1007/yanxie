@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import type {
   ActorRef,
   AnyProjectEvent,
@@ -136,14 +136,56 @@ export class EventBus {
   }
 
   /** 读取某项目 seq > afterSeq 的事件（断线补发、agent 唤醒）。 */
-  async listSince(projectId: string, afterSeq: number, limit = 500): Promise<AnyProjectEvent[]> {
+  async listSince(
+    projectId: string,
+    afterSeq: number,
+    limit = 500,
+    types?: readonly EventType[],
+  ): Promise<AnyProjectEvent[]> {
+    const conds = [eq(events.projectId, projectId), gt(events.seq, afterSeq)];
+    if (types && types.length > 0) conds.push(inArray(events.type, [...types]));
     const rows = await this.db
       .select()
       .from(events)
-      .where(and(eq(events.projectId, projectId), gt(events.seq, afterSeq)))
+      .where(and(...conds))
       .orderBy(asc(events.seq))
       .limit(limit);
     return rows.map(
+      (row) =>
+        ({
+          seq: row.seq,
+          projectId: row.projectId,
+          threadId: row.threadId,
+          type: row.type,
+          payload: row.payload,
+          actor: row.actor,
+          createdAt: row.createdAt.toISOString(),
+        }) as AnyProjectEvent,
+    );
+  }
+
+  /**
+   * 读取 afterSeq < seq < beforeSeq 中最新的 limit 条（动态面板“加载更早”），按 seq 升序返回。
+   * types 非空时只读这些类型。
+   */
+  async listBefore(
+    projectId: string,
+    beforeSeq: number,
+    opts: { afterSeq?: number; types?: readonly EventType[]; limit?: number } = {},
+  ): Promise<AnyProjectEvent[]> {
+    const conds = [
+      eq(events.projectId, projectId),
+      lt(events.seq, beforeSeq),
+      gt(events.seq, opts.afterSeq ?? 0),
+    ];
+    if (opts.types && opts.types.length > 0) conds.push(inArray(events.type, [...opts.types]));
+    const rows = await this.db
+      .select()
+      .from(events)
+      .where(and(...conds))
+      .orderBy(desc(events.seq))
+      .limit(opts.limit ?? 100);
+    return rows.reverse().map(
       (row) =>
         ({
           seq: row.seq,

@@ -1,5 +1,5 @@
 import { Button, Dialog } from '@/components/ui';
-import { SLASH_GROUP_LABEL, type SlashGroup, type SlashItem } from '../slash';
+import { sectionOf, type SlashGroup, type SlashItem } from '../slash';
 import { tr, trServer } from '@/lib/i18n';
 
 export interface SlashHelpDialogProps {
@@ -9,6 +9,17 @@ export interface SlashHelpDialogProps {
 }
 
 const GROUPS: SlashGroup[] = ['builtin', 'skill', 'custom'];
+
+/** 按分组、再按分节（skill 的组内方法 / 分类）排好，保持菜单里的顺序 */
+function sections(items: SlashItem[]): [string, SlashItem[]][] {
+  const out = new Map<string, SlashItem[]>();
+  for (const g of GROUPS)
+    for (const i of items.filter((x) => x.group === g)) {
+      const key = sectionOf(i);
+      out.set(key, [...(out.get(key) ?? []), i]);
+    }
+  return [...out];
+}
 
 /** /help：列出这里能用的全部斜杠指令。 */
 export function SlashHelpDialog({ open, onOpenChange, items }: SlashHelpDialogProps) {
@@ -28,12 +39,10 @@ export function SlashHelpDialog({ open, onOpenChange, items }: SlashHelpDialogPr
       }
     >
       <div className="flex flex-col gap-5">
-        {GROUPS.map((g) => {
-          const list = items.filter((i) => i.group === g);
-          if (list.length === 0) return null;
+        {sections(items).map(([title, list]) => {
           return (
-            <section key={g} aria-label={SLASH_GROUP_LABEL[g]}>
-              <h3 className="mb-1.5 text-caption text-fg-subtle">{SLASH_GROUP_LABEL[g]}</h3>
+            <section key={title} aria-label={title}>
+              <h3 className="mb-1.5 text-caption text-fg-subtle">{title}</h3>
               <dl className="flex flex-col divide-y divide-line rounded-lg border border-line">
                 {list.map((i) => (
                   <div

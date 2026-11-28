@@ -1,5 +1,5 @@
 /**
- * 协作模块（documents、boards、todos、experiments、reviews、reports）共用的小工具。
+ * 协作模块（documents、reports 等）共用的小工具。
  * 归属：协作功能线程。不是业务模块，不在 modules/index.ts 登记。
  */
 import { generateKeyBetween } from 'fractional-indexing';

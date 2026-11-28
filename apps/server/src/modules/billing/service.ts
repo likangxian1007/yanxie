@@ -8,6 +8,7 @@ import {
 } from '@srh/shared';
 import type { AppContext } from '../../context';
 import type { Db } from '../../db/client';
+import type { CreditScope } from '../../db/schema/billing';
 import {
   creditBalances,
   creditLedger,
@@ -47,6 +48,12 @@ export interface LedgerInput {
   /** 默认 personal；team 时变动 projectId 的团队余额（userId 记付款成员） */
   wallet?: CreditWallet;
   turnRef?: string | null;
+  /** 用量行：发起调用的 agent 会话 */
+  sessionId?: string | null;
+  /** 用量行：inputTokens 里命中缓存的部分 */
+  cachedTokens?: number | null;
+  /** 用量行：project / personal（个人会话、个人库） */
+  scope?: CreditScope | null;
 }
 
 /**
@@ -72,6 +79,9 @@ export async function applyLedgerTx(tx: Tx | Db, input: LedgerInput): Promise<bo
       note: input.note ?? null,
       wallet,
       turnRef: input.turnRef ?? null,
+      sessionId: input.sessionId ?? null,
+      cachedTokens: input.cachedTokens ?? null,
+      scope: input.scope ?? null,
     })
     .onConflictDoNothing()
     .returning({ id: creditLedger.id });
@@ -248,6 +258,8 @@ export interface BillingContext {
   scope?: 'personal';
   /** agent 一轮的 turnId，记到用量流水上 */
   turnRef?: string | null;
+  /** 发起调用的 agent 会话，用量页按它归到线程 / 协调者（API.md §2.24.2） */
+  sessionId?: string | null;
 }
 
 /** 付款人：触发者，否则项目创建者 */
@@ -377,6 +389,8 @@ export interface UsageInput {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** inputTokens 里命中上游缓存的部分（按缓存价计） */
+  cachedInputTokens?: number | null;
   /** 上游返回的真实成本（美元），OpenRouter usage.cost */
   costUsd?: number | null;
 }
@@ -401,7 +415,12 @@ export async function chargeUsage(
     const costMicros =
       fromUpstream > 0
         ? fromUpstream
-        : estimateCostMicros(usage.model, usage.inputTokens, usage.outputTokens);
+        : estimateCostMicros(
+            usage.model,
+            usage.inputTokens,
+            usage.outputTokens,
+            usage.cachedInputTokens ?? 0,
+          );
     const credits = creditsFor(costMicros, ctx.config.BILLING_MARKUP, tokens);
     const charge = ctx.config.BILLING_ENABLED && !(await isBillingExempt(ctx, payer)) ? credits : 0;
     // 真扣费时选钱包（resolveWallet 会先补发注册赠送）；不扣费只记个人用量
@@ -418,6 +437,12 @@ export async function chargeUsage(
       note: billing?.note ?? null,
       wallet: choice?.wallet ?? 'personal',
       turnRef: billing?.turnRef ?? null,
+      sessionId: billing?.sessionId ?? null,
+      cachedTokens: Math.max(
+        0,
+        Math.min(usage.cachedInputTokens ?? 0, Math.max(0, usage.inputTokens)),
+      ),
+      scope: billing?.scope === 'personal' ? 'personal' : 'project',
     });
     return charge;
   } catch (err) {

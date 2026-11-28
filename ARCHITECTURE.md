@@ -1,5 +1,9 @@
 # ARCHITECTURE.md · 研协（Scientific Research Harness）
 
+## 协作功能精简（2026-11-19）
+
+文档承载讨论结论、逐段修改与行动项，组会使用同一份可共编的汇报文档。迁移 `0027_streamline_workspace.sql` 清除方案、依据、看板、待办、独立审阅，以及这些对象专属的通知和订阅。课题记忆文件、讨论、组会汇报、文档和文档修改建议归各自模块维护。部署此迁移前应按既有流程备份数据库；回滚这些已删除的数据需要恢复备份。
+
 > 面向科研团队的多人协同 AI Agent 平台：一个项目共用一个**协调者**（coordinator agent），它把需求拆成**线程**交给 agent 并行推进；每人还有**我的工作区**，私有会话可一键**转发给协调者**；导师和师兄直接看协调者里的思路、实验记录和 agent 的改动，在关键节点**审阅 / LGTM**；组会从上下文直接生成**汇报**；文档多人实时同步编辑，配**看板**、**待办**、**实验记录**。
 >
 > 本文是所有后续线程的契约。接口细节见 [API.md](API.md)，界面规范见 [STYLE.md](STYLE.md)，agent 提示词见 [`apps/server/prompts/`](apps/server/prompts/)。
@@ -94,31 +98,32 @@ pnpm db:generate             # 改 schema 后生成迁移
 
 ### 4.1 核心（`db/schema/core.ts`）
 
-| 表                | 关键字段                                            | 说明                                                      |
-| ----------------- | --------------------------------------------------- | --------------------------------------------------------- |
-| `users`           | email(唯一), name, password_hash, avatar_color(0–7) | 头像色对应 STYLE.md 色板                                  |
-| `auth_sessions`   | user_id, token_hash, expires_at                     | Cookie 里放原 token，库里只存 SHA-256                     |
-| `projects`        | name, icon, color, instructions, visibility         | `instructions` = 项目级 agent 指令                        |
-| `project_members` | (project_id, user_id), role                         | 角色见 §9                                                 |
-| `invites`         | token, role, email?, expires_at                     | 邀请链接                                                  |
-| `files`           | project_id, path(项目内唯一), mime, size            | 本体在 `STORAGE_DIR/<projectId>/<path>`，即项目共享文件夹 |
-| `inbox_items`     | user_id, kind, title, href, source_id, done_at      | “待我处理”，按 `INBOX_PRIORITY` 排序                      |
+| 表                | 关键字段                                                        | 说明                                                      |
+| ----------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
+| `users`           | email(唯一), name, password_hash, avatar_color(0–7), avatar_url | 头像色对应 STYLE.md 色板；avatar_url 见 API.md §2.1       |
+| `auth_sessions`   | user_id, token_hash, expires_at                                 | Cookie 里放原 token，库里只存 SHA-256                     |
+| `projects`        | name, icon, color, instructions, visibility                     | `instructions` = 项目级 agent 指令                        |
+| `project_members` | (project_id, user_id), role                                     | 角色见 §9                                                 |
+| `invites`         | token, role, email?, expires_at                                 | 邀请链接                                                  |
+| `files`           | project_id, path(项目内唯一), mime, size                        | 本体在 `STORAGE_DIR/<projectId>/<path>`，即项目共享文件夹 |
+| `inbox_items`     | user_id, kind, title, href, source_id, done_at                  | “待我处理”，按 `INBOX_PRIORITY` 排序                      |
 
 ### 4.2 会话与 agent（`db/schema/agents.ts`）
 
-| 表               | 关键字段                                                                                                                                                                                      | 说明                                                                                          |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `messages`       | project_id, thread_id(null=时间线), author_kind/id/name, kind, body, meta, agent_visible                                                                                                      | 追加型；`agent_visible=false` 为旁聊，agent 永远读不到                                        |
-| `threads`        | kind(project/personal), root_message_id(唯一), title, label, owner_user_id, status_bucket, status_text, resolved, forwarded_at                                                                | 根消息唯一约束保证“同一条消息只开一个线程”（幂等）                                            |
-| `agent_sessions` | role(coordinator/thread/personal), thread_id(唯一), status, activity, working_for_user_id, last_event_seq, context_summary, token_usage, locked_by/locked_until, model, effort, profile, goal | 一个项目一个 coordinator 会话；一个线程最多一个 agent 会话；model/effort/profile/goal 见 §7.6 |
-| `agent_steps`    | session_id, turn_id, index, kind(thinking/text/tool_call/tool_result/note), content, data                                                                                                     | agent 的完整思路与工具调用，供导师审阅；给人看全量，给 agent 的上下文另行截断                 |
-| `decisions`      | message_id, question, options[2–4], recommended, state, chosen, chosen_by                                                                                                                     | 决策卡；成员的选择优先于 agent 的记录                                                         |
-| `reactions`      | (message_id, emoji, actor_id)                                                                                                                                                                 | 幂等                                                                                          |
-| `outputs`        | thread_id, message_id, kind(file/link/document/experiment/report), ref, title                                                                                                                 | 消息上的产出卡片，汇总为资料库                                                                |
-| `memory_files`   | (project_id, path) 唯一, description, type, content, version                                                                                                                                  | 项目记忆，乐观并发；`MEMORY.md` 为索引                                                        |
-| `work_claims`    | resource_kind, resource_ref, mode, intent, holder, on_behalf_of_user_id, status, expires_at                                                                                                   | 认领与冲突预警，见 §5.3                                                                       |
-| `routines`       | schedule(cron/every/at), prompt, target_thread_id, enabled                                                                                                                                    | 定时唤醒                                                                                      |
-| `events`         | seq(bigserial), project_id, thread_id, type, payload, actor                                                                                                                                   | **所有写操作的唯一出口**，见 §5.1                                                             |
+| 表                | 关键字段                                                                                                                                                                                      | 说明                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `messages`        | project_id, thread_id(null=时间线), author_kind/id/name, kind, body, meta, agent_visible                                                                                                      | 追加型；`agent_visible=false` 为旁聊，agent 永远读不到                                        |
+| `threads`         | kind(project/personal), root_message_id(唯一), title, label, owner_user_id, status_bucket, status_text, resolved, forwarded_at                                                                | 根消息唯一约束保证“同一条消息只开一个线程”（幂等）                                            |
+| `agent_sessions`  | role(coordinator/thread/personal), thread_id(唯一), status, activity, working_for_user_id, last_event_seq, context_summary, token_usage, locked_by/locked_until, model, effort, profile, goal | 一个项目一个 coordinator 会话；一个线程最多一个 agent 会话；model/effort/profile/goal 见 §7.6 |
+| `agent_steps`     | session_id, turn_id, index, kind(thinking/text/tool_call/tool_result/note), content, data                                                                                                     | agent 的完整思路与工具调用，供导师审阅；给人看全量，给 agent 的上下文另行截断                 |
+| `agent_subagents` | session_id, turn_id, name, description, prompt, status, result, error, tool_calls, current, log                                                                                               | 主 agent 派出的子 agent：给人看的精简进度与交回的结论（见 §7.6.1）                            |
+| `decisions`       | message_id, question, options[2–4], recommended, state, chosen, chosen_by                                                                                                                     | 决策卡；成员的选择优先于 agent 的记录                                                         |
+| `reactions`       | (message_id, emoji, actor_id)                                                                                                                                                                 | 幂等                                                                                          |
+| `outputs`         | thread_id, message_id, kind(file/link/document/experiment/report), ref, title                                                                                                                 | 消息上的产出卡片，汇总为资料库                                                                |
+| `memory_files`    | (project_id, path) 唯一, description, type, content, version                                                                                                                                  | 项目记忆，乐观并发；`MEMORY.md` 为索引                                                        |
+| `work_claims`     | resource_kind, resource_ref, mode, intent, holder, on_behalf_of_user_id, status, expires_at                                                                                                   | 认领与冲突预警，见 §5.3                                                                       |
+| `routines`        | schedule(cron/every/at), prompt, target_thread_id, enabled                                                                                                                                    | 定时唤醒                                                                                      |
+| `events`          | seq(bigserial), project_id, thread_id, type, payload, actor                                                                                                                                   | **所有写操作的唯一出口**，见 §5.1                                                             |
 
 harness 表（`db/schema/harness.ts`，迁移 `0006_harness_capabilities`）：`llm_providers`（项目级 OpenAI 兼容服务：base_url、api_key、thinking_format、models[]）、`mcp_servers`（scope project/personal、transport stdio/http/sse、command/args/env 或 url/headers、enabled、disabled_tools、roles）、`skills`（slug、description、body、attachments、user/model_invocable）、`slash_commands`（自定义指令模板，`$ARGUMENTS`）、`agent_profiles`（科研 profile：prompt、常用 skill、建议强度、开场示例）。密钥类字段（api_key、env、headers）只写不读，接口只返回键名。
 
@@ -284,13 +289,42 @@ harness 表（`db/schema/harness.ts`，迁移 `0006_harness_capabilities`）：`
 
 **MCP**（`agents/mcp/manager.ts`，官方 `@modelcontextprotocol/sdk` 客户端）。服务器按配置哈希缓存连接，连接 20 秒、调用 60 秒超时，空闲 10 分钟断开，`stop` 时全部关闭。工具名对模型暴露为 `mcp__<服务器>__<工具>`（超过 64 字符时截断加哈希），入参直接用服务器给的 JSON Schema。可见范围：项目级服务器按 `roles` 给协调者 / 线程 / 个人会话；个人级服务器只出现在主人自己的个人会话里。stdio 会在服务器上起进程，默认关闭（`MCP_ALLOW_STDIO=true` 打开），且只有负责人 / 导师能加。某个服务器本轮连不上时，其余工具照常可用，system 段里写明哪台不可用。MCP 返回 `isError` 时作为工具错误交还模型，不中断 turn。
 
-**Skill**。内置 14 个科研 skill（`modules/harness/skills.seed.json`）+ 项目级 + 个人级，同 slug 时个人 > 项目 > 内置（内置只读，用同 slug 新建即覆盖）。可由模型调用的 skill 只把 `slug：描述` 列进 system 的 `<skills>` 目录，正文按需经 `load_skill` 取回，格式 `<skill_content><skill_resources/><skill_instructions/></skill_content>`；附件经 `read_skill_file` 读。支持导入带 frontmatter 的 `SKILL.md`（`name`、`description`、`disable-model-invocation`、`user-invocable`）。
+**Skill**。内置科研 skill 库（两百余个，源文件 `apps/server/skill-library/<分类>/<slug>.md`，`pnpm --filter @srh/server skills:build` 生成 `modules/harness/skill-library.generated.json`；每个带分类、学科、阶段、版本和可套用的使用案例）+ 项目级 + 个人级，同 slug 时个人 > 项目 > 内置（内置只读，「存为组内方法」= 复制成项目级同 slug skill，可编辑，改内容版本 +1，记来源版本）。system 的 `<skills>` 目录只逐条列 profile 默认 skill 和组内方法，其余内置库只给分类索引，agent 用 `find_skill` 按关键词搜、`load_skill` 取正文；审阅核对类内置 skill 只能由成员点名。每次成员点名（按消息去重）和 `load_skill`（按 turn 去重）记一条 `skill_usages`，界面显示「本课题用过 N 次」。正文按需经 `load_skill` 取回，格式 `<skill_content><skill_resources/><skill_instructions/></skill_content>`；附件经 `read_skill_file` 读。支持导入带 frontmatter 的 `SKILL.md`（`name`、`description`、`disable-model-invocation`、`user-invocable`）。
 
 **斜杠指令**。三类：`client`（前端直接处理：/model、/effort、/profile、/forward、/stop、/help）、`session`（`POST P/commands/run`：/clear 把 `summary_through_turn_id` 推到最新 turn 并清空摘要，消息保留；/compact 立即压缩；/goal clear）、`prompt`（作为普通消息发出，由唤醒信封展开）。成员消息以 `/name` 开头时，`renderWake` 在该消息后追加 `<command-expansion>`：/goal 写入会话目标；/plan 要求只出计划不执行；/<skill> 或 /skill <slug> 内联 skill 正文；自定义指令按模板替换 `$ARGUMENTS`。只展开直接发给本会话（`trust=principal`）的成员消息。
 
 **持续目标**（/goal）。目标写进 `agent_sessions.goal` 并进 system 的 `<goal>` 段；agent 达成后调用 `update_goal(complete)`，受阻时 `update_goal(blocked)`。turn 正常结束而目标未完成、本轮也没调用 `update_goal` 时，自动再推进一轮，同一目标最多 3 轮。
 
 **Profile**。11 个内置科研 profile（`profiles.seed.json`：文献调研、论文精读、想法打磨、实验设计、数据分析、论文写作、rebuttal、组会准备、代码复现、内审等），可按项目或个人新建 / 覆盖。会话选了 profile 时，其 prompt 以 `<profile>` 段追加在稳定前缀之后（不破坏前缀缓存），常用 skill 在 `<skills>` 目录中排在前面。调研依据见 `docs/research-ai-landscape.md`。
+
+### 7.6.1 子 agent（`agents/runtime/subagents.ts`，2026-11-25 新增）
+
+对标 DSH 的 subagent。主 agent（协调者、项目线程、个人会话）用 `spawn_subagent {name?, description, prompt}` 把独立、聚焦的小任务交给后台子 agent，立即返回；`list_subagents`、`stop_subagent` 查状态和停下。
+
+- 运行器：每个子 agent 是进程内的一个后台 Promise + AbortController，用自己的上下文（专用 system prompt + 任务）跑精简的工具循环，最多 16 步（倒数第 3 步提醒收尾，最后一步不给工具，强制出结论）。同一会话同时最多 4 个，全平台 12 个。
+- 工具：白名单（检索、阅读、项目资料只读、`write_file` 只能新建）与主 agent 角色可用工具取交集，外加 load_skill / read_skill_file 和会话的 MCP 工具；没有对外发言、认领、待办、记忆、目标和再派子 agent（只有一层）。以主 agent 的 ToolContext 调用，权限不超过主 agent；常驻规则同样拦截。
+- 结论交回：结束（done / failed / stopped）时写 `agent_subagents` 并给主 agent 一条 `reason=subagent` 的唤醒（`<subagent-finished>`，结论超过 8000 字截断，全文用 list_subagents 取）；主 agent 正在跑时在下一次调用模型前插进当前这一轮。成员停下主 agent 时子 agent 一起停，这条唤醒 `wakes=false`（只作说明，不把主 agent 叫醒）。重启时还标着 running 的子 agent 标为失败并唤醒主 agent。
+- 表 `agent_subagents`（迁移 0034）：主会话、派出轮次 turn_id、name、description、prompt、status、result、error、tool_calls、rounds、current、log（精简步骤，最多 60 条）、token_usage、model。进度每 0.8 秒最多落库并推一次 `agent.subagent` 事件。
+- 计费：子 agent 的模型调用用主 agent 这一轮的计费上下文（note `agent-subagent`，turnRef = 派出它的那一轮），模型和强度跟随主会话。
+- 接口：`GET P/agents/:sessionId/subagents`、`POST P/agents/:sessionId/subagents/:subagentId/stop`。界面：工作卡片旁「N 个子 agent 在后台工作」与关系图。
+
+### 7.7 混合 AI：本机模型 + 云端（`agents/llm/hybrid.ts`，2026-11-07 新增）
+
+本机端是任意 OpenAI 兼容端点（默认 OpenVINO Model Server 跑 Qwen3-4B-int4，Intel Arc 核显约 22–25 tokens/s；Ollama、LM Studio 同样可用）。`LOCAL_LLM_BASE_URL` 与 `LOCAL_LLM_MODEL` 都配置时启用，否则所有调用照旧走云端。
+
+- **按任务分流**。任务分为 `doc-rewrite / doc-translate / doc-summary / doc-generate / compact / report / redact`，每类有默认规则（local / cloud / auto），可用 `HYBRID_ROUTES` 覆盖。auto：本机在线且输入不超过 `LOCAL_LLM_MAX_INPUT_CHARS` 时走本机，否则走云端。文档内嵌 AI（`collab-common/llm.ts`）、上下文压缩（`runtime/turn.ts`）、组会汇报都经过这一层。
+- **自动回退**。本机探活结果缓存 30 秒；本机调用超时、报错或返回空内容时标记为 down，本次请求改走云端，用户无感知。
+- **隐私护栏**。发往云端前，先用规则（数值、邮箱、电话、样本编号）加本机模型（人名、机构）把敏感片段换成 `〔数值1〕`、`〔人名1〕` 这类占位符；云端输出流式返回时在本地还原。对照表只在内存里，不落盘、不出本机。`privacy: 'local_only'`（文档 AI 的「仅本地」开关）要求只用本机模型，本机不可用时直接报错，不回退云端。
+- **可观测**。每次调用记录任务、去向、是否回退、脱敏数、耗时、tokens/s；`GET /api/hybrid/status` 汇总给看板页 `/hybrid`。文档 AI 的响应头 `x-srh-ai-route / x-srh-ai-fallback / x-srh-ai-redacted` 告诉前端这次走了哪边。本机调用不计费。
+
+### 7.8 整篇 PDF 保版式翻译（`modules/pdf-translate`，2026-11-07 新增）
+
+整篇论文译成中文且保留原版式（公式、图表、排版不变），输出「仅译文」和「双语对照」两份 PDF。翻译引擎是 PDFMathTranslate-next（`pdf2zh-next`，**AGPL-3.0**），因此只作为独立进程运行：`tools/pdf-translate/` 是一个小的 FastAPI 服务（`POST /jobs` 上传 PDF + 选项，`GET /jobs/:id` 进度，`GET /jobs/:id/mono|dual` 取结果），研协服务端只通过 HTTP 调它，不引入、不链接它的代码。`PDF_TRANSLATE_URL` 为空时功能整个关闭（路由 404，前端不显示按钮）。
+
+- **分流与回退**。走混合 AI 的 `decide()`，任务 `pdf-translate`（默认 auto）：本机模型在线就把本机 OpenAI 兼容端点交给翻译服务（Qwen3 自动加 `/no_think`）；本机中途失败且不是「仅本地」，整篇改由云端模型重做，任务标记 `fallback`。「仅本地」时本机不可用直接失败，内容不发往云端。整篇 PDF 不做占位符脱敏（版式翻译需要原文），所以对隐私敏感的论文应使用「仅本地」。
+- **缓存**。键 = PDF 的 sha256 + 页码范围 + 输出模式，结果存 `STORAGE_DIR/.pdf-translate/<key>/`，同一份 PDF 不重复翻译；每篇论文最近一次任务的键也落盘，服务重启后已完成的译文仍可取到。进行中的任务只在内存。
+- **权限**。查看进度、下载译文需要论文的查看权限；发起翻译与问答、划词翻译一致，项目访客不能发起（消耗模型额度）。
+- 每次翻译在混合 AI 看板记一次调用（去向、是否回退、耗时）。
 
 ## 8. 核心流程
 
@@ -335,11 +369,11 @@ Compose 里另有 `searxng`（自托管元搜索，只在 Compose 内网给 app 
 
 agent 的三个联网工具定义在 `agents/tools/web.ts`，实现放在 `src/websearch/`，只在 `AGENT_WEB=true`（旧名 `AGENT_FETCH_URL=true` 等同）时出现在工具列表里。代码默认关；Compose 部署默认开。
 
-| 工具           | 做什么                                                                                                                       | 后端                                                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web_search`   | 通用网页搜索，可按 `time_range`、`language`、`category`（general/news/science/it）过滤，一次可传最多 5 个检索式              | 自托管 SearXNG 的 JSON 接口（`SEARXNG_URL`）；SearXNG 不可用或无结果时退回 DuckDuckGo HTML 版（`WEB_SEARCH_FALLBACK`）                                    |
-| `paper_search` | 学术检索，并发查四个源，按 DOI / arXiv 号 / 归一化标题去重合并，倒数排名融合排序，可按年份过滤、按相关度 / 引用数 / 时间排序 | OpenAlex、Semantic Scholar、Crossref、arXiv（`RESEARCH_CONTACT_EMAIL` 进 polite pool；`SEMANTIC_SCHOLAR_API_KEY` 可选）                                   |
-| `fetch_url`    | 抓取公网网页或 PDF，抽正文；超长内容用 `start_char` / `next_start_char` 分段续读                                             | 网页：Mozilla Readability + linkedom，转成保留标题层级、列表、表格的 Markdown 风格文本，认不出正文时退回整页文本；PDF：unpdf（pdf.js），逐页标「第 N 页」 |
+| 工具           | 做什么                                                                                                                                                                                                                                      | 后端                                                                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web_search`   | 通用网页搜索，可按 `time_range`、`language`、`category`（general/news/science/it）过滤，一次可传最多 5 个检索式                                                                                                                             | 自托管 SearXNG 的 JSON 接口（`SEARXNG_URL`）；SearXNG 不可用或无结果时退回 DuckDuckGo HTML 版（`WEB_SEARCH_FALLBACK`）                                          |
+| `paper_search` | 学术检索，1–5 个检索式并发查四个源，按 DOI / arXiv 号 / 归一化标题去重合并，倒数排名融合排序，可按年份过滤、按相关度 / 引用数 / 时间排序；返回精简字段、漏斗计数与 cite 写法，线程里发检索漏斗卡（`message.kind = widget`，见 API.md §2.8） | OpenAlex、Crossref、arXiv（全进程 3 秒一次）、Europe PMC（`RESEARCH_CONTACT_EMAIL` 进 polite pool，默认 ops@thinkloft.io；Semantic Scholar 许可限非商业，不接） |
+| `fetch_url`    | 抓取公网网页或 PDF，抽正文；超长内容用 `start_char` / `next_start_char` 分段续读                                                                                                                                                            | 网页：Mozilla Readability + linkedom，转成保留标题层级、列表、表格的 Markdown 风格文本，认不出正文时退回整页文本；PDF：unpdf（pdf.js），逐页标「第 N 页」       |
 
 模块：
 
@@ -620,3 +654,37 @@ L03/L06/L08 笔记部分/L12 使用现有 Yjs、Hocuspocus 和 IndexedDB 能力�
 项目内个人论文的笔记、批注和问答继承论文分享权限，撤销分享或改变空间会断开对应子文档的既有及鉴权中连接。团队持久问答只检索团队资料；私人项目论文持久问答可使用团队资料和当前私人论文。账号个人记录不进入项目事件流。上游私人 PDF 用 `private:<hash>` 作为阅读定位的稳定标识，文件读取仍通过论文授权接口。
 
 新增文献路由在接入操作目录逐条标记为 `interactive`，当前只接受网页登录会话，不因令牌具备项目写权限就开放个人数据或发布操作。PDF 导入上限跟随上游为 100 MB。
+
+## 小课题组的材料交接
+
+成员可以直接把材料发进课题或个人会话。个人附件引用经过课题、所有者双重校验。将个人选段和附件分享给团队时，课题消息只持有勾选文件的独立副本。对外发出的消息定位链接可回到该次分享。
+
+分析线程以原问题为锚点。服务端根据运行、显式决策、正式审阅和完成动作计算状态。每条交付保留当时的输出引用，原问题展示最近两次，线程保留完整记录。组会草稿从所选消息摘录、固定文档版本和文件副本取材，保存一份共编文档，后续编辑、导出和跟进使用这份稿件。
+
+真人试用按实际参与课题和账号取样。直接建卡与改卡事件分别为 `card.created` 和 `card.updated`，网页会话写入带 `payload.actionSource = member_session`，令牌写入为 `api_token`。后台操作及历史无标记事件单列。引用需有成员发出的消息及目标卡片引用，再次使用需在另一天发生主动操作。访问量、页面预取和自动建板不参与计数。验收项目和脚本账号单独记录，成员会话的写入次数本身不能判断操作动机。
+
+## 模拟出版（2026-11-19）
+
+`publishing` 模块将编辑通信限制在稿件作者之间。稿件保存草稿、冻结版本、名单确认、评审记录与来信，写操作锁定稿件行并校验版本。投稿邀请保存令牌摘要。私有文件按稿件与 SHA-256 存储于 `STORAGE_DIR/publishing`；下载前先验证当前访问范围与版本引用。公开读取仅查询 `publishing_articles` 内经全体作者确认的校样投影。
+
+初筛、独立评审、复评、专项仲裁和邮件投递使用持久化队列，任务携带稿件版本并通过租约认领。三席仅阅读匿名稿、作者提交的材料及与本席有关的上轮意见；角色结果按规则版本和稿件版本保存。模型意见中的原文须在冻结稿件定位，关键引用分别核对正文与摘录。达到重试条件时重跑失败的环节。作者可在私有信箱查看编辑信和投递状态。
+
+网页的 `/press` 是免登录刊会目录，`/publishing` 是私有作者工作区。稿件授权与课题成员身份分别校验。开发验收使用隔离库、可控时钟及合成材料。真实模型校准通过 `apps/server/scripts/eval-publishing.ts` 运行。
+
+稿件流程参考了作者回应、评审更新与终稿的会议规则，扩展摘要则参考历史学年会的提案与海报机制。合著贡献采用十四项 CRediT 角色。各模拟刊会在这些实践上设置自己的栏目、稿件要求和处理时间。[ACL 滚动评审](https://aclrollingreview.org/authors) · [NeurIPS 审稿指南](https://neurips.cc/Conferences/2025/ReviewerGuidelines) · [美国历史学会年会指南](https://www.historians.org/resource/annual-meeting-guidelines/) · [中国社会科学杂志社](https://sscp.cssn.cn/kbw/zgshkx/) · [CRediT](https://credit.niso.org/)
+
+首次正式提交使用数据库事务签发刊会年度稿号。作者中心与公开目录共用稿号，私有稿件与公开作品分别鉴权。刊会首页、目录、征稿和文章阅读可经站内导航或深链接进入。卷期、署名和题录导出取自已发表快照。
+
+## 刊会官网与投稿站
+
+四刊两会的公开目录位于 `/press`，各刊会从 `/submit/:venue` 受理稿件。作者首次上传原稿、确认导入已有文档，或填写实质提案后，刊会才保存可恢复的材料。作者在 `/submit/:venue/intake/:submissionId` 补齐署名和材料、核准副本并正式提交。稿号、回执与跨刊清单从正式提交生效。操作校验、模板、文件用途、匿名形式、会议批次和公开成果都读取版本化刊规。旧稿的规则与公开引用保存在原版本中。
+
+`press-renderer` 通过 Unix socket 接收单份稿件包，在无网络、只读且无数据库凭据的容器内将 Word、PDF、表格、图像或 LaTeX 排成可核页的 PDF。源文件与 PDF 按内容摘要保存在稿件私有目录。服务端把经联系人核准的副本、页段、作者与文件清单冻结在同一版本。校样中的公开附件逐件登记，公共史提案另生成面向读者的议程摘要。
+
+期刊工作方式分别参考了现场测量的单盲 Word 来稿、档案辑录的分件双匿名、实验心理学的注册报告和文学期刊的独立扉页与校样。会议分别采用滚动评审后承诺投稿与按届提案评议。[声学期刊作者指南](https://nvc.sjtu.edu.cn/CN/column/item3.shtml) · [档案期刊投稿须知](https://fhac.com.cn/detail/8646.html) · [Editorial Manager 作者操作](https://www.elsevier.support/publishing/answer/how-do-i-submit-a-manuscript-in-editorial-manager) · [文学期刊在线投稿手册](https://academic.oup.com/res/pages/Submission_Online) · [ACL 两阶段征稿](https://2026.aclweb.org/calls/main_conference_papers/) · [AHA 年会指南](https://www.historians.org/resource/annual-meeting-guidelines/)
+
+## 研究成果卡（`modules/results`，2026-11-25）
+
+`modules/results` 把课题里真实跑出来的结果固定成成果卡（API.md §2.29）。表 `research_results`（`db/schema/results.ts`，迁移 `0037`）存文字、运行信息、方法依据和附件清单；文件字节不进数据库，发布时逐个复制到 `<STORAGE_DIR>/.research-results/<projectId>/<resultId>/<index>`（`writeFile` 带 `wx`，不覆盖），附件清单记 SHA-256，读取时重新校验。快照目录不在项目文件目录里，项目文件接口写不到；删除成果时整目录删除。来源只接受课题共享文件和本课题研究空间产物（`readArtifact` 已校验产物哈希），个人空间文件读不到。
+
+文字修改走 `baseVersion` 乐观锁；`contentHash` 覆盖文字与全部快照哈希，内容变化时清空人工「已核对」。公开用随机 `publicSlug`（8 字节 base64url），免登录接口只返回 `PublicResult`（无成员账号、项目 id、来源、课题内路径），课题归档后公开链接 404。官网精选由平台管理员开关，`GET /public/results` 只返回公开且精选的。免登录与精选开关登记在 `integrations/catalog-results-interactive.ts`，不开放给令牌。agent 工具 `publish_result`（`agents/tools/results.ts`）只给协调者和线程 agent，且必须是成员发起的一轮。版式参考 tsingyuai/scientify（MIT），见 `THIRD_PARTY_NOTICES.md`。

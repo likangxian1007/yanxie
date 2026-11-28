@@ -18,7 +18,6 @@ import { accessOf, TEAM_VIEWER, type Viewer } from '../sharing/access';
 import { loadResource, requireResource } from '../sharing/service';
 import { getDocument } from '../documents/service';
 import { applyEdit, toMarkdown } from '../documents/ydoc';
-import { registerSnapshotProvider } from '../reviews/snapshot';
 import type { ModuleDef } from '../types';
 import { targetInfo } from './content';
 import { testGithub } from './github';
@@ -28,11 +27,9 @@ import {
   listProposals,
   mergeProposal,
   proposalNotice,
-  proposalSnapshot,
   proposeEdit,
   setDecisions,
   shouldPropose,
-  startReviewBridge,
 } from './proposals';
 import {
   createManualVersion,
@@ -54,7 +51,7 @@ import { getSettings, updateSettings } from './settings';
  *   GET    P/proposals?targetKind=&targetId=&status=  改动提案列表
  *   GET    P/proposals/:id                            提案详情（含当前冲突）
  *   PATCH  P/proposals/:id/decisions                  逐条接受 / 拒绝 { decisions: { hunkId: accepted|rejected|pending } }
- *   POST   P/proposals/:id/merge                      合入 { acceptPending, skipConflicts, lgtm }
+ *   POST   P/proposals/:id/merge                      合入 { acceptPending, skipConflicts }
  *   POST   P/proposals/:id/close                      不合入，关闭
  *   GET    P/versioning/settings                      项目版本设置
  *   PATCH  P/versioning/settings                      修改（负责人 / 导师）
@@ -170,8 +167,6 @@ export const versioningModule: ModuleDef = {
   register(app) {
     const ctx = app.ctx;
     startAutoSnapshots(ctx);
-    startReviewBridge(ctx);
-    registerSnapshotProvider('proposal', proposalSnapshot);
 
     // agent 改文档默认走改动提案：包一层 documents 模块注册的写入端口
     const docs = collab('documents');

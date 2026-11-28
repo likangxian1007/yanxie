@@ -46,6 +46,8 @@ export interface HybridCall {
   /** 输出速度 tokens/s */
   tps: number | null;
   ok: boolean;
+  /** 经算力节点中继时的节点名（docs/compute.md）；.env 本机模型与云端为 null / 不存在 */
+  via?: string | null;
 }
 
 export interface HybridTaskStats {

@@ -16,7 +16,9 @@ import {
   type ProviderUpdateInput,
   type Skill,
   type SkillCreateInput,
+  type SkillForkInput,
   type SkillImportInput,
+  type SkillOrigin,
   type SkillUpdateInput,
   type SlashCommand,
   type SlashCommandCreateInput,
@@ -486,6 +488,7 @@ export async function createSkill(
   access: ProjectAccess,
   projectId: string,
   input: SkillCreate,
+  extra?: { origin?: SkillOrigin },
 ): Promise<Skill> {
   assertScopeWrite(access, input.scope);
   const owner = input.scope === 'personal' ? access.user.id : null;
@@ -515,12 +518,55 @@ export async function createSkill(
       enabled: input.enabled,
       userInvocable: input.userInvocable,
       modelInvocable: input.modelInvocable,
+      meta: input.meta ?? {},
+      origin: extra?.origin ?? null,
       updatedBy: access.actor,
     })
     .returning();
   const dto = toSkill(row!);
   await publish(ctx, projectId, row!.scope, 'skill.updated', dto, access.actor);
   return dto;
+}
+
+/** 改了这些字段才算新版本（开关启用、点名方式不算） */
+const VERSIONED_FIELDS = ['name', 'description', 'body', 'attachments', 'meta'] as const;
+
+/**
+ * 复制成组内方法：把内置或别的作用域的 skill（含正文、案例、展示信息）复制成项目 / 个人 skill，
+ * 记下来源与当时的版本，版本号从 1 起。不传 slug 时沿用原 slug（同名覆盖内置）。
+ */
+export async function forkSkill(
+  ctx: AppContext,
+  access: ProjectAccess,
+  projectId: string,
+  source: Skill,
+  input: z.infer<typeof SkillForkInput>,
+): Promise<Skill> {
+  return createSkill(
+    ctx,
+    access,
+    projectId,
+    {
+      scope: input.scope,
+      slug: input.slug ?? source.slug,
+      name: (input.name ?? source.name).slice(0, 60),
+      description: source.description.slice(0, 500),
+      body: source.body,
+      attachments: [],
+      enabled: true,
+      userInvocable: source.userInvocable,
+      modelInvocable: source.modelInvocable,
+      ...(source.meta ? { meta: source.meta } : {}),
+    },
+    {
+      origin: {
+        slug: source.slug,
+        name: source.name,
+        scope: source.scope,
+        version: source.version ?? 1,
+      },
+    },
+  );
 }
 
 export async function updateSkill(
@@ -530,7 +576,7 @@ export async function updateSkill(
   id: string,
   input: SkillUpdate,
 ): Promise<Skill> {
-  await getOwned(
+  const old = await getOwned(
     await ctx.db.db
       .select()
       .from(skills)
@@ -538,9 +584,17 @@ export async function updateSkill(
     access,
     ' skill',
   );
+  const changed = VERSIONED_FIELDS.some(
+    (k) => input[k] !== undefined && JSON.stringify(input[k]) !== JSON.stringify(old[k]),
+  );
   const [row] = await ctx.db.db
     .update(skills)
-    .set({ ...input, updatedBy: access.actor, updatedAt: new Date() })
+    .set({
+      ...input,
+      ...(changed ? { version: old.version + 1 } : {}),
+      updatedBy: access.actor,
+      updatedAt: new Date(),
+    })
     .where(eq(skills.id, id))
     .returning();
   const dto = toSkill(row!);

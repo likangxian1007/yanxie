@@ -21,6 +21,7 @@ import { cn } from '@/lib/cn';
 import { useMessageFeed } from '@/lib/messages';
 import { useMotionPreset } from '@/lib/motion';
 import { useAgentSteps } from '../thread-api';
+import { SubagentsCard } from './SubagentsCard';
 import {
   buildActivity,
   clip,
@@ -35,6 +36,7 @@ import {
   fmtSeconds,
   readOpen,
   stripNote,
+  wakeSummary,
   writeOpen,
   type LiveState,
 } from '../live-activity';
@@ -140,7 +142,7 @@ function ItemRow({ item, ctx }: { item: ActivityItem; ctx: SummaryContext }) {
         s.name === 'wake' ? (
           <>
             <span className="font-medium text-fg">{T.received}</span>
-            <span className="ml-1.5">{clip(stripNote(s.content), 90)}</span>
+            <span className="ml-1.5">{clip(wakeSummary(s.content, s.data), 90)}</span>
           </>
         ) : (
           clip(stripNote(s.content), 120)
@@ -415,15 +417,38 @@ export function AgentLiveActivity({
           })
       : undefined;
 
-  return (
-    <AgentLiveActivityView
-      state={state}
-      now={now}
-      onRetry={onRetry}
-      retrying={resume.isPending}
-      haltedHandled={haltedHandled}
-      credits={turnId ? turnCredits.data?.get(turnId) : undefined}
+  // 子 agent 常在主 agent 空闲后继续跑：不管主 agent 卡片显不显示都要挂在下面
+  const subagents = (
+    <SubagentsCard
+      projectId={projectId}
+      threadId={threadId}
+      agent={agent}
+      writable={writable}
       className={className}
     />
+  );
+
+  // 派发已完成时，原问题上的线程卡已经显示进度与详情入口。
+  if (
+    threadId === null &&
+    !state.live &&
+    !state.error &&
+    state.turnSteps.some((s) => s.kind === 'tool_call' && s.name === 'start_thread')
+  )
+    return subagents;
+
+  return (
+    <>
+      <AgentLiveActivityView
+        state={state}
+        now={now}
+        onRetry={onRetry}
+        retrying={resume.isPending}
+        haltedHandled={haltedHandled}
+        credits={turnId ? turnCredits.data?.get(turnId) : undefined}
+        className={className}
+      />
+      {subagents}
+    </>
   );
 }

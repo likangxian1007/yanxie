@@ -2,6 +2,7 @@ import {
   ConversationAttachmentButton,
   ConversationAttachmentList,
 } from '@/components/chat/ConversationAttachments';
+import { readDiscussionReturn } from './links';
 import { useConversationAttachments } from '@/components/chat/conversation-attachments';
 import { useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -11,9 +12,10 @@ import { Composer } from '@/components/chat/Composer';
 import {
   appendAgentDraft,
   clearSubmittedDraft,
+  restoreFailedDraft,
   useConversationDraft,
 } from '@/components/chat/conversation-drafts';
-import { Button } from '@/components/ui';
+import { Button, toast } from '@/components/ui';
 import { canWrite, useMyRole, useThread } from '@/lib/project';
 import { useMeUser } from '@/lib/session';
 import { useSendMessage } from '@/lib/messages';
@@ -75,6 +77,15 @@ export function TeamDiscussion({ projectId, scope }: { projectId: string; scope:
             size="sm"
             variant="ghost"
             onClick={() => {
+              const origin = readDiscussionReturn(location.state, location.pathname, scope);
+              if (origin) {
+                const { pathname, search, hash } = origin;
+                void navigate(
+                  { pathname, search, hash },
+                  { replace: true, state: { ...location.state, discussionReturn: undefined } },
+                );
+                return;
+              }
               const next = new URLSearchParams(params);
               next.delete('discussion');
               next.set('thread', threadId);
@@ -127,6 +138,8 @@ export function TeamDiscussion({ projectId, scope }: { projectId: string; scope:
             disabled={!writable || send.isPending}
           />
         }
+        hasAttachments={Boolean(attachments.fileIds.length)}
+        onAddFiles={writable ? attachments.add : undefined}
         sendDisabled={attachments.isUploading || attachments.hasErrors}
         channel="team"
         className="shrink-0 p-3"
@@ -137,11 +150,14 @@ export function TeamDiscussion({ projectId, scope }: { projectId: string; scope:
         disabled={!writable || send.isPending}
         onSubmit={(input) => {
           const submitted = draft;
+          // 先清空：输入框里的字直接飞成气泡（lib/send-flight.ts）；失败再放回去
+          clearSubmittedDraft(projectId, threadId, me?.id, 'team', submitted);
           send.mutate(
             { ...input, fileIds: attachments.fileIds },
             {
-              onSuccess: () => {
-                clearSubmittedDraft(projectId, threadId, me?.id, 'team', submitted);
+              onError: (e) => {
+                restoreFailedDraft(projectId, threadId, me?.id, 'team', submitted);
+                toast.error(tr('消息没发出去'), e.message);
               },
             },
           );

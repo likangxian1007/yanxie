@@ -151,6 +151,12 @@ export interface CreateSubscriptionInput {
   eventTypes: NotifyEventType[];
 }
 
+function activeEvents(eventTypes: NotifyEventType[]): NotifyEventType[] {
+  if (eventTypes.includes('review.updated'))
+    throw new ApiError('validation_failed', '请选择当前支持的通知事件');
+  return eventTypes;
+}
+
 export async function createSubscription(
   ctx: AppContext,
   userId: string,
@@ -179,7 +185,7 @@ export async function createSubscription(
       name: input.name,
       url: url.toString(),
       urlHint: maskUrl(url.toString(), input.provider),
-      eventTypes: input.eventTypes,
+      eventTypes: activeEvents(input.eventTypes),
     })
     .returning();
   if (!row) throw new ApiError('internal', '订阅创建失败');
@@ -200,7 +206,7 @@ export async function updateSubscription(
   const row = await getOwn(ctx, userId, id);
   const values: Partial<typeof notifySubscriptions.$inferInsert> = {};
   if (patch.name !== undefined) values.name = patch.name;
-  if (patch.eventTypes !== undefined) values.eventTypes = patch.eventTypes;
+  if (patch.eventTypes !== undefined) values.eventTypes = activeEvents(patch.eventTypes);
   if (patch.url !== undefined) {
     const url = assertAllowedUrl(row.provider, patch.url);
     values.url = url.toString();

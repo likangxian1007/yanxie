@@ -1,8 +1,18 @@
-﻿import { fmt, useLang } from '../i18n';
-import { APP_URL } from '../links';
+import { fmt, useLang } from '../i18n';
+import { APP_URL, DOCS_URL } from '../links';
 
 /** 页脚导航锚点；文案按下标取 t.footer.links */
-const NAV = ['#how', '#features', '#hybrid', '#agents', '#mobile', '#selfhost'];
+const NAV = [
+  '#how',
+  '#features',
+  '#capabilities',
+  '#hybrid',
+  '#agents',
+  '#mobile',
+  '#selfhost',
+  '#pricing',
+  '#faq',
+];
 
 export function Footer() {
   const { t } = useLang();
@@ -23,6 +33,9 @@ export function Footer() {
                 {f.links[i]}
               </a>
             ))}
+            <a href={DOCS_URL} className="footer-link">
+              {t.docs}
+            </a>
             <a href={APP_URL} className="footer-link text-fg">
               {t.openApp}
             </a>

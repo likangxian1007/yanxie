@@ -1,17 +1,20 @@
 import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { createDocument, deleteDocument } from '../documents/service';
+import {
+  createDocument,
+  deleteDocument,
+  getDocument,
+  getDocumentMarkdown,
+} from '../documents/service';
 import {
   ApiError,
   newId,
   ReportCreateInput,
   type ReportRegenerateInput,
-  type ReportTodosInput,
   type ReportUpdateInput,
   type ActorRef,
   type DocumentMeta,
   type Report,
   type ReportStats,
-  type Todo,
 } from '@srh/shared';
 import type { z } from 'zod';
 import type { AppContext } from '../../context';
@@ -25,10 +28,8 @@ import {
 import { parse } from '../../lib/http';
 import { assertVersion, notFound, SYSTEM_ACTOR } from '../collab-common';
 import { completeText, llmAvailable } from '../collab-common/llm';
-import { validateAssignees } from '../boards/assignees';
-import { createTodo } from '../todos/service';
+import { captureMaterials, materialNotes, modelMaterialNotes } from './materials';
 import { collectReportContext } from './context';
-import { extractPlanItems } from './plan';
 import { fillTemplate, loadReportPrompt } from './prompt';
 import { serializeReport, type ReportRow } from './serialize';
 import { defaultReportTitle, isoLocal, parsePeriod, ymd } from './time';
@@ -94,7 +95,13 @@ export async function generateReport(
   let stats: ReportStats | null = row.stats ?? null;
   let patch: Partial<typeof reports.$inferInsert>;
   try {
-    const context = await collectReportContext(ctx, row.projectId, row.periodStart, row.periodEnd);
+    const context = row.stats?.materials?.length
+      ? {
+          text: await modelMaterialNotes(ctx, row.projectId, row.createdBy, row.stats.materials),
+          stats: row.stats,
+          projectName: row.title,
+        }
+      : await collectReportContext(ctx, row.projectId, row.periodStart, row.periodEnd);
     stats = context.stats;
     const periodStart = ymd(row.periodStart);
     const periodEnd = ymd(row.periodEnd);
@@ -134,7 +141,18 @@ export async function generateReport(
     });
     const content = stripFence(raw);
     if (!content) throw new ApiError('llm_unavailable', '大模型没有返回内容，请稍后重新生成');
-    patch = { status: 'draft', content, stats, error: null };
+    const sources = row.stats?.materials;
+    const sourceLinks = sources
+      ?.map(
+        (s, i) => `- [${i + 1}](${s.href}) · ${s.title.replace(/[\r\n]/gu, ' ')} · ${s.revision}`,
+      )
+      .join('\n');
+    patch = {
+      status: 'draft',
+      content: sourceLinks ? `${content}\n\n## 取材出处\n\n${sourceLinks}` : content,
+      stats,
+      error: null,
+    };
   } catch (err) {
     const message =
       err instanceof ApiError ? err.message : '生成失败了，服务器出错。请稍后点“重新生成”再试';
@@ -148,7 +166,11 @@ export async function generateReport(
     .where(and(eq(reports.id, reportId), eq(reports.status, 'generating')))
     .returning();
   if (!updated) return null;
-  return publishUpdated(ctx, updated, SYSTEM_ACTOR);
+  const report = await publishUpdated(ctx, updated, SYSTEM_ACTOR);
+  if (report.stats?.materials?.length && !report.documentId) {
+    return (await saveReportAsDocument(ctx, row.createdBy, row.projectId, reportId)).report;
+  }
+  return report;
 }
 
 // ---------------------------------------------------------------- 增删改查
@@ -171,6 +193,21 @@ export async function listReports(ctx: AppContext, projectId: string): Promise<R
   return rows.map(serializeReport);
 }
 
+async function meetingText(ctx: AppContext, row: ReportRow) {
+  if (!row.documentId || !row.stats?.materials?.length) return row.content;
+  const [shared] = await ctx.db.db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.id, row.documentId),
+        eq(documents.projectId, row.projectId),
+        eq(documents.space, 'team'),
+      ),
+    );
+  return shared ? getDocumentMarkdown(ctx, row.projectId, shared.id) : row.content;
+}
+
 export async function getReport(
   ctx: AppContext,
   projectId: string,
@@ -178,6 +215,7 @@ export async function getReport(
 ): Promise<Report> {
   const row = await loadRow(ctx, projectId, reportId);
   const report = serializeReport(row);
+  if (row.stats?.materials?.length) return { ...report, content: await meetingText(ctx, row) };
   if (row.status === 'generating' || !row.content.trim()) return report;
   return { ...report, outdatedBy: await outdatedSources(ctx, row) };
 }
@@ -293,8 +331,12 @@ export async function createReport(
   actor: ActorRef,
   projectId: string,
   input: z.output<typeof ReportCreateInput>,
+  includeTeamDiscussion = false,
 ): Promise<Report> {
   const { start, end } = parsePeriod(input.periodStart, input.periodEnd);
+  const materials = input.materials?.length
+    ? await captureMaterials(ctx, projectId, actor, input.materials, includeTeamDiscussion)
+    : null;
   const canGenerate = input.generate && llmAvailable(ctx);
   const [row] = await ctx.db.db
     .insert(reports)
@@ -305,7 +347,18 @@ export async function createReport(
       periodStart: start,
       periodEnd: end,
       status: canGenerate ? 'generating' : 'draft',
-      content: '',
+      content: materials ? materialNotes(materials) : '',
+      stats: materials
+        ? {
+            threads: 0,
+            messages: materials.filter((m) => m.kind === 'message').length,
+            experiments: 0,
+            reviews: 0,
+            todos: 0,
+            documents: materials.filter((m) => m.kind === 'document').length,
+            materials,
+          }
+        : null,
       error: input.generate && !canGenerate ? NO_LLM_MESSAGE : null,
       createdBy: actor,
     })
@@ -314,6 +367,7 @@ export async function createReport(
   const report = serializeReport(row);
   await ctx.bus.publish({ projectId, type: 'report.created', payload: report, actor });
   if (canGenerate) startJob(ctx, row.id, input.instructions);
+  else if (materials) return (await saveReportAsDocument(ctx, actor, projectId, row.id)).report;
   return report;
 }
 
@@ -325,6 +379,8 @@ export async function updateReport(
   input: z.output<typeof ReportUpdateInput>,
 ): Promise<Report> {
   const row = await loadRow(ctx, projectId, reportId);
+  if (input.content !== undefined && row.stats?.materials?.length && row.documentId)
+    throw new ApiError('conflict', '请在已有协作稿里继续编辑');
   if (isGenerating(row) && (input.content !== undefined || input.status !== undefined)) {
     throw new ApiError('conflict', GENERATING_MESSAGE);
   }
@@ -380,6 +436,8 @@ export async function regenerateReport(
   input: z.output<typeof ReportRegenerateInput> = { instructions: '' },
 ): Promise<Report> {
   const row = await loadRow(ctx, projectId, reportId);
+  if (row.stats?.materials?.length && row.documentId)
+    throw new ApiError('conflict', '请在已有协作稿里继续编辑');
   if (isGenerating(row)) throw new ApiError('conflict', '正在生成，稍后再试');
 
   const available = llmAvailable(ctx);
@@ -408,7 +466,7 @@ export async function regenerateReport(
   return report;
 }
 
-// ---------------------------------------------------------------- 另存为文档、拆待办
+// ---------------------------------------------------------------- 另存为文档
 
 export async function saveReportAsDocument(
   ctx: AppContext,
@@ -424,9 +482,10 @@ export async function saveReportAsDocument(
       .from(documents)
       .where(and(eq(documents.id, row.documentId), eq(documents.projectId, projectId)));
     if (existing) {
-      throw new ApiError('conflict', '这份汇报已经存为文档了，直接打开那篇文档即可', {
-        documentId: row.documentId,
-      });
+      const document = await getDocument(ctx, projectId, row.documentId);
+      if (document.space === 'personal')
+        throw new ApiError('forbidden', '协作稿已移到个人空间，请向所有者申请访问');
+      return { report: serializeReport(row), document };
     }
   }
   if (!row.content.trim()) {
@@ -452,55 +511,15 @@ export async function saveReportAsDocument(
   if (!updated) {
     // 输了：删掉刚建的重复文档
     await deleteDocument(ctx, actor, projectId, document.id);
-    const [latest] = await ctx.db.db
-      .select({ documentId: reports.documentId })
-      .from(reports)
-      .where(eq(reports.id, reportId));
-    if (!latest) notFound('汇报');
-    throw new ApiError('conflict', '这份汇报已经存为文档了，直接打开那篇文档即可', {
-      documentId: latest.documentId,
-    });
+    const latest = await loadRow(ctx, projectId, reportId);
+    if (!latest.documentId) throw new ApiError('conflict', '汇报关联的协作稿已变化，请重试');
+    const winner = await getDocument(ctx, projectId, latest.documentId);
+    if (winner.space === 'personal')
+      throw new ApiError('forbidden', '协作稿已移到个人空间，请向所有者申请访问');
+    return { report: serializeReport(latest), document: winner };
   }
   const report = await publishUpdated(ctx, updated, actor);
   return { report, document };
-}
-
-export async function createTodosFromReport(
-  ctx: AppContext,
-  actor: ActorRef,
-  projectId: string,
-  reportId: string,
-  input: z.output<typeof ReportTodosInput>,
-): Promise<Todo[]> {
-  await loadRow(ctx, projectId, reportId);
-  // 先校验全部指派对象：有一个不合法就一条都不建，避免拆了一半
-  for (const [i, item] of input.items.entries()) {
-    if (item.assigneeId) {
-      await validateAssignees(ctx.db.db, projectId, [item.assigneeId], `items.${i}.assigneeId`);
-    }
-  }
-  // createTodo 把新待办放在最前：倒序创建，列表里才是汇报里的顺序
-  const created: Todo[] = [];
-  for (const item of [...input.items].reverse()) {
-    created.push(
-      await createTodo(ctx, actor, projectId, {
-        title: item.title,
-        assigneeId: item.assigneeId,
-        source: { kind: 'report', id: reportId },
-      }),
-    );
-  }
-  return created.reverse();
-}
-
-/** 汇报“下期计划”里的条目（前端拆待办时预填）。 */
-export async function reportPlanItems(
-  ctx: AppContext,
-  projectId: string,
-  reportId: string,
-): Promise<string[]> {
-  const row = await loadRow(ctx, projectId, reportId);
-  return extractPlanItems(row.content);
 }
 
 // ---------------------------------------------------------------- agent 端口

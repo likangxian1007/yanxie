@@ -2,30 +2,14 @@ import { useMemo } from 'react';
 import {
   useInfiniteQuery,
   useMutation,
-  useQuery,
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query';
-import type {
-  AgentSession,
-  AgentStep,
-  AgentStopResult,
-  Page,
-  Review,
-  Thread,
-  ReviewVerdict,
-} from '@srh/shared';
-import { api, ApiRequestError } from '@/lib/api';
+import type { AgentSession, AgentStep, AgentStopResult, Page, Thread } from '@srh/shared';
+import { api } from '@/lib/api';
 import { removeThread, upsertThread } from '@/lib/apply-event';
 import { qk } from '@/lib/query-keys';
-import { useProjectEvent } from '@/lib/realtime';
-import { flattenSteps, reviewBelongsToThread, reviewsForThread } from './thread-utils';
-
-/** 线程页自己的查询键（以 ['p', pid, …] 开头，resync 时随项目一起失效）。 */
-export const threadKeys = {
-  reviews: (pid: string, tid: string) =>
-    ['p', pid, 'reviews', { targetKind: 'thread', targetId: tid }] as const,
-};
+import { flattenSteps } from './thread-utils';
 
 // ---------------------------------------------------------------- 线程
 
@@ -54,6 +38,16 @@ export function useUpdateThread(pid: string) {
     onError: (_e, { id }, ctx) => {
       if (ctx?.prev) qc.setQueryData(qk.thread(pid, id), ctx.prev);
     },
+  });
+}
+
+/** 对一个项目线程禁言 / 解除禁言协调者（与 /mute、/unmute 同一个动作）。 */
+export function useCoordinatorMute(pid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, muted }: { id: string; muted: boolean }) =>
+      api.patch<Thread>(`/projects/${pid}/threads/${id}/coordinator-mute`, { muted }),
+    onSuccess: (t) => upsertThread(qc, pid, t),
   });
 }
 
@@ -104,91 +98,4 @@ export function useAgentSteps(pid: string, sid: string | null | undefined) {
   });
   const steps = useMemo(() => flattenSteps(query.data?.pages), [query.data]);
   return { ...query, steps };
-}
-
-// ---------------------------------------------------------------- 审阅
-
-function upsertReview(list: Review[] | undefined, r: Review): Review[] | undefined {
-  if (!list) return list;
-  const i = list.findIndex((x) => x.id === r.id);
-  if (i === -1) return [r, ...list];
-  const next = list.slice();
-  next[i] = r;
-  return next;
-}
-
-/**
- * 属于这个线程的审阅（新→旧）：直接审阅线程的，以及线程 agent 发起、审阅计划或文档的
- *（后者 targetKind 不是 thread，但带 threadId）。列表接口没有 threadId 过滤，取全项目后在前端筛。
- * review.* 事件到达时就地更新。
- */
-export function useThreadReviews(pid: string, tid: string) {
-  const qc = useQueryClient();
-  const key = threadKeys.reviews(pid, tid);
-  useProjectEvent(pid, (event) => {
-    if (event.type !== 'review.created' && event.type !== 'review.updated') return;
-    const r = event.payload;
-    if (!reviewBelongsToThread(r, tid)) return;
-    qc.setQueryData<Review[]>(key, (list) => upsertReview(list, r));
-  });
-  return useQuery({
-    queryKey: key,
-    queryFn: async ({ signal }) => {
-      try {
-        const data = await api.get<Review[] | Page<Review>>(`/projects/${pid}/reviews`, {
-          signal,
-        });
-        return reviewsForThread(data, tid);
-      } catch (e) {
-        // 审阅模块还没部署（路由 404）时当作暂无审阅
-        if (e instanceof ApiRequestError && e.status === 404) return [];
-        throw e;
-      }
-    },
-    enabled: Boolean(pid && tid),
-  });
-}
-
-export interface ReviewCreate {
-  title: string;
-  summary: string;
-  reviewerIds: string[];
-}
-
-export function useCreateReview(pid: string, tid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: ReviewCreate) =>
-      api.post<Review>(`/projects/${pid}/reviews`, {
-        targetKind: 'thread',
-        targetId: tid,
-        threadId: tid,
-        ...input,
-      }),
-    onSuccess: (r) =>
-      qc.setQueryData<Review[]>(threadKeys.reviews(pid, tid), (list) => upsertReview(list, r)),
-  });
-}
-
-export type VerdictValue = Exclude<ReviewVerdict, 'pending'>;
-
-export function useReviewVerdict(pid: string, tid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      reviewId,
-      verdict,
-      comment,
-    }: {
-      reviewId: string;
-      verdict: VerdictValue;
-      comment?: string | undefined;
-    }) =>
-      api.post<Review>(`/projects/${pid}/reviews/${reviewId}/verdict`, {
-        verdict,
-        ...(comment ? { comment } : {}),
-      }),
-    onSuccess: (r) =>
-      qc.setQueryData<Review[]>(threadKeys.reviews(pid, tid), (list) => upsertReview(list, r)),
-  });
 }

@@ -9,7 +9,6 @@ import type {
   ResearchRecord,
   ResearchSnapshot,
   ResearchSource,
-  Review,
 } from '@srh/shared';
 import { writeProjectFile } from '../src/modules/files/service';
 import { collectReportContext } from '../src/modules/reports/context';
@@ -90,7 +89,7 @@ afterAll(async () => {
 
 describe('研究空间公开材料任务验收（不等同真实研究者试用）', () => {
   for (const [method, file, interpretation] of cases) {
-    it(`${method}：无需方法模板完成内容、依据、审阅和导出`, async () => {
+    it(`${method}：无需方法模板完成内容、依据和导出`, async () => {
       const record = await request<ResearchRecord>('POST', `${R}/workspaces`, {
         title: `${method}任务走查`,
       });
@@ -170,25 +169,6 @@ describe('研究空间公开材料任务验收（不等同真实研究者试用�
       await request('POST', `${R}/records/${record.id}/logs`, {
         body: '阅读固定原文，形成解释并明确限制。未执行的计算与实验继续保持计划状态。',
       });
-      const review = await request<Review>('POST', `${P}/reviews`, {
-        targetKind: 'research_record',
-        targetId: record.id,
-        title: `${method}任务审阅`,
-        reviewerIds: ['usr_workspace_reviewer'],
-      });
-      expect(review.snapshot).toContain(interpretation);
-      expect(review.snapshot).toContain(snapshot.id);
-      expect(review.snapshot).toContain(quote);
-      expect(review.snapshot).not.toContain('字段：{}');
-      expect(review.snapshot).not.toContain('方法：');
-      expect(review.snapshot).toContain('研究空间');
-      const verdict = await t.app.inject({
-        method: 'POST',
-        url: `${P}/reviews/${review.id}/verdict`,
-        headers: t.as('usr_workspace_reviewer'),
-        payload: { verdict: 'lgtm' },
-      });
-      expect(verdict.statusCode, verdict.body).toBe(200);
       const exported = await request<{
         workspace: Awaited<ReturnType<typeof captureWorkspaceArchive>>;
       }>('GET', `${R}/records/${record.id}/export?format=json`);
@@ -229,7 +209,7 @@ describe('研究空间公开材料任务验收（不等同真实研究者试用�
     });
   }
 
-  it('混合研究共享固定资料；修改正文不漂移旧审阅；布局不改变内容摘要', async () => {
+  it('混合研究共享固定资料；修改正文保留原有快照；布局不改变内容摘要', async () => {
     const record = await request<ResearchRecord>('POST', `${R}/workspaces`, {
       title: '文本解释与资料考证共同研究',
     });
@@ -252,19 +232,10 @@ describe('研究空间公开材料任务验收（不等同真实研究者试用�
     );
     const moved = await captureWorkspaceArchive(t.app.ctx, PID, record.id);
     expect(moved.contentHash).toBe(before.contentHash);
-    const review = await request<Review>('POST', `${P}/reviews`, {
-      targetKind: 'research_record',
-      targetId: record.id,
-      title: '共同报告审阅',
-      reviewerIds: ['usr_workspace_reviewer'],
-    });
     await request('PATCH', `${R}/records/${record.id}/items/${note.id}`, {
       baseVersion: note.version,
       body: '共同分析新正文：增加反例。',
     });
-    const oldReview = await request<Review>('GET', `${P}/reviews/${review.id}`);
-    expect(oldReview.snapshot).toContain('共同分析旧正文');
-    expect(oldReview.snapshot).not.toContain('共同分析新正文');
     const after = await captureWorkspaceArchive(t.app.ctx, PID, record.id);
     expect(after.contentHash).not.toBe(before.contentHash);
     expect(after.evidence).toContainEqual(expect.objectContaining({ id: sharedSource.id }));

@@ -1,31 +1,69 @@
 import { useId, useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronRight, LayoutList, Rows3, SearchX, Split } from 'lucide-react';
-import { Button, Skeleton } from '@/components/ui';
+import {
+  ChevronDown,
+  ChevronRight,
+  LayoutList,
+  ListChecks,
+  Rows3,
+  Search,
+  SearchX,
+  Sparkles,
+  Split,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { Button, IconButton, Input, Menu, MenuItem, Skeleton, Tabs, toast } from '@/components/ui';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { LabelDot } from '@/lib/label-dot';
+import { useLocalPref } from '@/lib/local-pref';
 import { useMotionPreset } from '@/lib/motion';
+import { useMeUser } from '@/lib/session';
 import {
   filterByLabel,
   flatList,
-  groupByLabel,
+  groupByLabelTree,
+  groupByStatus,
   labelChips,
+  scopeThreads,
+  searchThreads,
+  subLabelName,
+  type LabelTreeGroup,
   type PanelGroup,
   type PanelThread,
+  type StatusGroup,
+  type StatusGroupId,
+  type ThreadScope,
+  waitBreakdown,
 } from '../thread-panel';
 import type { PanelThreadsState } from '../use-panel-threads';
 import { ThreadPanelDetail } from './ThreadPanelDetail';
 import { ThreadPanelRow } from './ThreadPanelRow';
 import { tr } from '@/lib/i18n';
 
-type Mode = 'group' | 'flat';
+type Mode = 'status' | 'group' | 'flat';
 const MODE_KEY = 'srh.threadPanel.mode';
+/** 按状态分组时每组的收起状态 */
+const COLLAPSE_KEY = 'srh.threadPanel.collapsed';
+/** 按标签分组时顶级标签 / 子标签的收起状态，key 是完整标签路径（未分类为 NONE_KEY） */
+const LABEL_COLLAPSE_KEY = 'srh.threadPanel.labelCollapsed';
+const NONE_KEY = '__none';
 
+const MODES: readonly { value: Mode; label: () => string; icon: LucideIcon }[] = [
+  { value: 'status', label: () => tr('按状态'), icon: ListChecks },
+  { value: 'group', label: () => tr('按标签'), icon: Rows3 },
+  { value: 'flat', label: () => tr('列表'), icon: LayoutList },
+];
+
+/** 默认按状态；以前选过按标签 / 列表的保留原来的选择 */
 function readMode(): Mode {
   try {
-    return window.localStorage.getItem(MODE_KEY) === 'flat' ? 'flat' : 'group';
+    const saved = window.localStorage.getItem(MODE_KEY);
+    return saved === 'flat' || saved === 'group' ? saved : 'status';
   } catch {
-    return 'group';
+    return 'status';
   }
 }
 
@@ -49,7 +87,7 @@ export interface ThreadPanelProps {
 }
 
 /**
- * 协作台右栏：所有项目线程的实时面板。按标签筛选 / 分组，一行一个线程；
+ * 协作台右栏：所有项目线程的实时面板。按状态（默认）/ 按标签分组或平铺，可搜索、按标签筛选，一行一个线程；
  * 点一行就在面板里打开它（对话、计划、回复），不离开协作台。
  */
 export function ThreadPanel({
@@ -99,7 +137,18 @@ function ThreadList({
   data: PanelThreadsState;
   onOpen: (id: string) => void;
 }) {
+  const me = useMeUser();
   const [label, setLabel] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<ThreadScope>('all');
+  const [collapsed, setCollapsed] = useLocalPref<Partial<Record<StatusGroupId, boolean>>>(
+    COLLAPSE_KEY,
+    {},
+  );
+  const [labelCollapsed, setLabelCollapsed] = useLocalPref<Record<string, boolean>>(
+    LABEL_COLLAPSE_KEY,
+    {},
+  );
   const [mode, setModeState] = useState<Mode>(readMode);
   const setMode = (m: Mode) => {
     setModeState(m);
@@ -113,82 +162,126 @@ function ThreadList({
   const chips = useMemo(() => labelChips(data.rows), [data.rows]);
   // 筛选的标签已不存在（改名或删了线程）时回到全部
   const activeLabel = label !== null && chips.some((c) => c.label === label) ? label : null;
-  const visible = useMemo(() => filterByLabel(data.rows, activeLabel), [data.rows, activeLabel]);
-  const groups = useMemo(() => groupByLabel(visible), [visible]);
+  const visible = useMemo(
+    () =>
+      searchThreads(
+        scopeThreads(filterByLabel(data.rows, activeLabel), scope, me?.id ?? null),
+        query,
+      ),
+    [data.rows, activeLabel, scope, me?.id, query],
+  );
+  const statusGroups = useMemo(() => groupByStatus(visible), [visible]);
+  const tree = useMemo(() => groupByLabelTree(visible), [visible]);
   const flat = useMemo(() => flatList(visible), [visible]);
   const animated = useMemo(() => animatedIds(flat.active), [flat.active]);
   const activeTotal = data.rows.filter((r) => !r.thread.resolved).length;
+  const filtered = query.trim() !== '' || scope !== 'all' || activeLabel !== null;
 
-  const rowProps = {
+  const rowProps: RowProps = {
     projectId,
     onOpen,
     nameOf: data.nameOf,
     colorOf: data.colorOf,
+    // 按标签分组时组头已经写了标签，行里不重复
+    showLabel: mode !== 'group',
   };
 
+  const breakdown = waitBreakdown(data.rows);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 px-4 pt-4 pb-3">
-        <div className="flex items-center justify-between gap-2 text-small text-fg-muted">
-          <span className="tabular-nums">{tr('{activeTotal} 个进行中', { activeTotal })}</span>
-          {data.waitingOnMe > 0 && (
+      <div className="flex shrink-0 flex-col gap-2.5 px-4 pt-4 pb-3">
+        <p className="text-small text-fg-muted">
+          {data.waitingOnMe > 0 ? (
             <span className="text-warning">
-              {tr('待你处理 {waitingOnMe}', { waitingOnMe: data.waitingOnMe })}
+              {me?.name
+                ? tr('{name}，{n} 个线程在等你', { name: me.name, n: data.waitingOnMe })
+                : tr('{n} 个线程在等你', { n: data.waitingOnMe })}
+              {breakdown && (
+                <span className="text-fg-muted">{tr('：{detail}', { detail: breakdown })}</span>
+              )}
             </span>
+          ) : activeTotal > 0 ? (
+            tr('一切顺利，{n} 个线程在进行', { n: activeTotal })
+          ) : (
+            tr('一切顺利，有事随时叫我')
           )}
-        </div>
+        </p>
+        {data.rows.length > 0 && (
+          <>
+            <Input
+              type="search"
+              size="sm"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={tr('搜索线程，#标签 只看该标签…')}
+              aria-label={tr('搜索线程')}
+              leading={<Search strokeWidth={1.75} aria-hidden />}
+              trailing={
+                query ? (
+                  <IconButton
+                    label={tr('清空搜索')}
+                    size="sm"
+                    className="size-6"
+                    onClick={() => setQuery('')}
+                  >
+                    <X strokeWidth={1.75} aria-hidden />
+                  </IconButton>
+                ) : undefined
+              }
+              className="[&::-webkit-search-cancel-button]:hidden"
+            />
+            <div className="flex min-w-0 items-center gap-2">
+              <Tabs<ThreadScope>
+                variant="segmented"
+                size="sm"
+                aria-label={tr('筛选线程')}
+                layoutId="thread-panel-scope"
+                value={scope}
+                onValueChange={setScope}
+                items={[
+                  { value: 'all', label: tr('全部') },
+                  { value: 'active', label: tr('进行中') },
+                  { value: 'mine', label: tr('我的') },
+                ]}
+              />
+            </div>
+          </>
+        )}
       </div>
 
-      {chips.length > 0 && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 pb-3">
-          <div
-            role="group"
-            aria-label={tr('按标签筛选')}
-            className="flex min-w-0 flex-1 flex-wrap gap-1.5"
-          >
-            <Chip pressed={activeLabel === null} onClick={() => setLabel(null)}>
-              {tr('全部')}
-              <span className="text-fg-subtle tabular-nums">{activeTotal}</span>
-            </Chip>
-            {chips.map((c) => (
-              <Chip
-                key={c.label || '__none'}
-                pressed={activeLabel === c.label}
-                onClick={() => setLabel(activeLabel === c.label ? null : c.label)}
-              >
-                <LabelDot label={c.label} size="sm" />
-                {c.label || tr('未分类')}
-                <span className="text-fg-subtle tabular-nums">{c.count}</span>
-                {c.waitingOnMe > 0 && (
-                  <span
-                    className="size-1.5 rounded-full bg-warning"
-                    aria-label={tr('{waitingOnMe} 个在等你', { waitingOnMe: c.waitingOnMe })}
-                    role="img"
-                  />
-                )}
-              </Chip>
-            ))}
-          </div>
-          <div
-            role="group"
-            aria-label={tr('显示方式')}
-            className="flex shrink-0 rounded-md border border-line p-0.5"
-          >
-            <ModeButton
-              pressed={mode === 'group'}
-              label={tr('按标签分组')}
-              onClick={() => setMode('group')}
-            >
-              <Rows3 size={14} strokeWidth={1.75} aria-hidden />
-            </ModeButton>
-            <ModeButton
-              pressed={mode === 'flat'}
-              label={tr('列表')}
-              onClick={() => setMode('flat')}
-            >
-              <LayoutList size={14} strokeWidth={1.75} aria-hidden />
-            </ModeButton>
-          </div>
+      {data.rows.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-4 pb-3">
+          <ModeMenu mode={mode} onChange={setMode} />
+          {chips.length > 0 && (
+            <>
+              <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
+              <div role="group" aria-label={tr('按标签筛选')} className="contents">
+                <Chip pressed={activeLabel === null} onClick={() => setLabel(null)}>
+                  {tr('全部')}
+                  <span className="text-fg-subtle tabular-nums">{activeTotal}</span>
+                </Chip>
+                {chips.map((c) => (
+                  <Chip
+                    key={c.label || '__none'}
+                    pressed={activeLabel === c.label}
+                    onClick={() => setLabel(activeLabel === c.label ? null : c.label)}
+                  >
+                    <LabelDot label={c.label} size="sm" />
+                    {c.label || tr('未分类')}
+                    <span className="text-fg-subtle tabular-nums">{c.count}</span>
+                    {c.waitingOnMe > 0 && (
+                      <span
+                        className="size-1.5 rounded-full bg-warning"
+                        aria-label={tr('{waitingOnMe} 个在等你', { waitingOnMe: c.waitingOnMe })}
+                        role="img"
+                      />
+                    )}
+                  </Chip>
+                ))}
+              </div>
+            </>
+          )}
+          <TidyButton projectId={projectId} />
         </div>
       )}
 
@@ -216,16 +309,36 @@ function ThreadList({
         ) : visible.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-10 text-center text-small text-fg-muted">
             <SearchX size={20} strokeWidth={1.75} aria-hidden className="text-fg-subtle" />
-            {tr('这个标签下没有线程')}
+            {filtered && query.trim()
+              ? tr('没有匹配的线程')
+              : activeLabel !== null
+                ? tr('这个标签下没有线程')
+                : tr('没有符合筛选的线程')}
           </div>
-        ) : mode === 'group' ? (
-          <div className="flex flex-col gap-3">
-            {groups.map((g) => (
-              <GroupCard
-                key={g.label || '__none'}
+        ) : mode === 'status' ? (
+          <div className="flex flex-col gap-1">
+            {statusGroups.map((g) => (
+              <StatusGroupSection
+                key={g.id}
                 group={g}
                 animated={animated}
                 rowProps={rowProps}
+                hideEmpty={filtered}
+                collapsed={collapsed}
+                onToggle={(id, v) => setCollapsed({ ...collapsed, [id]: v })}
+              />
+            ))}
+          </div>
+        ) : mode === 'group' ? (
+          <div className="flex flex-col gap-3">
+            {tree.map((g) => (
+              <LabelTreeSection
+                key={g.label || NONE_KEY}
+                group={g}
+                animated={animated}
+                rowProps={rowProps}
+                collapsed={labelCollapsed}
+                onToggle={(key, v) => setLabelCollapsed({ ...labelCollapsed, [key]: v })}
               />
             ))}
           </div>
@@ -249,53 +362,286 @@ function ThreadList({
   );
 }
 
-type RowProps = Omit<Parameters<typeof ThreadPanelRow>[0], 'row' | 'animateDot'>;
+const STATUS_GROUP_TITLE: Record<StatusGroupId, () => string> = {
+  attention: () => tr('等你处理'),
+  active: () => tr('进行中'),
+  idle: () => tr('空闲'),
+  resolved: () => tr('已解决'),
+};
+const STATUS_GROUP_EMPTY: Record<StatusGroupId, () => string> = {
+  attention: () => tr('决策、审阅和停下的线程会出现在这里。'),
+  active: () => tr('目前没有正在进行的线程。'),
+  idle: () => tr('没有空闲的线程。'),
+  resolved: () => tr('还没有已解决的线程。'),
+};
 
-function GroupCard({
+/** 按状态的一组：可以收起，收起状态记在本机；已解决默认收起 */
+function StatusGroupSection({
   group,
   animated,
   rowProps,
+  hideEmpty,
+  collapsed,
+  onToggle,
 }: {
-  group: PanelGroup;
+  group: StatusGroup;
+  animated: Set<string>;
+  rowProps: RowProps;
+  hideEmpty: boolean;
+  collapsed: Partial<Record<StatusGroupId, boolean>>;
+  onToggle: (id: StatusGroupId, collapsed: boolean) => void;
+}) {
+  const isCollapsed = collapsed[group.id] ?? group.id === 'resolved';
+  const listId = useId();
+  const { variants } = useMotionPreset();
+  if (hideEmpty && group.rows.length === 0) return null;
+  return (
+    <section aria-label={STATUS_GROUP_TITLE[group.id]()}>
+      <h3>
+        <button
+          type="button"
+          aria-expanded={!isCollapsed}
+          aria-controls={listId}
+          onClick={() => onToggle(group.id, !isCollapsed)}
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-small font-semibold text-fg hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11"
+        >
+          <ChevronRight
+            size={14}
+            strokeWidth={1.75}
+            aria-hidden
+            className={cn(
+              'shrink-0 text-fg-subtle transition-transform duration-(--dur-fast)',
+              !isCollapsed && 'rotate-90',
+            )}
+          />
+          <span className={cn(group.id === 'attention' && group.rows.length > 0 && 'text-warning')}>
+            {STATUS_GROUP_TITLE[group.id]()}
+          </span>
+          <span className="text-caption font-normal text-fg-subtle tabular-nums">
+            {group.rows.length}
+          </span>
+        </button>
+      </h3>
+      <AnimatePresence initial={false}>
+        {!isCollapsed && (
+          <motion.div
+            id={listId}
+            variants={variants.fadeIn}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="pb-2"
+          >
+            {group.rows.length === 0 ? (
+              <p className="px-7 pb-1 text-caption text-fg-subtle">
+                {STATUS_GROUP_EMPTY[group.id]()}
+              </p>
+            ) : (
+              <ul aria-label={STATUS_GROUP_TITLE[group.id]()} className="flex flex-col">
+                {group.rows.map((r) => (
+                  <ThreadPanelRow
+                    key={r.thread.id}
+                    row={r}
+                    animateDot={animated.has(r.thread.id)}
+                    {...rowProps}
+                  />
+                ))}
+              </ul>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+type RowProps = Omit<Parameters<typeof ThreadPanelRow>[0], 'row' | 'animateDot'>;
+
+/** 收起 / 展开的小三角 */
+function Caret({ open }: { open: boolean }) {
+  return (
+    <ChevronRight
+      size={14}
+      strokeWidth={1.75}
+      aria-hidden
+      className={cn(
+        'shrink-0 text-fg-subtle transition-transform duration-(--dur-fast)',
+        open && 'rotate-90',
+      )}
+    />
+  );
+}
+
+/** 一组线程行（未解决的）；空时不渲染 */
+function Rows({
+  rows,
+  label,
+  animated,
+  rowProps,
+}: {
+  rows: PanelThread[];
+  label: string;
   animated: Set<string>;
   rowProps: RowProps;
 }) {
-  const headingId = useId();
+  if (rows.length === 0) return null;
   return (
-    <section aria-labelledby={headingId} className={cn('border-b border-line bg-surface')}>
-      <header className="flex items-center gap-2 px-3.5 pt-2.5 pb-1">
-        <LabelDot label={group.label} />
-        <h3 id={headingId} className="min-w-0 truncate text-small font-semibold text-fg">
-          {group.label || tr('未分类')}
-        </h3>
-        <span className="text-caption font-normal text-fg-subtle tabular-nums">
-          {group.active.length}
-        </span>
-        <span className="ml-auto flex items-center gap-2 text-caption font-normal text-fg-subtle tabular-nums">
-          {group.tally.map((t) => (
-            <span key={t.kind}>
-              {t.count} {t.label}
-            </span>
-          ))}
-        </span>
-      </header>
-      {group.active.length > 0 && (
-        <ul
-          aria-label={tr('{value}的线程', { value: group.label || tr('未分类') })}
-          className="flex flex-col px-1 pb-1"
+    <ul aria-label={label} className="flex flex-col">
+      {rows.map((r) => (
+        <ThreadPanelRow
+          key={r.thread.id}
+          row={r}
+          animateDot={animated.has(r.thread.id)}
+          {...rowProps}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 按标签的一个顶级标签：组头可收起（记在本机），组内先放直接打在顶级上的线程，
+ * 再按子标签分二级小标题（缩进、可收起）；已解决的在最后单独收起。
+ */
+function LabelTreeSection({
+  group,
+  animated,
+  rowProps,
+  collapsed,
+  onToggle,
+}: {
+  group: LabelTreeGroup;
+  animated: Set<string>;
+  rowProps: RowProps;
+  collapsed: Record<string, boolean>;
+  onToggle: (key: string, collapsed: boolean) => void;
+}) {
+  const key = group.label || NONE_KEY;
+  const isCollapsed = collapsed[key] ?? false;
+  const name = group.label || tr('未分类');
+  const listId = useId();
+  const { variants } = useMotionPreset();
+  return (
+    <section
+      aria-label={name}
+      className="@container/label-tree border-b border-line bg-surface pb-1"
+    >
+      <h3>
+        <button
+          type="button"
+          aria-expanded={!isCollapsed}
+          aria-controls={listId}
+          onClick={() => onToggle(key, !isCollapsed)}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11"
         >
-          {group.active.map((r) => (
-            <ThreadPanelRow
-              key={r.thread.id}
-              row={r}
-              animateDot={animated.has(r.thread.id)}
-              {...rowProps}
+          <Caret open={!isCollapsed} />
+          <LabelDot label={group.label} />
+          <span className="min-w-0 truncate text-small font-semibold text-fg">{name}</span>
+          <span className="shrink-0 text-caption font-normal text-fg-subtle tabular-nums">
+            {group.active.length}
+          </span>
+          <span className="ml-auto flex min-w-0 items-center gap-2 overflow-hidden text-caption font-normal whitespace-nowrap text-fg-subtle tabular-nums @max-2xs/label-tree:hidden">
+            {group.tally.map((t) => (
+              <span key={t.kind}>
+                {t.count} {t.label}
+              </span>
+            ))}
+          </span>
+        </button>
+      </h3>
+      <AnimatePresence initial={false}>
+        {!isCollapsed && (
+          <motion.div
+            id={listId}
+            variants={variants.fadeIn}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="flex flex-col px-1"
+          >
+            <Rows
+              rows={group.direct.active}
+              label={tr('{value}的线程', { value: name })}
+              animated={animated}
+              rowProps={rowProps}
             />
-          ))}
-        </ul>
-      )}
-      <ResolvedRows rows={group.resolved} rowProps={rowProps} />
+            {group.children.map((child) => (
+              <SubLabelSection
+                key={child.label}
+                group={child}
+                root={group.label}
+                animated={animated}
+                rowProps={rowProps}
+                collapsed={collapsed[child.label] ?? false}
+                onToggle={(v) => onToggle(child.label, v)}
+              />
+            ))}
+            <ResolvedRows rows={group.direct.resolved} rowProps={rowProps} />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
+  );
+}
+
+/** 顶级标签下的一个子标签：缩进的二级小标题，可收起 */
+function SubLabelSection({
+  group,
+  root,
+  animated,
+  rowProps,
+  collapsed,
+  onToggle,
+}: {
+  group: PanelGroup;
+  root: string;
+  animated: Set<string>;
+  rowProps: RowProps;
+  collapsed: boolean;
+  onToggle: (collapsed: boolean) => void;
+}) {
+  const listId = useId();
+  const { variants } = useMotionPreset();
+  const name = subLabelName(group.label, root);
+  return (
+    <div className="pl-2">
+      <h4>
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          onClick={() => onToggle(!collapsed)}
+          title={group.label}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-small text-fg-muted hover:bg-subtle hover:text-fg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11"
+        >
+          <Caret open={!collapsed} />
+          <span className="min-w-0 truncate font-medium">{name}</span>
+          <span className="shrink-0 text-caption font-normal text-fg-subtle tabular-nums">
+            {group.active.length}
+          </span>
+        </button>
+      </h4>
+      <AnimatePresence initial={false}>
+        {!collapsed && (
+          <motion.div
+            id={listId}
+            variants={variants.fadeIn}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="ml-3.5 border-l border-line"
+          >
+            <Rows
+              rows={group.active}
+              label={tr('{value}的线程', { value: group.label })}
+              animated={animated}
+              rowProps={rowProps}
+            />
+            <ResolvedRows rows={group.resolved} rowProps={rowProps} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -370,31 +716,69 @@ function Chip({
   );
 }
 
-function ModeButton({
-  pressed,
-  label,
-  onClick,
-  children,
-}: {
-  pressed: boolean;
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+/** 显示方式下拉：放在标签小圆片那一行最前面，图标 + 当前方式 + ⌄ */
+function ModeMenu({ mode, onChange }: { mode: Mode; onChange: (m: Mode) => void }) {
+  const current = MODES.find((m) => m.value === mode) ?? MODES[0]!;
+  const Icon = current.icon;
+  const label = tr('显示方式：{mode}', { mode: current.label() });
+  return (
+    <Menu
+      label={tr('显示方式')}
+      align="start"
+      trigger={
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          className={cn(
+            'press inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-surface pr-1.5 pl-2 text-small font-medium text-fg',
+            'transition-colors duration-(--dur-fast) hover:border-line-strong hover:bg-subtle',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          )}
+        >
+          <Icon size={14} strokeWidth={1.75} aria-hidden className="text-fg-muted" />
+          {current.label()}
+          <ChevronDown size={14} strokeWidth={1.75} aria-hidden className="text-fg-subtle" />
+        </button>
+      }
+    >
+      {MODES.map((m) => (
+        <MenuItem
+          key={m.value}
+          checked={mode === m.value}
+          icon={<m.icon strokeWidth={1.75} aria-hidden />}
+          onSelect={() => onChange(m.value)}
+        >
+          {m.label()}
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+
+/** 「整理」：请协调者看一遍线程，发一张整理卡（补标签、合并近似标签、收起已完成的），成员确认后才生效 */
+function TidyButton({ projectId }: { projectId: string }) {
+  const tidy = useMutation({
+    mutationFn: () => api.post<{ ok: boolean }>(`/projects/${projectId}/threads/tidy`, {}),
+    onSuccess: () => toast.success(tr('已请协调者整理线程，整理卡会发在协作台，确认后才生效。')),
+    onError: (e) => toast.error(e instanceof Error ? e.message : tr('没能发起整理')),
+  });
+  const hint = tr('请协调者补标签、合并近似标签、收起已完成的线程');
   return (
     <button
       type="button"
-      aria-pressed={pressed}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
+      onClick={() => tidy.mutate()}
+      disabled={tidy.isPending}
+      title={hint}
+      aria-label={tr('整理线程：{hint}', { hint })}
       className={cn(
-        'grid size-6 cursor-pointer place-items-center rounded-sm transition-colors duration-(--dur-fast)',
+        'press ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-small font-medium text-fg-muted',
+        'transition-colors duration-(--dur-fast) hover:bg-subtle hover:text-fg disabled:cursor-default disabled:opacity-60',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        pressed ? 'bg-subtle text-fg' : 'text-fg-subtle hover:text-fg',
       )}
     >
-      {children}
+      <Sparkles size={14} strokeWidth={1.75} aria-hidden />
+      {tr('整理标签')}
     </button>
   );
 }

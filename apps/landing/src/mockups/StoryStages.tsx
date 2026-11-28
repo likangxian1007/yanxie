@@ -71,7 +71,8 @@ export function PlanStage() {
             </motion.div>
           ))}
         </div>
-        <div className="relative z-10 flex flex-1 flex-col gap-3">
+        {/* min-w-0：线程名是 truncate 单行，不加的话右列按全文宽度撑开，把左列挤成一字一行 */}
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-3">
           {d.frame.agents.map((a, i) => (
             <motion.div
               key={i}

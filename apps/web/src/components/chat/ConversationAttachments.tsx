@@ -1,6 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { FileText, Paperclip, X } from 'lucide-react';
-import { Spinner } from '@/components/ui';
+import { FileText, FolderOpen, Paperclip, X } from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import type { FileObject } from '@srh/shared';
+import { api } from '@/lib/api';
+import { Button, Dialog, Input, Spinner } from '@/components/ui';
 import { fileInlineUrl, isPreviewableImage } from '@/lib/image-attachments';
 import type { ConversationAttachment, ConversationAttachments } from './conversation-attachments';
 import { tr } from '@/lib/i18n';
@@ -38,11 +41,14 @@ function PendingPreview({ projectId, file }: { projectId: string; file: Conversa
         src={local ? undefined : fileInlineUrl(projectId, file.fileId!)}
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
-        className="size-full object-cover opacity-0 transition-opacity duration-(--dur-base) data-loaded:opacity-100 motion-reduce:transition-none"
+        className="size-full object-contain opacity-0 transition-opacity duration-(--dur-base) data-loaded:opacity-100 motion-reduce:transition-none"
       />
     </span>
   );
 }
+
+const ATTACH_BUTTON =
+  'press inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-1.5 text-small whitespace-nowrap text-fg-muted transition-colors duration-(--dur-fast) hover:bg-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-60 max-md:min-h-11 max-md:min-w-11 @md/composer:px-2';
 
 export function ConversationAttachmentButton({
   attachments,
@@ -52,13 +58,15 @@ export function ConversationAttachmentButton({
   disabled?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const [choose, setChoose] = useState(false);
+  const addLabel = attachments.personal ? tr('添加个人附件') : tr('添加课题共享文件');
   return (
     <>
       <input
         ref={input}
         type="file"
         multiple
-        aria-label={tr('选择课题共享文件')}
+        aria-label={attachments.personal ? tr('选择个人附件') : tr('选择课题共享文件')}
         tabIndex={-1}
         className="sr-only"
         disabled={disabled}
@@ -67,16 +75,109 @@ export function ConversationAttachmentButton({
           event.currentTarget.value = '';
         }}
       />
+      {/* Composer 窄（辅助面板、手机）时只留图标，名称在 aria-label / title 里 */}
       <button
         type="button"
         disabled={disabled}
         onClick={() => input.current?.click()}
-        className="press inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-2 text-small text-fg-muted hover:bg-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-60 max-md:min-h-11"
+        aria-label={addLabel}
+        title={addLabel}
+        className={ATTACH_BUTTON}
       >
-        <Paperclip size={15} strokeWidth={1.75} aria-hidden />
-        {tr('添加课题共享文件')}
+        <Paperclip size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
+        <span className="hidden truncate @xl/composer:inline">{addLabel}</span>
       </button>
+      <button
+        type="button"
+        disabled={disabled || attachments.files.length >= 20}
+        onClick={() => setChoose(true)}
+        aria-label={tr('从课题选择')}
+        title={tr('从课题已有文件里选择')}
+        className={ATTACH_BUTTON}
+      >
+        <FolderOpen size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
+        <span className="hidden truncate @md/composer:inline">{tr('从课题选择')}</span>
+      </button>
+      {choose && <SharedFilePicker attachments={attachments} close={() => setChoose(false)} />}
     </>
+  );
+}
+
+function SharedFilePicker({
+  attachments,
+  close,
+}: {
+  attachments: ConversationAttachments;
+  close: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const pid = attachments.projectId;
+  const list = useQuery({
+    queryKey: ['shared-attachment-picker', pid],
+    queryFn: () => api.get<FileObject[]>(`/projects/${pid}/files`),
+  });
+  const pick = useMutation({
+    mutationFn: (file: FileObject) =>
+      api.post<FileObject>(`/projects/${pid}/files/${file.id}/attachment`, {
+        scope: attachments.personal ? 'personal' : 'project',
+      }),
+    onSuccess: (file) => {
+      attachments.addShared(file);
+      close();
+    },
+  });
+  const matches = (list.data ?? []).filter((f) =>
+    f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+  );
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !pick.isPending) close();
+      }}
+      title={tr('选择课题文件')}
+      description={
+        attachments.personal
+          ? tr('下列原件对课题成员可见。选中的版本会复制到你的个人会话。')
+          : tr('选中的版本会随消息分享给课题成员。')
+      }
+    >
+      <Input
+        aria-label={tr('搜索文件')}
+        placeholder={tr('搜索文件')}
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      <div className="mt-2 max-h-64 overflow-y-auto">
+        {list.isPending ? (
+          <Spinner />
+        ) : list.isError ? (
+          <Button variant="ghost" onClick={() => void list.refetch()}>
+            {tr('加载失败，重试')}
+          </Button>
+        ) : matches.length ? (
+          matches.map((f) => (
+            <button
+              type="button"
+              key={f.id}
+              disabled={pick.isPending}
+              onClick={() => pick.mutate(f)}
+              className="block min-h-11 w-full rounded-md px-2 text-left text-small hover:bg-subtle disabled:opacity-60"
+            >
+              <span className="block break-all">{f.name}</span>
+              <span className="block truncate text-caption text-fg-muted">{f.path}</span>
+            </button>
+          ))
+        ) : (
+          <p className="p-2 text-small text-fg-muted">{tr('没有匹配的文件')}</p>
+        )}
+      </div>
+      {pick.isError && (
+        <p role="alert" className="text-small text-danger">
+          {pick.error.message}
+        </p>
+      )}
+    </Dialog>
   );
 }
 
@@ -92,7 +193,9 @@ export function ConversationAttachmentList({
   return (
     <div className="px-3 pt-3">
       <p className="pb-1 text-caption text-fg-muted">
-        {tr('文件上传到课题共享文件夹，课题成员可访问。')}
+        {attachments.personal
+          ? tr('个人附件仅你和这次个人会话的 AI 可读。')
+          : tr('文件上传到课题共享文件夹，课题成员可访问。')}
       </p>
       <ul
         aria-label={tr('待发送附件')}

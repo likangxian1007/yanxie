@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Lightbulb } from 'lucide-react';
 import type { EvidenceExcerpt, ResearchFinding } from '@srh/shared';
 import { Badge, Button, EmptyState, Skeleton, Textarea } from '@/components/ui';
-import { RequestReviewDialog } from '@/features/reviews/components/RequestReviewDialog';
 import { researchApi, researchKey, useResearchRows } from '../data';
 import { tr, trServer } from '@/lib/i18n';
 
@@ -85,7 +84,6 @@ export function FindingsSection({
   });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [reviewing, setReviewing] = useState<ResearchFinding | null>(null);
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: researchKey(pid, 'record', recordId, 'findings') });
   };
@@ -246,9 +244,6 @@ export function FindingsSection({
                       {finding.needsReview ? tr('核对依据并确认') : tr('人工确认')}
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" onClick={() => setReviewing(finding)}>
-                    {tr('请求审阅')}
-                  </Button>
                 </div>
               )}
             </li>
@@ -300,19 +295,6 @@ export function FindingsSection({
         <p role="alert" className="text-small text-danger">
           {error}
         </p>
-      )}
-      {reviewing && (
-        <RequestReviewDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setReviewing(null);
-          }}
-          defaultTarget={{
-            kind: 'research_finding',
-            id: reviewing.id,
-            title: reviewing.statement.slice(0, 60),
-          }}
-        />
       )}
     </section>
   );

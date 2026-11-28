@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router';
 import { ArrowUpRight, FileQuestion, LockKeyhole, RefreshCw } from 'lucide-react';
-import type { DocumentMeta, Paper, Report, Review } from '@srh/shared';
+import type { DocumentMeta, Paper, Report } from '@srh/shared';
 import { Button, EmptyState, RelativeTime } from '@/components/ui';
 import { api, ApiRequestError } from '@/lib/api';
 import { useProjectEvent } from '@/lib/realtime';
@@ -84,19 +84,6 @@ async function fetchMetadata(
     }
     case 'experiment':
       throw new Error(tr('内容已移除'));
-    case 'review': {
-      const r = await api.get<Review>(`${root}/reviews/${id}`, { signal });
-      return {
-        title: r.title,
-        excerpt: r.summary,
-        updatedAt: r.updatedAt,
-        status: STATUS[r.status] ?? r.status,
-        facts: [
-          [tr('审阅人数'), String(r.reviewers.length)],
-          [tr('评论'), String(r.commentCount)],
-        ],
-      };
-    }
     case 'report': {
       const r = await api.get<Report>(`${root}/reports/${id}`, { signal });
       return {

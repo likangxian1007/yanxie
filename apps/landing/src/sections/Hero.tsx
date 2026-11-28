@@ -36,17 +36,14 @@ export function Hero() {
           delay={0.05}
           stagger={0.02}
           key={t.hero.h1a}
-          segments={[
-            { text: t.hero.h1a, br: true },
-            { text: t.hero.h1b, gradient: true },
-          ]}
-          className="text-silver mt-7 text-[40px] leading-[1.08] font-semibold tracking-[-0.035em] sm:text-6xl lg:text-[80px]"
+          segments={[{ text: t.hero.h1a }, { text: t.hero.h1b, gradient: true, br: true }]}
+          className="text-silver mt-7 text-[clamp(30px,9vw,40px)] leading-[1.08] font-semibold tracking-[-0.035em] sm:text-6xl lg:text-[80px]"
         />
         <motion.p
           initial={reduce ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: EASE, delay: 0.35 }}
-          className="mt-7 max-w-2xl text-[15px] leading-7 text-muted sm:text-lg sm:leading-8"
+          className="mt-7 max-w-2xl text-[15px] leading-7 text-balance text-muted sm:text-lg sm:leading-8"
         >
           {t.hero.desc}
         </motion.p>

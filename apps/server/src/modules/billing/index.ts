@@ -4,6 +4,7 @@ import {
   CreditAdjustInput,
   CreditTransferInput,
   MemberCapInput,
+  ProjectUsageQuery,
   TopupInput,
   newId,
   type BillingOverview,
@@ -11,6 +12,7 @@ import {
   type PayOrderView,
   type ProjectBillingView,
   type ProjectRole,
+  type ProjectUsage,
   type TeamMemberUsage,
   type TeamWalletSummary,
   type TopupCheckout,
@@ -43,6 +45,7 @@ import {
   teamMonthUsage,
   transferToTeam,
 } from './service';
+import { projectUsage } from './usage';
 import { createTopup, orderStatus, processEvent, reconcileOpenOrders, topupEnabled } from './topup';
 
 const RECONCILE_INTERVAL_MS = 2 * 60 * 1000;
@@ -56,6 +59,7 @@ const RECONCILE_INTERVAL_MS = 2 * 60 * 1000;
  *   POST /billing/projects/:id/transfer {credits}           个人积分转入团队（owner/advisor）
  *   PUT  /billing/projects/:id/members/:userId/cap {monthlyCap}  成员月上限（owner/advisor）
  *   GET  /billing/projects/:id/turns?ids=a,b                每轮 agent 消耗的积分
+ *   GET  /projects/:projectId/usage?range=7d|30d|all&tz=480  课题用量（成员可看，API.md §2.24.2）
  *   GET  /billing/orders/:ref         成功页查单（只给下单本人；必要时向 KyrenPay 核实后入账）
  *   POST /billing/kyren-webhook       KyrenPay 回调（不登录，验签；需要原始请求体）
  *   POST /admin/credits {userId,delta,note?}  管理员手动调整
@@ -298,6 +302,21 @@ export const billingModule: ModuleDef = {
           inputTokens: Number(r.inputTokens),
           outputTokens: Number(r.outputTokens),
         }));
+      },
+    );
+
+    app.get<{ Params: { projectId: string }; Querystring: Record<string, unknown> }>(
+      '/projects/:projectId/usage',
+      async (req): Promise<ProjectUsage> => {
+        const access = await requireProject(req, req.params.projectId, 'view');
+        const q = parse(ProjectUsageQuery, req.query);
+        return projectUsage(ctx, {
+          projectId: access.project.id,
+          viewerId: access.user.id,
+          canManage: can(access.role, 'manage'),
+          range: q.range,
+          tzOffsetMin: q.tz,
+        });
       },
     );
 

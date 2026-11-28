@@ -1,7 +1,9 @@
 import { and, count, eq } from 'drizzle-orm';
 import {
   ApiError,
+  EVENT_TYPES,
   EventsQuery,
+  type EventType,
   InviteCreateInput,
   MemberUpdateInput,
   ProjectCreateInput,
@@ -189,7 +191,29 @@ export const projectsModule: ModuleDef = {
     app.get<{ Params: P }>('/projects/:projectId/events', async (req, reply) => {
       const { user } = await requireProject(req, req.params.projectId, 'view');
       const q = parse(EventsQuery, req.query);
-      const events = await ctx.bus.listSince(req.params.projectId, q.afterSeq, q.limit);
+      // 不认识的类型直接忽略（老客户端 / 新客户端版本差）
+      const known = new Set<string>(EVENT_TYPES);
+      const types = q.types
+        ? [...new Set(q.types.split(','))].filter((t): t is EventType => known.has(t))
+        : undefined;
+      let events;
+      if (types && types.length === 0) {
+        // 要的类型一个都不认识：没有可返回的事件
+        events = [] as Awaited<ReturnType<typeof ctx.bus.listSince>>;
+        if (q.beforeSeq !== undefined) reply.header('X-Prev-Event-Seq', '0');
+      } else if (q.beforeSeq !== undefined) {
+        // 向前翻页（动态面板“加载更早”）：取 beforeSeq 之前最新的 limit 条
+        events = await ctx.bus.listBefore(req.params.projectId, q.beforeSeq, {
+          afterSeq: q.afterSeq,
+          types,
+          limit: q.limit,
+        });
+        // 同样按原始扫描位置给游标：页里事件可能全被过滤掉，但更早的还在
+        const exhausted = events.length < q.limit;
+        reply.header('X-Prev-Event-Seq', String(exhausted ? 0 : (events[0]?.seq ?? 0)));
+      } else {
+        events = await ctx.bus.listSince(req.params.projectId, q.afterSeq, q.limit, types);
+      }
       // 原始页可能全是本人无权读取的事件；扫描游标仍必须前进，不能把空页误当流结束。
       reply.header('X-Next-Event-Seq', String(events.at(-1)?.seq ?? q.afterSeq));
       const rt = { id: user.id, name: user.name, avatarColor: user.avatarColor };

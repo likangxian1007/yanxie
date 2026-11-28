@@ -58,7 +58,10 @@ beforeAll(async () => {
     body: `私人旁聊 ${PRIV}-SIDE`,
     agentVisible: false,
   });
-  const fwd = await member.req('POST', `${P}/threads/${personal.id}/forward`, { note: '转发附言' });
+  const fwd = await member.req('POST', `${P}/threads/${personal.id}/forward`, {
+    note: '转发附言',
+    selection: { messageId: personal.rootMessageId, text: PRIV, fileIds: [] },
+  });
   expect(fwd.statusCode).toBe(201);
 
   const db = t.app.ctx.db.db;
@@ -125,7 +128,9 @@ describe('agent 读不到旁聊与别人的个人会话', () => {
       citedIds: [sideId, personalMsgId],
     } as never);
     const rows = await pendingWakeups(t.app.ctx, coord.session.id);
-    const { text } = await renderWake(t.app.ctx, coord.session, rows);
+    const { text, sources } = await renderWake(t.app.ctx, coord.session, rows);
+    expect(sources.requests.map((m) => m.id)).not.toContain(sideId);
+    expect(sources.requests.map((m) => m.id)).not.toContain(personalMsgId);
     expect(text).not.toContain(SIDE);
     expect(text).not.toContain(PRIV);
   });
@@ -136,7 +141,7 @@ describe('agent 读不到旁聊与别人的个人会话', () => {
     }>();
     const card = tl.items.find((m) => m.kind === 'forward')!;
     const summary = (card.meta as { summary: string }).summary;
-    expect(summary).toContain(PRIV);
+    expect(summary).toBe(PRIV);
     expect(summary).not.toContain(`${PRIV}-SIDE`);
   });
 });

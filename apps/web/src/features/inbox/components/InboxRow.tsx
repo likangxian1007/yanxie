@@ -74,6 +74,12 @@ export function InboxRow({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={cn('text-caption', meta.text)}>
             {meta.label}
+            {mode === 'pending' &&
+              (item.kind === 'mention'
+                ? tr(' · 去回复')
+                : item.kind === 'decision'
+                  ? tr(' · 去确认')
+                  : '')}
             {unread && <span className="sr-only">{tr('（未读）')}</span>}
           </span>
           <span
@@ -127,7 +133,7 @@ export function InboxRow({
             <IconButton
               size="sm"
               className="[@media(hover:none)]:size-10"
-              label={tr('标为完成')}
+              label={tr('归档提醒')}
               shortcut="E"
               tooltipSide="top"
               onClick={() => onMarkDone(item)}

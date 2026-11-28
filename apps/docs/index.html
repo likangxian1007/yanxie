@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <script>
+      // 首帧前定主题（与落地页共用 localStorage 'theme'），没有就跟随系统
+      (function () {
+        var t;
+        try {
+          t = localStorage.getItem('theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') {
+          t =
+            window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark';
+        }
+        document.documentElement.setAttribute('data-theme', t);
+        document
+          .querySelector('meta[name="theme-color"]')
+          .setAttribute('content', t === 'light' ? '#ffffff' : '#0a0a0a');
+      })();
+      // 首帧前定语言：?lang= 优先，其次 localStorage 'srh-lang'（与平台、落地页共用），默认中文
+      (function () {
+        var l;
+        try {
+          l = new URLSearchParams(location.search).get('lang');
+        } catch (e) {}
+        if (l !== 'zh' && l !== 'en') {
+          try {
+            l = localStorage.getItem('srh-lang');
+          } catch (e) {}
+        }
+        if (l === 'en') {
+          document.documentElement.lang = 'en';
+          document.title = 'Thinkloft Docs · Guide, engineering notes and live changelog';
+        }
+      })();
+    </script>
+    <title>研协使用说明 · 功能帮助、工程细节与实时更新日志</title>
+    <meta
+      name="description"
+      content="研协（Thinkloft）完整使用说明：协调者与线程、协同文档、文献库、研究空间、投稿，工程细节（上下文压缩、模型路由、事件总线、CRDT），常见问题与实时更新日志。"
+    />
+    <link rel="canonical" href="https://co.thinkloft.io/docs/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://co.thinkloft.io/docs/" />
+    <meta property="og:title" content="研协使用说明" />
+    <meta property="og:description" content="功能帮助、工程细节、常见问题与实时更新日志。" />
+    <meta property="og:image" content="https://co.thinkloft.io/og.png" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

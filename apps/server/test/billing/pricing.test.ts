@@ -14,7 +14,7 @@ import { dollarsToCents } from '../../src/modules/billing/kyren';
 describe('pricing', () => {
   it('按模型名匹配兜底价（忽略 vendor/ 前缀），未知模型按最贵一档', () => {
     expect(priceFor('qwen/qwen3.7-plus')).toEqual({ input: 320, output: 1280 });
-    expect(priceFor('deepseek-v4-pro')).toEqual({ input: 1600, output: 3200 });
+    expect(priceFor('deepseek-v4-pro')).toEqual({ input: 1600, output: 3200, cachedInput: 320 });
     expect(priceFor('someone/new-model')).toEqual({ input: 2000, output: 12000 });
   });
 
@@ -24,6 +24,14 @@ describe('pricing', () => {
     // 1 个输入 token × 0.07 美元/百万 = 0.07 micro → 1
     expect(estimateCostMicros('z-ai/glm-5.3', 1, 0)).toBe(1);
     expect(estimateCostMicros('z-ai/glm-5.3', 0, 0)).toBe(0);
+  });
+
+  it('缓存命中的输入按缓存价计；没配缓存价的模型按全价', () => {
+    // 10 万输入其中 9 万命中：1万×0.30 + 9万×0.06 = 3000 + 5400 = 8400 micro-USD
+    expect(estimateCostMicros('deepseek/deepseek-flash', 100_000, 0, 90_000)).toBe(8400);
+    // 命中数超过输入数时截到输入数
+    expect(estimateCostMicros('deepseek-flash', 1000, 0, 5000)).toBe(60);
+    expect(estimateCostMicros('qwen/qwen3.7-plus', 1000, 0, 1000)).toBe(320);
   });
 
   it('零售积分 = ceil(成本 × 倍率 × 1000)，有用量最少 1 积分', () => {

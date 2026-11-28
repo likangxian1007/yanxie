@@ -1,3 +1,4 @@
+import { createMessage } from '../src/modules/timeline/service';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type {
@@ -14,7 +15,13 @@ import type {
 import { buildSystemPrompt } from '../src/agents/runtime/context';
 import { agentSessions, projects, threads } from '../src/db/schema';
 import { createClaim, listClaims } from '../src/modules/claims/service';
-import { createDecision, createProjectThread } from '../src/modules/threads/service';
+import {
+  createDecision,
+  createProjectThread,
+  getThreadRow,
+  refreshThread,
+  updateThread,
+} from '../src/modules/threads/service';
 import { makeApp, setupProject, type Session, type TestApp } from './helpers';
 
 /**
@@ -325,7 +332,9 @@ describe('personal threads', () => {
   });
 
   it('forward → timeline message kind=forward with meta; thread.forwardedAt set', async () => {
-    await member.req('POST', `${T(personal.id)}/messages`, { body: '先去掉数据增强试试' });
+    const chosen = (
+      await member.req('POST', `${T(personal.id)}/messages`, { body: '先去掉数据增强试试' })
+    ).json<Message>();
     const side = await member.req('POST', `${T(personal.id)}/messages`, {
       body: '私下吐槽',
       agentVisible: false,
@@ -337,6 +346,7 @@ describe('personal threads', () => {
     expect(agent.json<Page<Message>>().items.every((m) => m.agentVisible)).toBe(true);
     const res = await member.req('POST', `${T(personal.id)}/forward`, {
       note: '这个思路团队可以一起做',
+      selection: { messageId: chosen.id, text: '去掉数据增强', fileIds: [] },
     });
     expect(res.statusCode).toBe(201);
     const msg = res.json<Message>();
@@ -349,13 +359,11 @@ describe('personal threads', () => {
     const meta = msg.meta as ForwardMessageMeta;
     expect(meta).toMatchObject({
       threadId: personal.id,
-      threadTitle: personal.title,
+      threadTitle: '',
       forwardedBy: { kind: 'user', id: member.user.id, name: '李四' },
     });
-    expect(meta.summary.split('\n')).toEqual([
-      '李四：帮我想想消融实验怎么设计',
-      '李四：先去掉数据增强试试',
-    ]);
+    expect(meta.summary).toBe('去掉数据增强');
+    expect(meta.sourceMessageId).toBe(chosen.id);
 
     const tl = (await advisor.req('GET', `${P()}/timeline`)).json<Page<Message>>();
     expect(tl.items[0]).toMatchObject({ id: msg.id, kind: 'forward' });
@@ -502,8 +510,8 @@ describe('decisions', () => {
     expect(answered.answeredAt).not.toBeNull();
 
     const th = (await guest.req('GET', T(thread.id))).json<Thread>();
-    // 没有未答决策卡了；最后一条消息是 agent 发的决策卡 → 待查看
-    expect(th.statusBucket).toBe('review_ready');
+    // 决策已答，无待确认事项
+    expect(th.statusBucket).toBe('idle');
 
     const msgs = (await guest.req('GET', `${T(thread.id)}/messages`)).json<Page<Message>>();
     const card = msgs.items.find((m) => m.id === decision.messageId)!;
@@ -565,4 +573,51 @@ describe('decisions', () => {
       ),
     ).toHaveLength(1);
   });
+});
+
+it('普通追问保持空闲，停用的审阅入口不阻止交付', async () => {
+  const { thread, sessionId, root } = await startThread(member, '换基线还成立吗？', '核对基线');
+  await idleSession(sessionId);
+  await refreshThread(t.app.ctx, thread.id);
+  expect((await member.req('GET', T(thread.id))).json<Thread>().statusBucket).toBe('idle');
+  const res = await member.req('POST', `${P()}/reviews`, {
+    targetKind: 'message',
+    targetId: root.id,
+    title: '请确认图中基线',
+    threadId: thread.id,
+    reviewerIds: [advisor.user.id],
+  });
+  expect(res.statusCode).toBe(404);
+  const row = (await getThreadRow(t.app.ctx, project.id, thread.id))!;
+  expect(
+    (await updateThread(t.app.ctx, row, { resolved: true }, agentActor(sessionId))).resolved,
+  ).toBe(true);
+});
+
+it('个人会话可单独分享本条已有的成果链接，课题成员的访问权限仍然生效', async () => {
+  const thread = (
+    await member.req('POST', `${P()}/threads`, { body: '给我两份材料' })
+  ).json<Thread>();
+  const document = (
+    await member.req('POST', `${P()}/docs`, { title: '只给自己', space: 'personal' })
+  ).json<{ id: string }>();
+  const msg = await createMessage(t.app.ctx, {
+    projectId: project.id,
+    threadId: thread.id,
+    author: agentActor(thread.agentSessionId!),
+    body: '个人草稿和公开论文',
+    outputs: [
+      { kind: 'document', ref: document.id, title: '我的草稿' },
+      { kind: 'link', ref: 'https://example.org/paper', title: '公开论文' },
+    ],
+  });
+  const share = (outputId: string) =>
+    member.req('POST', `${T(thread.id)}/forward`, {
+      selection: { messageId: msg.id, text: '', outputIds: [outputId] },
+    });
+  const out = await share(msg.outputs.find((o) => o.kind === 'link')!.id);
+  expect(out.statusCode).toBe(201);
+  expect(out.json<Message>().meta.summary).toBe('[公开论文](https://example.org/paper)');
+  expect((await share(msg.outputs.find((o) => o.kind === 'document')!.id)).statusCode).toBe(403);
+  expect((await share('unrelated')).statusCode).toBe(422);
 });

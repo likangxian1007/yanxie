@@ -6,3 +6,8 @@ pnpm-lock.yaml
 apps/server/drizzle
 # formatting of deploy/ is owned by the deploy thread
 deploy/
+# 使用说明站正文：含 ::: 容器语法，不让 prettier 重排
+apps/docs/src/content/
+# 内置 skill 库：源文件是内容，生成文件由 skills:build 输出
+apps/server/skill-library/
+apps/server/src/modules/harness/skill-library.generated.json

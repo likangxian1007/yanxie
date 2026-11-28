@@ -1,38 +1,19 @@
 import { useState } from 'react';
 import { Cloud, Cpu, RotateCw, ShieldCheck, Zap } from 'lucide-react';
-import type { HybridRoute, HybridStatus, HybridTask } from '@srh/shared';
+import type { HybridRoute, HybridStatus } from '@srh/shared';
 import { Page, PageHeader } from '@/components/layout/Page';
 import { Badge, Button, RelativeTime, Skeleton } from '@/components/ui';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { tr } from '@/lib/i18n';
 import { useQueryClient } from '@tanstack/react-query';
+import { taskLabel } from './labels';
 import { useHybridStatus, useRedactPreview } from './queries';
 
-/**
+/*
  * 混合 AI 看板：本机模型（Intel OpenVINO）与云端模型的分工、实时状态与调用统计，
  * 以及隐私护栏的试运行（粘一段文字，看云端实际会收到什么）。
  */
-function taskLabel(task: HybridTask): string {
-  switch (task) {
-    case 'doc-rewrite':
-      return tr('文档润色 / 精简 / 扩写');
-    case 'doc-translate':
-      return tr('文档翻译');
-    case 'doc-summary':
-      return tr('文档总结 / 大纲');
-    case 'doc-generate':
-      return tr('文档续写 / 生成');
-    case 'compact':
-      return tr('对话上下文压缩');
-    case 'report':
-      return tr('组会汇报');
-    case 'redact':
-      return tr('隐私脱敏（识别敏感实体）');
-    case 'pdf-translate':
-      return tr('整篇 PDF 保版式翻译');
-  }
-}
 
 function routeLabel(route: HybridRoute): string {
   return route === 'local' ? tr('本地') : route === 'cloud' ? tr('云端') : tr('自动');

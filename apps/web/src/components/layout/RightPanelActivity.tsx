@@ -1,30 +1,19 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { AnimatePresence, motion } from 'motion/react';
 import { Activity, Bot, ShieldAlert, Users } from 'lucide-react';
 import type { WorkClaim } from '@srh/shared';
-import { AgentThinking, Avatar, RelativeTime } from '@/components/ui';
+import { AgentThinking, Avatar } from '@/components/ui';
 import { ClaimBadge, ConflictBanner, type ClaimDisplay } from '@/components/collab/ClaimBadge';
-import { useMotionPreset } from '@/lib/motion';
 import { isAgentBusy, useAgents, useClaims, useMemberMap, useThreads } from '@/lib/project';
-import {
-  useActivity,
-  useConflicts,
-  useRealtimeStore,
-  type ConflictAlert,
-} from '@/lib/realtime-store';
+import { useConflicts, useRealtimeStore, type ConflictAlert } from '@/lib/realtime-store';
 import { projectPath } from './nav-items';
-import {
-  actorLabel,
-  claimLabel,
-  collectRefIds,
-  describeActivityText,
-  type PanelLookup,
-} from './panel-labels';
+import { actorLabel, claimLabel, collectRefIds, type PanelLookup } from './panel-labels';
 import { usePresenceMembers } from './presence';
 import { usePanelLookup } from './use-panel-lookup';
-import { tr, trServer } from '@/lib/i18n';
-const ACTIVITY_LIMIT = 30;
+import { tr } from '@/lib/i18n';
+import { ActivityTree } from './ActivityTree';
+import { useActivityFeed } from './use-activity-feed';
+const ACTIVITY_LOOKUP_LIMIT = 300;
 const EMPTY_CLAIMS: WorkClaim[] = [];
 
 function PanelSection({
@@ -188,10 +177,10 @@ function ClaimsSection({
 
 export function RightPanelActivity({ projectId }: { projectId: string }) {
   const online = usePresenceMembers(projectId);
-  const activity = useActivity(projectId);
+  const feed = useActivityFeed(projectId);
+  const activity = feed.entries;
   const claims = useClaims(projectId);
   const conflicts = useConflicts(projectId);
-  const { variants } = useMotionPreset();
   const claimList = claims.data ?? EMPTY_CLAIMS;
 
   // 面板里出现的 doc_… / exp_… 才去取标题
@@ -202,7 +191,11 @@ export function RightPanelActivity({ projectId }: { projectId: string }) {
       texts.push(a.claim.resourceRef);
       for (const c of a.conflictsWith) texts.push(c.resourceRef);
     }
-    for (const e of activity.slice(0, ACTIVITY_LIMIT)) texts.push(e.text);
+    // 只为前面几页的动态取标题（文档、实验）
+    for (const e of activity.slice(0, ACTIVITY_LOOKUP_LIMIT)) {
+      texts.push(e.text);
+      if (e.subject.id) texts.push(e.subject.id);
+    }
     return collectRefIds(texts);
   }, [claimList, conflicts, activity]);
   const lookup = usePanelLookup(projectId, refs);
@@ -222,7 +215,7 @@ export function RightPanelActivity({ projectId }: { projectId: string }) {
               {online.map((m) => (
                 <li key={m.id} className="flex items-center gap-2.5 rounded-md py-1">
                   <span className="relative">
-                    <Avatar name={m.name} color={m.color} size={24} />
+                    <Avatar name={m.name} color={m.color} userId={m.id} size={24} />
                     <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-success ring-2 ring-surface" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -246,57 +239,19 @@ export function RightPanelActivity({ projectId }: { projectId: string }) {
           lookup={lookup}
         />
         <PanelSection icon={Activity} title={tr('最近活动')}>
-          {activity.length === 0 ? (
-            <PanelHint>{tr('暂无项目动态。')}</PanelHint>
-          ) : (
-            <ul className="flex flex-col gap-0.5">
-              <AnimatePresence initial={false}>
-                {activity.slice(0, ACTIVITY_LIMIT).map((e) => {
-                  const actor = actorLabel(e.actor, lookup, e.threadId);
-                  const { label: text, href } = describeActivityText(e, knownClaims, lookup);
-                  const line = (
-                    <span className="flex items-start gap-2.5">
-                      <Avatar
-                        name={trServer(actor.name)}
-                        kind={actor.kind}
-                        color={actor.color}
-                        size={20}
-                        className="mt-0.5"
-                      />
-                      <span className="min-w-0 flex-1 text-small break-words text-fg-muted">
-                        <span className="font-medium text-fg">{trServer(actor.name)}</span> {text}
-                        <RelativeTime
-                          iso={e.createdAt}
-                          className="ml-1.5 text-caption font-normal text-fg-subtle"
-                        />
-                      </span>
-                    </span>
-                  );
-                  return (
-                    <motion.li
-                      key={e.seq}
-                      layout="position"
-                      variants={variants.fadeUp}
-                      initial="hidden"
-                      animate="visible"
-                      exit="exit"
-                    >
-                      {href ? (
-                        <Link
-                          to={href}
-                          className="block rounded-md px-1.5 py-1.5 -mx-1.5 hover:bg-subtle"
-                        >
-                          {line}
-                        </Link>
-                      ) : (
-                        <div className="py-1.5">{line}</div>
-                      )}
-                    </motion.li>
-                  );
-                })}
-              </AnimatePresence>
-            </ul>
-          )}
+          <ActivityTree
+            projectId={projectId}
+            entries={feed.entries}
+            lookup={lookup}
+            claims={knownClaims}
+            loading={feed.loading}
+            error={feed.error}
+            hasMore={feed.hasMore}
+            loadingMore={feed.loadingMore}
+            onLoadMore={feed.loadMore}
+            onRetry={feed.retry}
+            empty={<PanelHint>{tr('暂无项目动态。')}</PanelHint>}
+          />
         </PanelSection>
       </div>
     </div>

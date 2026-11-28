@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="研协：面向科研团队的多人协同 AI Agent 平台" />
+    <meta name="description" content="研协 · 科研协作与学术出版" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg?v=yanxie-2" />
     <title>研协</title>
     <script>
@@ -33,12 +33,13 @@
         // 界面语言（与 lib/i18n.ts 相同的键）：英文界面先换掉标题，避免闪一下中文
         if (read('srh-lang') === 'en') {
           root.lang = 'en';
+          if (/^\/press(?:\/|$)/.test(location.pathname)) return;
           document.title = 'Thinkloft';
           var meta = document.querySelector('meta[name="description"]');
           if (meta)
             meta.setAttribute(
               'content',
-              'Thinkloft: a multi-person collaborative AI agent platform for research teams',
+              'Thinkloft · Research collaboration and scholarly publishing',
             );
         }
       })();

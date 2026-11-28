@@ -9,9 +9,10 @@ import {
 import type { AppContext } from '../../context';
 import { parse } from '../../lib/http';
 import { apiTokenFor, requireProject } from '../auth/guard';
-import { getFile } from '../files/service';
+import { getConversationFile } from '../files/service';
 import { getThreadRow, threadVisibleTo } from '../threads/service';
 import type { ModuleDef } from '../types';
+import { queueMeta, steerQueued, withdrawQueued } from './queue';
 import {
   createMessage,
   deleteMessage,
@@ -35,10 +36,11 @@ export async function attachmentOutputs(
   ctx: AppContext,
   projectId: string,
   fileIds: string[],
+  ownerId?: string | null,
 ): Promise<NewOutput[]> {
   const out: NewOutput[] = [];
-  for (const id of fileIds) {
-    const file = await getFile(ctx, projectId, id);
+  for (const id of new Set(fileIds)) {
+    const file = await getConversationFile(ctx, projectId, id, ownerId);
     if (!file) throw new ApiError('validation_failed', `附件不存在：${id}`);
     out.push({ kind: 'file', ref: file.id, title: file.name });
   }
@@ -77,6 +79,7 @@ export const timelineModule: ModuleDef = {
     app.post<{ Params: P }>('/projects/:projectId/timeline', async (req, reply) => {
       const { actor } = await requireProject(req, req.params.projectId, 'write');
       const input = parse(MessageCreateInput, req.body);
+      const token = await apiTokenFor(req);
       const message = await createMessage(ctx, {
         projectId: req.params.projectId,
         threadId: null,
@@ -86,7 +89,8 @@ export const timelineModule: ModuleDef = {
         agentVisible: input.agentVisible,
         meta: {
           ...(input.fileIds.length ? { fileIds: input.fileIds } : {}),
-          ...((await apiTokenFor(req)) ? { viaToken: tokenMark((await apiTokenFor(req))!) } : {}),
+          ...(token ? { viaToken: tokenMark(token) } : {}),
+          ...queueMeta({ ...input, viaToken: Boolean(token) }),
         },
         outputs: await attachmentOutputs(ctx, req.params.projectId, input.fileIds),
       });
@@ -122,6 +126,27 @@ export const timelineModule: ModuleDef = {
       await deleteMessage(ctx, req.params.projectId, req.params.messageId, actor);
       return reply.status(204).send();
     });
+
+    // 排队中的消息：改成插话 / 撤回（只有发消息的成员本人，在界面上；令牌和 agent 不能）
+    app.post<{ Params: PM }>('/projects/:projectId/messages/:messageId/steer', async (req) => {
+      const { actor, user } = await requireProject(req, req.params.projectId, 'write');
+      if (actor.kind !== 'user' || (await apiTokenFor(req)))
+        throw new ApiError('forbidden', '只有成员能改排队的消息');
+      await requireVisibleMessage(req, req.params.projectId, req.params.messageId, user.id);
+      return steerQueued(ctx, req.params.projectId, req.params.messageId, actor);
+    });
+
+    app.post<{ Params: PM }>(
+      '/projects/:projectId/messages/:messageId/withdraw',
+      async (req, reply) => {
+        const { actor, user } = await requireProject(req, req.params.projectId, 'write');
+        if (actor.kind !== 'user' || (await apiTokenFor(req)))
+          throw new ApiError('forbidden', '只有成员能撤回排队的消息');
+        await requireVisibleMessage(req, req.params.projectId, req.params.messageId, user.id);
+        await withdrawQueued(ctx, req.params.projectId, req.params.messageId, actor);
+        return reply.status(204).send();
+      },
+    );
 
     app.put<{ Params: PM }>('/projects/:projectId/messages/:messageId/reactions', async (req) => {
       const { user } = await requireProject(req, req.params.projectId, 'write');

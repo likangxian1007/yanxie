@@ -1,3 +1,4 @@
+import { MaterialActions } from '@/components/chat/MaterialActions';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -235,18 +236,26 @@ function SourceDetail({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" id={`source-${source.id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <Badge>{KIND_LABEL[source.kind]}</Badge>
         {source.archivedAt && <Badge>{tr('已归档')}</Badge>}
         {source.needsReview && <Badge tone="warning">{tr('依据更新待复核')}</Badge>}
         <span className="text-caption text-fg-muted">
-          {tr('第 ')}
-          {baseVersion}
-          {tr(' 版 · ')}
+          {tr('第 {version} 版 · ', { version: baseVersion })}
           <RelativeTime iso={source.updatedAt} />
         </span>
       </div>
+      {writable && (
+        <MaterialActions
+          pid={pid}
+          title={source.title}
+          resourceId={source.id}
+          revision={`v${source.version}`}
+          href={`/p/${pid}/research-sources/${source.id}`}
+          scopeId={`source-${source.id}`}
+        />
+      )}
       <section className="space-y-4" aria-label={tr('资料信息')}>
         <label className="block space-y-1.5 text-small text-fg">
           {tr('标题')}

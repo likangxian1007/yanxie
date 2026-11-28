@@ -1,10 +1,18 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import type { AgentProfile, Skill } from '@srh/shared';
+import { SkillCategory, type AgentProfile, type Skill } from '@srh/shared';
 import type { AppContext } from '../../context';
 import { agentSessions, type messages, threads } from '../../db/schema';
-import { updateSession } from '../../modules/agents/service';
-import { listCommands, listProfiles, listSkills, skillRow } from '../../modules/harness/catalog';
+import { changeGoal } from '../../modules/agents/goal';
+import { projectAgentDefaults } from '../../modules/projects/agent-settings';
+import {
+  listCommands,
+  listProfiles,
+  listSkills,
+  recordSkillUsage,
+  skillRow,
+} from '../../modules/harness/catalog';
+import { CATEGORY_LABEL_ZH, CATEGORY_ORDER } from '../../modules/harness/skill-library-parse';
 import { mcpForSession } from '../mcp/manager';
 import { esc } from '../runtime/wake';
 import {
@@ -56,19 +64,116 @@ export function renderSkillContent(skill: Skill): string {
   );
 }
 
-function harnessTools(skills: Skill[]): ToolDef[] {
+/** 只在 <skills> 目录里逐条列出的 skill：profile 默认挂的 + 组内方法；其余内置库靠 find_skill 搜 */
+function listedInCatalog(s: Skill, pinned: Set<string>): boolean {
+  return pinned.has(s.slug) || s.scope !== 'builtin';
+}
+
+const CJK = /[\u3400-\u9fff]/u;
+
+/** 中文按两字切片、英文按词切分，用来在 skill 库里做朴素的相关度打分 */
+function terms(query: string): string[] {
+  const out = new Set<string>();
+  for (const part of query.toLowerCase().split(/[\s,，、。；;：:()（）/]+/u)) {
+    if (!part) continue;
+    out.add(part);
+    if (CJK.test(part) && part.length > 2)
+      for (let i = 0; i < part.length - 1; i++) out.add(part.slice(i, i + 2));
+  }
+  return [...out];
+}
+
+export function searchSkills(
+  skills: Skill[],
+  query: string,
+  category?: string,
+  limit = 8,
+): Skill[] {
+  const ts = terms(query);
+  const scored = skills
+    .filter((s) => !category || s.meta?.category === category)
+    .map((s) => {
+      const name = `${s.name} ${s.slug} ${s.nameEn ?? ''}`.toLowerCase();
+      const what = `${s.meta?.summary ?? ''} ${s.description}`.toLowerCase();
+      const where = `${s.meta?.group ?? ''} ${s.meta?.category ? CATEGORY_LABEL_ZH[s.meta.category] : ''}`;
+      let score = 0;
+      for (const t of ts) {
+        const w = t.length >= 3 ? 2 : 1;
+        if (name.includes(t)) score += 4 * w;
+        if (what.includes(t)) score += 2 * w;
+        if (where.includes(t)) score += 1;
+      }
+      return { s, score };
+    })
+    .filter((x) => !ts.length || x.score > 0);
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((x) => x.s);
+}
+
+function libraryIndex(skills: Skill[]): string {
+  const counts = new Map<string, number>();
+  for (const s of skills) {
+    const c = s.meta?.category;
+    if (c) counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  return CATEGORY_ORDER.filter((c) => counts.has(c))
+    .map((c) => `${CATEGORY_LABEL_ZH[c]}（${c}，${counts.get(c)} 个）`)
+    .join('、');
+}
+
+function harnessTools(skills: Skill[], findable: Skill[]): ToolDef[] {
   const bySlug = new Map(skills.map((s) => [s.slug, s]));
   return [
     defineTool({
+      name: 'find_skill',
+      description:
+        '在科研 skill 库里搜可复用的做事流程（检索、精读、实验设计、统计、计量、质性编码、写作投稿、汇报答辩、课题组管理等两百多个）。' +
+        '开始一项有固定做法的科研任务前先搜一下，找到相符的再 load_skill。',
+      roles: ALL_ROLES,
+      schema: z.object({
+        query: z
+          .string()
+          .max(200)
+          .describe('任务关键词，如「双重差分 政策评估」「样本量」「访谈编码」'),
+        category: SkillCategory.optional().describe('限定分类（可选）'),
+      }),
+      run: async (_tc, { query, category }) => {
+        const hits = searchSkills(findable, query, category);
+        if (!hits.length) return { results: [], note: '没有相符的 skill，按常规方法做即可' };
+        return {
+          results: hits.map((s) => ({
+            slug: s.slug,
+            name: s.name,
+            summary: s.meta?.summary ?? '',
+            when: s.description,
+            category: s.meta?.category ? CATEGORY_LABEL_ZH[s.meta.category] : '',
+            version: s.version ?? 1,
+          })),
+        };
+      },
+    }),
+    defineTool({
       name: 'load_skill',
       description:
-        '加载一个 skill 的完整流程说明（<skills> 目录里列出的那些）。任务和某个 skill 的描述相符时，先加载再照着做。',
+        '加载一个 skill 的完整流程说明（<skills> 目录里列出的，或 find_skill 搜到的）。任务和某个 skill 的描述相符时，先加载再照着做。',
       roles: ALL_ROLES,
       schema: z.object({ name: z.string().describe('skill 的 slug，如 paper-deep-read') }),
       run: async (tc, { name }) => {
         const s = bySlug.get(name.replace(/^\//u, ''));
-        if (!s) throw new ToolError(`没有这个 skill：${name}`, { available: [...bySlug.keys()] });
+        if (!s)
+          throw new ToolError(`没有这个 skill：${name}`, {
+            hint: '用 find_skill 按关键词搜一下 skill 库',
+            similar: searchSkills(findable, name, undefined, 5).map((x) => x.slug),
+          });
         await tc.setActivity(`正在按「${s.name}」的流程做事`);
+        await recordSkillUsage(tc.ctx, {
+          projectId: tc.session.projectId,
+          skill: s,
+          source: 'agent',
+          ref: `turn:${tc.turnId}`,
+        });
         return renderSkillContent(s);
       },
     }),
@@ -105,12 +210,21 @@ function harnessTools(skills: Skill[]): ToolDef[] {
           .where(eq(agentSessions.id, tc.session.id));
         if (!s?.goal) return { ok: true, note: '当前没有持续目标' };
         goalTouched.add(tc.turnId);
-        if (status === 'complete') await updateSession(tc.ctx, tc.session.id, { goal: null });
+        if (status === 'complete') await changeGoal(tc.ctx, s, { kind: 'clear' }, tc.actor);
+        else
+          await changeGoal(
+            tc.ctx,
+            s,
+            { kind: 'status', status: 'blocked', note: summary },
+            tc.actor,
+          );
         return { ok: true, status, summary };
       },
     }),
   ];
 }
+
+const GOAL_STATUS_TEXT = { active: '推进中', paused: '已暂停', blocked: '受阻' } as const;
 
 /** 本轮调用过 update_goal 的 turn（自动续跑据此判断） */
 const goalTouched = new Set<string>();
@@ -134,6 +248,8 @@ export async function goalContinuation(
     return null;
   }
   if (touched) return null;
+  // 暂停或受阻的目标不自动续跑：等成员恢复 / 拍板
+  if (s.goalStatus !== 'active') return null;
   const cur = goalRuns.get(sessionId);
   const n = cur && cur.goal === s.goal ? cur.n + 1 : 1;
   if (n > MAX_GOAL_CONTINUATIONS) return null;
@@ -155,6 +271,15 @@ export async function prepareHarness(
     .from(agentSessions)
     .where(eq(agentSessions.id, session.id));
   const goal = fresh?.goal ?? session.goal;
+  const goalStatus = fresh?.goalStatus ?? session.goalStatus ?? 'active';
+  const goalNote = fresh?.goalNote ?? session.goalNote ?? null;
+  // 没单独选过模型的协调者 / 项目线程跟随课题默认：默认改了从这一轮起生效
+  // （设置保存时也会把这些会话的 model 列一起改掉，这里按最新设置再兜一次）
+  const pinned = fresh?.modelPinned ?? session.modelPinned ?? false;
+  const defaults =
+    !pinned && session.role !== 'personal'
+      ? await projectAgentDefaults(ctx, session.projectId, session.role)
+      : null;
   const [skills, profiles, mcp] = await Promise.all([
     listSkills(ctx, session.projectId, owner),
     listProfiles(ctx, session.projectId, owner),
@@ -179,22 +304,40 @@ export async function prepareHarness(
     );
   }
   const catalog = enabledSkills.filter((s) => s.modelInvocable);
+  const pinnedSlugs = new Set(profile?.skills ?? []);
   if (catalog.length) {
-    const pinned = new Set(profile?.skills ?? []);
+    // 内置库有两百多个，不逐条塞进系统提示：只列 profile 默认的和组内方法，其余给分类索引 + find_skill
+    const listed = catalog.filter((s) => listedInCatalog(s, pinnedSlugs));
     const ordered = [
-      ...catalog.filter((s) => pinned.has(s.slug)),
-      ...catalog.filter((s) => !pinned.has(s.slug)),
+      ...listed.filter((s) => pinnedSlugs.has(s.slug)),
+      ...listed.filter((s) => !pinnedSlugs.has(s.slug)),
     ];
+    const rest = catalog.filter((s) => !listedInCatalog(s, pinnedSlugs));
     sections.push(
-      '<skills>\n可用的 skill（可复用的任务流程）。任务和某条描述相符时，先 load_skill 读完整流程再照做；成员用 /名字 点名时流程已经附在消息后面。\n' +
-        ordered.map((s) => `- ${s.slug}：${esc(s.description)}`).join('\n') +
-        '\n</skills>',
+      '<skills>\n可复用的科研做事流程。任务和某条描述相符时，先 load_skill 读完整流程再照做；成员用 /名字 点名时流程已经附在消息后面。\n' +
+        (ordered.length
+          ? `${ordered
+              .map(
+                (s) =>
+                  `- ${s.slug}${s.scope !== 'builtin' ? '（组内方法）' : ''}：${esc(s.description)}`,
+              )
+              .join('\n')}\n`
+          : '') +
+        (rest.length
+          ? `另有内置 skill 库 ${rest.length} 个：${libraryIndex(rest)}。开始一项有固定做法的任务（检索、实验设计、统计检验、计量识别、编码分析、写作投稿、汇报答辩等）前，先用 find_skill 按关键词搜，相符就 load_skill。\n`
+          : '') +
+        '</skills>',
     );
   }
   if (goal) {
+    const how =
+      goalStatus === 'paused'
+        ? '成员暂停了这个目标：不要自动推进它，只回应成员的新消息；成员恢复后再接着做。'
+        : goalStatus === 'blocked'
+          ? `这个目标目前受阻${goalNote ? `（${esc(goalNote)}）` : ''}：等成员给出决定或补齐资料再继续，不要自己绕过。`
+          : '一直推进到完成；每轮把进度写进 update_status。达成后调用 update_goal(status:"complete")；需要成员决定、或缺资料无法继续时 update_goal(status:"blocked") 并说明。';
     sections.push(
-      `<goal>\n成员设定的持续目标：${esc(goal)}\n` +
-        '一直推进到完成；每轮把进度写进 update_status。达成后调用 update_goal(status:"complete")；需要成员决定、或缺资料无法继续时 update_goal(status:"blocked") 并说明。\n</goal>',
+      `<goal>\n成员设定的持续目标：${esc(goal)}\n状态：${GOAL_STATUS_TEXT[goalStatus]}\n${how}\n</goal>`,
     );
   }
   if (mcp.instructions.length || mcp.failures.length) {
@@ -212,11 +355,41 @@ export async function prepareHarness(
   return {
     route: {
       projectId: session.projectId,
-      modelId: fresh?.model ?? session.model,
-      effort: fresh?.effort ?? profile?.effort ?? null,
+      modelId: defaults?.model ?? fresh?.model ?? session.model,
+      effort: defaults?.effort ?? fresh?.effort ?? profile?.effort ?? null,
     },
-    tools: [...harnessTools(enabledSkills), ...mcp.tools],
+    tools: [...harnessTools(enabledSkills, catalog), ...mcp.tools],
     sections,
+  };
+}
+
+/**
+ * 只要模型路由、不连 MCP 也不组工具（/btw 旁支提问用）：和 prepareHarness 的路由规则一致。
+ */
+export async function sessionRoute(
+  ctx: AppContext,
+  session: SessionRow,
+  thread: ThreadRow | null,
+): Promise<TurnHarness['route']> {
+  const [fresh] = await ctx.db.db
+    .select()
+    .from(agentSessions)
+    .where(eq(agentSessions.id, session.id));
+  const pinned = fresh?.modelPinned ?? session.modelPinned ?? false;
+  const defaults =
+    !pinned && session.role !== 'personal'
+      ? await projectAgentDefaults(ctx, session.projectId, session.role)
+      : null;
+  const profileSlug = fresh?.profile ?? session.profile;
+  const profile = profileSlug
+    ? ((await listProfiles(ctx, session.projectId, personalOwner(session, thread))).find(
+        (p) => p.slug === profileSlug,
+      ) ?? null)
+    : null;
+  return {
+    projectId: session.projectId,
+    modelId: defaults?.model ?? fresh?.model ?? session.model,
+    effort: defaults?.effort ?? fresh?.effort ?? profile?.effort ?? null,
   };
 }
 
@@ -255,11 +428,29 @@ export async function expandCommand(
 
   if (name === 'goal') {
     if (!args) return null;
+    const by = { kind: 'user' as const, id: m.authorId, name: m.authorName };
     if (args === 'clear') {
-      await updateSession(ctx, session.id, { goal: null });
+      await changeGoal(ctx, session, { kind: 'clear' }, by, { notifyAgent: false });
       return '成员清除了这个会话的持续目标。';
     }
-    await updateSession(ctx, session.id, { goal: args.slice(0, 4000) });
+    if (args === 'pause' || args === 'resume') {
+      const [now] = await ctx.db.db
+        .select()
+        .from(agentSessions)
+        .where(eq(agentSessions.id, session.id));
+      if (!now?.goal) return '成员想暂停 / 恢复持续目标，但这个会话现在没有目标。';
+      await changeGoal(
+        ctx,
+        now,
+        { kind: 'status', status: args === 'pause' ? 'paused' : 'active' },
+        by,
+        { notifyAgent: false },
+      );
+      return args === 'pause'
+        ? '成员暂停了持续目标：在成员恢复之前不要自动推进它。'
+        : '成员恢复了持续目标，接着推进。';
+    }
+    await changeGoal(ctx, session, { kind: 'set', text: args }, by, { notifyAgent: false });
     return (
       `成员用 /goal 设定了这个会话的持续目标：${args}\n` +
       '先用 update_status 列出达成目标的步骤，然后开始推进；一轮做不完会自动接着做，直到你调用 update_goal 标记完成或受阻。'
@@ -270,14 +461,19 @@ export async function expandCommand(
   const skills = (await listSkills(ctx, session.projectId, owner)).filter(
     (s) => s.enabled && s.userInvocable,
   );
+  // 同一条消息在以后的唤醒里可能再展开一次：按消息 id 去重，只计一次
+  const used = (s: Skill) =>
+    recordSkillUsage(ctx, { projectId: session.projectId, skill: s, source: 'member', ref: m.id });
   if (name === 'skill') {
     const [slug, ...rest] = args.split(/\s+/u);
     const s = skills.find((x) => x.slug === slug?.replace(/^\//u, ''));
     if (!s) return null;
+    await used(s);
     return `成员点名使用 skill「${s.name}」，按下面的流程处理${rest.length ? `：${rest.join(' ')}` : '这条消息'}。\n${renderSkillContent(s)}`;
   }
   const skill = skills.find((x) => x.slug === name);
   if (skill) {
+    await used(skill);
     return `成员点名使用 skill「${skill.name}」，按下面的流程处理${args ? `：${args}` : '这条消息'}。\n${renderSkillContent(skill)}`;
   }
   const custom = (await listCommands(ctx, session.projectId, owner)).find(

@@ -29,7 +29,7 @@ export function knownResourceTitle(qc: QueryClient, projectId: string, p: Presen
       list: ['p', projectId, 'library', 'papers'],
     },
     notebook: { detail: ['p', projectId, 'notebook', id], list: ['p', projectId, 'notebooks'] },
-    review: { detail: ck.review(projectId, id), list: ck.reviews(projectId) },
+
     proposal: {
       detail: ['p', projectId, 'proposal', id],
       list: ['p', projectId, 'proposals'],

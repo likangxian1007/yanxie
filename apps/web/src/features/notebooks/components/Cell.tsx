@@ -27,6 +27,8 @@ interface Props {
   editingMarkdown: boolean;
   writable: boolean;
   lineNumbers: boolean;
+  /** 代码单元格的语言（随计算环境） */
+  codeLanguage?: 'python' | 'r';
   peers: CollabPeer[];
   keys: CellEditorKeys;
   editorRef: Ref<CellEditorHandle>;
@@ -57,6 +59,7 @@ export const Cell = memo(
       editingMarkdown,
       writable,
       lineNumbers,
+      codeLanguage = 'python',
       peers,
       keys,
       editorRef,
@@ -165,7 +168,7 @@ export const Cell = memo(
                   ref={editorRef}
                   text={cell.text}
                   awareness={awareness ?? null}
-                  language={cell.type === 'code' ? 'python' : cell.type}
+                  language={cell.type === 'code' ? codeLanguage : cell.type}
                   editable={writable}
                   showLineNumbers={lineNumbers}
                   keys={keysRef}

@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import type { Report } from '@srh/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Providers } from '@/app/providers';
+import { resetGatewayForTest } from '@/lib/local-gateway';
 import { ReportDetailPage } from './ReportDetailPage';
 
 const CONTENT = `## 本周进展
@@ -93,13 +94,6 @@ describe('ReportDetailPage', () => {
         current = { ...current, ...(JSON.parse(String(init?.body)) as Partial<Report>) };
         return json(current);
       }
-      if (url === '/api/v1/projects/p1/reports/r1/todos') {
-        const { items } = JSON.parse(String(init?.body)) as { items: unknown[] };
-        return json(
-          items.map((_, i) => ({ id: `t${i}` })),
-          201,
-        );
-      }
       if (url === '/api/v1/projects/p1/reports/r1') return json(current);
       return json({ error: { code: 'not_found', message: '没有' } }, 404);
     });
@@ -153,23 +147,12 @@ describe('ReportDetailPage', () => {
     );
   });
 
-  it('拆成待办：抽取计划条目并提交', async () => {
+  it('行动项保留在汇报正文', async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: '拆成待办' }));
-    const dialog = await screen.findByRole('dialog', { name: '拆成待办' });
-    const titles = within(dialog).getAllByRole('textbox') as HTMLInputElement[];
-    expect(titles.map((t) => t.value)).toEqual(['完成消融实验', '写方法部分']);
-
-    fireEvent.change(within(dialog).getByLabelText('第 2 条指派给'), { target: { value: 'u2' } });
-    fireEvent.click(within(dialog).getByLabelText('创建第 1 条'));
-    fireEvent.click(within(dialog).getByRole('button', { name: '创建 1 条待办' }));
-
-    await waitFor(() => {
-      const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/todos'));
-      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-        items: [{ title: '写方法部分', assigneeId: 'u2' }],
-      });
-    });
+    const editor = await screen.findByLabelText('汇报正文（Markdown）');
+    expect((editor as HTMLTextAreaElement).value).toContain('完成消融实验');
+    expect(screen.queryByRole('button', { name: '拆成待办' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '请求审阅' })).toBeNull();
   });
 
   it('生成中：显示 agent 光带骨架；失败时显示原因与重试', async () => {
@@ -226,5 +209,69 @@ describe('ReportDetailPage', () => {
         fetchMock.mock.calls.some(([url]) => String(url).endsWith('/reports/r1/regenerate')),
       ).toBe(true),
     );
+  });
+
+  it('录音转写：录音只发给本机网关，转写稿追加到正文末尾并保存', async () => {
+    resetGatewayForTest();
+    const base = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'http://127.0.0.1:47831/health')
+        return json({
+          ok: true,
+          app: 'srh-compute-node',
+          nodeId: 'cnd_1',
+          name: '本机',
+          transcription: true,
+          transcriptionModel: 'whisper',
+          transcriptionDevice: 'NPU',
+        });
+      if (url.startsWith('/api/v1/compute/gateway/token'))
+        return json({ nodeId: 'cnd_1', token: 'gwt.t', expiresAt: '2999-01-01T00:00:00Z' });
+      if (url === 'http://127.0.0.1:47831/v1/audio/transcriptions')
+        return json({ text: '今天讨论了消融实验的设计。' });
+      return base(input, init);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '录音转写' }));
+    expect(await screen.findByText('本机转写已就绪')).toBeInTheDocument();
+    expect(screen.getByText('NPU')).toBeInTheDocument();
+    const file = new File(['RIFF'], 'meeting.wav', { type: 'audio/wav' });
+    fireEvent.change(screen.getByLabelText('选择录音文件'), { target: { files: [file] } });
+    const transcript = (await screen.findByLabelText('转写原文')) as HTMLTextAreaElement;
+    expect(transcript.value).toBe('今天讨论了消融实验的设计。');
+    fireEvent.click(screen.getByRole('button', { name: '插入汇报' }));
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH');
+      const body = JSON.parse(String(patch?.[1]?.body)) as { content: string };
+      expect(body.content.startsWith(CONTENT.trimEnd())).toBe(true);
+      expect(body.content).toContain('## 组会录音转写');
+      expect(body.content).toContain('今天讨论了消融实验的设计。');
+    });
+    // 录音没有发到研协服务器
+    const toServer = fetchMock.mock.calls.filter(
+      ([u, init]) => String(u).startsWith('/api/') && init?.body instanceof FormData,
+    );
+    expect(toServer).toHaveLength(0);
+  });
+
+  it('录音转写：本机没有网关时明确提示未启动，上传区不可用', async () => {
+    resetGatewayForTest();
+    const base = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('http://127.0.0.1:47831'))
+        throw new TypeError('Failed to fetch');
+      return base(input, init);
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '录音转写' }));
+    expect(await screen.findByText('本机转写服务未启动')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /选择或拖入组会录音/ })).toBeDisabled();
   });
 });

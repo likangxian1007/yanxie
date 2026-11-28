@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { newId, type FileObject, type OutputItem, type Page, type Project } from '@srh/shared';
+import {
+  newId,
+  type Message,
+  type Thread,
+  type FileObject,
+  type OutputItem,
+  type Page,
+  type Project,
+} from '@srh/shared';
 import { makeApp, setupProject, signup, type Session, type TestApp } from './helpers';
 import { outputs, threads } from '../src/db/schema';
 import { normalizePath, readProjectFileText, writeProjectFile } from '../src/modules/files/service';
@@ -59,11 +67,12 @@ async function upload(
   s: Session,
   fields: Record<string, string>,
   file?: { name: string; type: string; data: Buffer | string },
+  scope?: 'personal' | 'project',
 ) {
   const { payload, contentType } = multipartBody(fields, file);
   return t.app.inject({
     method: 'POST',
-    url: `/api/v1${base()}`,
+    url: `/api/v1${base()}${scope ? `?attachment=${scope}` : ''}`,
     headers: { cookie: s.cookie, 'content-type': contentType },
     payload,
   });
@@ -459,5 +468,111 @@ describe('outputs', () => {
       Page<OutputItem>
     >();
     expect(mine.items[0]?.id).toBe(privateId);
+  });
+});
+
+describe('从一张图交接实验', () => {
+  it('个人首轮只发附件，第二人只看到选中的固定副本，同一操作可安全重试', async () => {
+    const root = `/projects/${project.id}`;
+    const image = {
+      name: 'baseline.png',
+      type: 'image/png',
+      data: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSuoAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    };
+    const saved = await upload(member, {}, image, 'personal');
+    expect(saved.statusCode).toBe(201);
+    const first = saved.json<FileObject>();
+    const hidden = (
+      await upload(
+        member,
+        {},
+        { name: 'notes.txt', type: 'text/plain', data: '未分享的原始记录' },
+        'personal',
+      )
+    ).json<FileObject>();
+    expect((await owner.req('GET', `${base()}/${first.id}`)).statusCode).toBe(404);
+    expect((await owner.req('GET', base())).json<FileObject[]>().map((f) => f.id)).not.toContain(
+      first.id,
+    );
+    expect(
+      (await member.req('POST', `${root}/timeline`, { body: '', fileIds: [first.id] })).statusCode,
+    ).toBe(422);
+    expect((await member.req('POST', `${root}/threads`, { body: '  ' })).statusCode).toBe(422);
+    const session = await member.req('POST', `${root}/threads`, {
+      body: '',
+      fileIds: [first.id, hidden.id],
+      requestId: 'same-personal-upload',
+    });
+    expect(session.statusCode).toBe(201);
+    const thread = session.json<Thread>();
+    expect(thread.title).toBe('baseline.png');
+    const replay = await member.req('POST', `${root}/threads`, {
+      fileIds: [first.id, hidden.id],
+      requestId: 'same-personal-upload',
+    });
+    expect(replay.json<Thread>().id).toBe(thread.id);
+    expect(
+      (
+        await member.req('POST', `${root}/threads`, {
+          body: '另一条',
+          requestId: 'same-personal-upload',
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (await owner.req('POST', `${base()}/${first.id}/attachment`, { scope: 'personal' }))
+        .statusCode,
+    ).toBe(404);
+    const forward = `${root}/threads/${thread.id}/forward`;
+    const selection = { messageId: thread.rootMessageId, text: '', fileIds: [first.id] };
+    const body = { selection, requestId: 'meeting-one', note: '换成去年的基线，结论还成立吗？' };
+    expect((await owner.req('POST', forward, body)).statusCode).toBe(404);
+    const [a, b] = await Promise.all([
+      member.req('POST', forward, body),
+      member.req('POST', forward, body),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([201, 201]);
+    const post = a.json<Message>();
+    expect(b.json<Message>().id).toBe(post.id);
+    expect(post.outputs).toHaveLength(1);
+    expect(post.outputs[0]?.ref).not.toBe(first.id);
+    const privateCopy = (
+      await owner.req('POST', `${base()}/${post.outputs[0]!.ref}/attachment`, { scope: 'personal' })
+    ).json<FileObject>();
+    expect(privateCopy.visibility).toBe('personal');
+    expect((await member.req('GET', `${base()}/${privateCopy.id}`)).statusCode).toBe(404);
+    expect((await owner.req('POST', `${root}/messages/${post.id}/follow-up`, {})).statusCode).toBe(
+      404,
+    );
+    expect(
+      (
+        await t.app.inject({
+          method: 'GET',
+          url: `/api/v1${base()}/${post.outputs[0]!.ref}`,
+          headers: { cookie: owner.cookie },
+        })
+      ).rawPayload,
+    ).toEqual(image.data);
+    expect((await owner.req('GET', `${base()}/${hidden.id}`)).statusCode).toBe(404);
+    const update = (
+      await member.req('POST', `${root}/threads/${thread.id}/messages`, {
+        body: '新结论：只在去年的划分成立。内部备注暂不发布。',
+      })
+    ).json<Message>();
+    const next = (
+      await member.req('POST', forward, {
+        selection: { messageId: update.id, text: '只在去年的划分成立。' },
+        requestId: 'meeting-two',
+      })
+    ).json<Message>();
+    expect(next.id).not.toBe(post.id);
+    expect(next.meta.summary).toBe('只在去年的划分成立。');
+    expect(JSON.stringify(next)).not.toContain('内部备注');
+    expect((await owner.req('GET', `${root}/messages/${post.id}`)).json<Message>().outputs).toEqual(
+      post.outputs,
+    );
   });
 });

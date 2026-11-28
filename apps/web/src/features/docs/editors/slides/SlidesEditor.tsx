@@ -40,6 +40,7 @@ import {
   MenuItem,
   MenuLabel,
   MenuSeparator,
+  PointAnchor,
   Select,
   Skeleton,
   toast,
@@ -1153,13 +1154,7 @@ export function SlidesEditor({
         onOpenChange={(open) => {
           if (!open) setMenu(null);
         }}
-        trigger={
-          <span
-            aria-hidden
-            className="pointer-events-none fixed size-px"
-            style={{ left: menu?.x ?? -10, top: menu?.y ?? -10 }}
-          />
-        }
+        trigger={<PointAnchor at={menu} className="size-px" />}
       >
         {menuRef && (
           <>

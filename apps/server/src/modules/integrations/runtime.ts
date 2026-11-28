@@ -4,7 +4,13 @@ import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Multipart } from '@fastify/multipart';
 import { and, eq, lt, sql } from 'drizzle-orm';
-import { ApiError, newId, type AccessLevel, type ShareResourceKind } from '@srh/shared';
+import {
+  ApiError,
+  COMPUTE_WS_PATH,
+  newId,
+  type AccessLevel,
+  type ShareResourceKind,
+} from '@srh/shared';
 import {
   apiOperationAudit,
   apiOperationRequests,
@@ -102,7 +108,7 @@ export async function authorizeOperationResultTarget(
     if (!version) throw new ApiError('not_found', '版本不存在');
     if (version.targetKind === 'document') docId = version.targetId;
   }
-  if (!docId && target.proposalId && !op.path.includes('/plans/')) {
+  if (!docId && target.proposalId) {
     const [proposal] = await req.server.ctx.db.db
       .select()
       .from(changeProposals)
@@ -178,6 +184,8 @@ export function installIntegrationRuntime(app: FastifyInstance, catalog: Operati
     if (!req.url.startsWith('/api/v1/')) return;
     // Transport authentication has its own HTTP challenge and cannot be recursively invoked.
     if (req.routeOptions.url === '/api/v1/mcp') return;
+    // 算力节点用自己的节点令牌（Bearer cnt_…），不是 API 令牌（docs/compute.md）
+    if (req.routeOptions.url === COMPUTE_WS_PATH) return;
     if (!bearerFromHeader(req.headers.authorization)) return;
     const auth = await bearerAuthFor(req);
     if (!auth) return;

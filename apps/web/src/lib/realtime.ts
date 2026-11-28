@@ -160,15 +160,13 @@ export function presenceFromPath(pathname: string): PresenceTarget {
     threads: id ? 'thread' : 'threads',
     docs: id ? 'document' : 'docs',
     library: id ? 'paper' : 'library',
-    board: 'board',
-    todos: 'todos',
-    tasks: 'tasks',
+
     notebooks: id ? 'notebook' : 'notebooks',
     research: id ? 'research_record' : 'research',
-    reviews: id ? 'review' : 'reviews',
+
     proposals: 'proposal',
     reports: id ? 'report' : 'reports',
-    plans: 'plans',
+
     inbox: 'inbox',
     settings: 'settings',
     help: 'help',
@@ -187,19 +185,16 @@ export const VIEW_LABEL: Record<string, string> = {
   document: tr('文档'),
   library: tr('文献库'),
   paper: tr('论文'),
-  board: tr('看板'),
-  todos: tr('待办'),
-  tasks: tr('任务'),
+
   notebooks: 'Notebook',
   notebook: 'Notebook',
   research: tr('研究空间'),
   research_record: tr('研究空间'),
-  reviews: tr('审阅'),
-  review: tr('审阅'),
+
   proposal: tr('改动提案'),
   reports: tr('组会汇报'),
   report: tr('组会汇报'),
-  plans: tr('方案与依据'),
+
   inbox: tr('待我处理'),
   settings: tr('设置'),
   help: tr('帮助中心'),

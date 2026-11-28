@@ -47,10 +47,6 @@ const SERVER_TOOLS = [
   'create_experiment',
   'log_experiment',
   'update_experiment',
-  'create_card',
-  'update_card',
-  'create_todo',
-  'request_review',
   'draft_report',
   'library_search',
   'library_read',
@@ -80,6 +76,9 @@ const SERVER_TOOLS = [
   'read_notebook',
   'edit_notebook',
   'run_notebook_cells',
+  'spawn_subagent',
+  'list_subagents',
+  'stop_subagent',
 ];
 
 let n = 0;

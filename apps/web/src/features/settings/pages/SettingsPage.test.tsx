@@ -17,6 +17,9 @@ vi.mock('../components/InvitesSection', () => ({
 vi.mock('../components/InstructionsSection', () => ({
   InstructionsSection: () => <div>section:instructions</div>,
 }));
+vi.mock('../components/BoundariesSection', () => ({
+  BoundariesSection: () => <div>section:boundaries</div>,
+}));
 vi.mock('../components/MemorySection', () => ({ MemorySection: () => <div>section:memory</div> }));
 vi.mock('../components/RoutinesSection', () => ({
   RoutinesSection: () => <div>section:routines</div>,
@@ -33,8 +36,14 @@ vi.mock('../components/NotifySection', () => ({
 vi.mock('@/features/versioning/components/VersioningSection', () => ({
   VersioningSection: () => <div>section:versioning</div>,
 }));
+vi.mock('@/features/notebooks/components/envs/KernelEnvSection', () => ({
+  KernelEnvSection: () => <div>section:kernel-env</div>,
+}));
 vi.mock('../components/harness/ModelsSection', () => ({
   ModelsSection: () => <div>section:models</div>,
+}));
+vi.mock('../components/harness/ModelDefaultsSection', () => ({
+  ModelDefaultsSection: () => <div>section:model-defaults</div>,
 }));
 vi.mock('../components/harness/McpSection', () => ({ McpSection: () => <div>section:mcp</div> }));
 vi.mock('../components/harness/SkillsSection', () => ({
@@ -88,7 +97,7 @@ describe('设置目录与分区路由', () => {
     renderAt('?tab=unknown');
     expect(screen.getByText('section:general')).toBeInTheDocument();
   });
-  it('全部 15 个分区按个人、课题、智能体分组，保留路径并支持键盘移动', () => {
+  it('设置分区和运行诊断入口保留各自路径，支持键盘移动', () => {
     renderAt('?tab=commands', true);
     const nav = screen.getByRole('navigation', { name: '设置分区' });
     expect(
@@ -97,7 +106,7 @@ describe('设置目录与分区路由', () => {
         .map((node) => node.textContent),
     ).toEqual(['个人', '课题', '智能体']);
     const links = within(nav).getAllByRole('link');
-    expect(links).toHaveLength(15);
+    expect(links).toHaveLength(19);
     expect(links.map((node) => node.textContent)).toEqual([
       '个人与外观',
       '接入',
@@ -107,6 +116,8 @@ describe('设置目录与分区路由', () => {
       '邀请',
       '项目记忆',
       '版本与提案',
+      '计算环境',
+      '用量',
       '协调者指令',
       '定时任务',
       '模型',
@@ -114,12 +125,23 @@ describe('设置目录与分区路由', () => {
       '技能',
       '快捷指令',
       '角色配置',
+      '混合 AI 运行诊断',
+      '算力节点与调度',
     ]);
+    const diagnostics = within(nav).getByRole('link', { name: '混合 AI 运行诊断' });
+    expect(diagnostics).toHaveAttribute('href', '/hybrid');
+    const compute = within(nav).getByRole('link', { name: '算力节点与调度' });
+    expect(compute).toHaveAttribute('href', '/compute');
+    // 用量是独立页面，不是设置 tab
+    const usage = within(nav).getByRole('link', { name: '用量' });
+    expect(usage.getAttribute('href')).toMatch(/\/usage$/u);
     expect(
       new Set(
-        links.map((node) =>
-          new URL(node.getAttribute('href')!, 'http://localhost').searchParams.get('tab'),
-        ),
+        links
+          .filter((node) => node !== diagnostics && node !== compute && node !== usage)
+          .map((node) =>
+            new URL(node.getAttribute('href')!, 'http://localhost').searchParams.get('tab'),
+          ),
       ),
     ).toEqual(new Set(SETTINGS_TABS));
     expect(within(nav).getByRole('link', { name: '快捷指令' })).toHaveAttribute(

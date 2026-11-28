@@ -23,6 +23,8 @@ export async function notifyDelivered(ctx: AppContext, session: SessionRow): Pro
   if (session.role !== 'thread' || !session.threadId) return;
   const [t] = await ctx.db.db.select().from(threads).where(eq(threads.id, session.threadId));
   if (!t || t.kind !== 'project') return;
+  // 成员对这个线程禁言了协调者：交付由成员自己看，不叫协调者来推进
+  if (t.coordinatorMutedAt) return;
   const [coord] = await ctx.db.db
     .select()
     .from(agentSessions)

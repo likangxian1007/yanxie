@@ -32,8 +32,8 @@ export const INBOX_KIND_META: Record<InboxKind, InboxKindMeta> = {
     text: 'text-warning',
   },
   review: {
-    label: tr('请你审阅'),
-    filterLabel: tr('审阅'),
+    label: tr('内容已移除'),
+    filterLabel: tr('内容已移除'),
     icon: BadgeCheck,
     tile: 'bg-surface text-agent ring-line',
     text: 'text-agent-text',
@@ -75,10 +75,9 @@ export const INBOX_KIND_META: Record<InboxKind, InboxKindMeta> = {
   },
 };
 
-/** 筛选条顺序 = 优先级顺序（决策 → 审阅 → 冲突 → 提及/复核 → 指派 → 完成）。 */
+/** 筛选条顺序 = 优先级顺序（决策 → 冲突 → 提及/复核 → 指派 → 完成）。 */
 export const INBOX_FILTER_KINDS: InboxKind[] = [
   'decision',
-  'review',
   'conflict',
   'mention',
   'recheck',

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -10,6 +10,7 @@ import type { AppContext } from './context';
 import type { DbHandle } from './db/client';
 import { registerErrorHandling } from './lib/http';
 import { apiModules, healthModule } from './modules';
+import { publicPressPage } from './modules/publishing/page';
 import { startNotifyPump } from './modules/notify/pump';
 import { resolveAccessPolicy, type AccessPolicy } from './realtime/access';
 import { EventBus } from './realtime/bus';
@@ -89,15 +90,24 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
         const p = filePath.replace(/\\/gu, '/');
         const root = webDist.replace(/\\/gu, '/');
         const rel = p.startsWith(root) ? p.slice(root.length) : p;
+        // /avatars 下是预置头像，同一个 id 的图片不会变（见 tools/avatars/generate.mjs），缓存一周
         reply.header(
           'Cache-Control',
-          rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+          rel.startsWith('/assets/')
+            ? 'public, max-age=31536000, immutable'
+            : rel.startsWith('/avatars/')
+              ? 'public, max-age=604800'
+              : 'no-cache',
         );
       },
     });
   }
 
-  app.setNotFoundHandler((req, reply) => {
+  const pressShell =
+    webDist && existsSync(resolve(webDist, 'index.html'))
+      ? readFileSync(resolve(webDist, 'index.html'), 'utf8')
+      : '';
+  app.setNotFoundHandler(async (req, reply) => {
     const isApi =
       req.url.startsWith('/api/') || req.url.startsWith('/ws') || req.url.startsWith('/collab');
     // 带扩展名的路径（/assets/x.js、/favicon.svg）找不到就是 404，不能回退成 index.html，
@@ -111,6 +121,14 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       webDist &&
       existsSync(resolve(webDist, 'index.html'))
     ) {
+      if (path === '/press' || path.startsWith('/press/')) {
+        const page = await publicPressPage(ctx, pressShell, req.url);
+        return reply
+          .code(page.status)
+          .header('Cache-Control', 'no-store')
+          .type('text/html; charset=utf-8')
+          .send(page.html);
+      }
       return reply.sendFile('index.html');
     }
     const err = new ApiError('not_found', `找不到 ${req.method} ${req.url.split('?')[0]}`);

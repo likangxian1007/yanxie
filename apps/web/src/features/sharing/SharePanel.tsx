@@ -302,7 +302,13 @@ function OwnerPanel({
           <ul className="mt-1 flex flex-col" aria-label={tr('已邀请的人')}>
             {s.grants.map((g) => (
               <li key={g.userId} className="flex min-h-11 items-center gap-2.5 py-1">
-                <Avatar name={g.name} color={g.avatarColor} size={24} />
+                <Avatar
+                  name={g.name}
+                  color={g.avatarColor}
+                  src={g.avatarUrl}
+                  userId={g.userId}
+                  size={24}
+                />
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="flex items-center gap-1.5 truncate text-small text-fg">
                     {g.name}

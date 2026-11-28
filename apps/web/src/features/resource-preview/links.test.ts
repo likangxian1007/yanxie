@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parsePreview, previewHref, previewReturnTo, resourcePageHref } from './links';
 
 describe('资源预览链接', () => {
-  it.each(['doc', 'paper', 'experiment', 'review', 'report'] as const)(
+  it.each(['doc', 'paper', 'experiment', 'report'] as const)(
     '解析 %s 类型且保留列表上下文',
     (type) => {
       expect(parsePreview(`${type}:id_a`)).toEqual({ type, id: 'id_a' });
@@ -19,8 +19,9 @@ describe('资源预览链接', () => {
       expect(url.searchParams.get('preview')).toBe(`${type}:id_a`);
     },
   );
-  it.each([null, '', 'unknown:id', 'doc:', 'doc:a/b', 'paper:a:b'])('忽略无效值 %s', (value) =>
-    expect(parsePreview(value)).toBeNull(),
+  it.each([null, '', 'unknown:id', 'review:id', 'doc:', 'doc:a/b', 'paper:a:b'])(
+    '忽略无效值 %s',
+    (value) => expect(parsePreview(value)).toBeNull(),
   );
   it('完整页保留可直接恢复的 returnTo', () => {
     const returnTo = previewReturnTo({

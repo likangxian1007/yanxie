@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message, OutputRef, User } from '@srh/shared';
@@ -34,9 +35,13 @@ const message = (outputs: OutputRef[]): Message => ({
 
 function renderMessage(outputs: OutputRef[]) {
   return render(
-    <MemoryRouter>
-      <MessageItem projectId="p" message={message(outputs)} me={me} />
-    </MemoryRouter>,
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <MessageItem projectId="p" message={message(outputs)} me={me} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -49,12 +54,35 @@ describe('消息里的图片附件', () => {
     const img = within(list).getByRole('img', { name: '曲线.png' });
     expect(img).toHaveAttribute('src', '/api/v1/projects/p/files/f1');
     expect(img).toHaveAttribute('loading', 'lazy');
-    expect(img).toHaveClass('object-cover');
+    expect(img).toHaveClass('object-contain');
     // 框尺寸固定，图片晚到不改变消息高度
     expect(img.closest('button')).toHaveClass('h-[180px]', 'w-[240px]');
     expect(screen.getByText('数据.csv')).toBeInTheDocument();
     expect(screen.getByText('logo.svg')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'logo.svg' })).toBeNull();
+  });
+
+  it('交付保留原问题及输入的固定文件链接', () => {
+    const item = message([file('f1', '去年基线.png')]);
+    item.author.kind = 'agent';
+    item.meta.deliverySources = {
+      requests: [{ id: 'msg_source', excerpt: '使用去年划分' }],
+      files: [{ id: 'fil_fixed', title: 'baseline.csv' }],
+    };
+    render(
+      <MemoryRouter>
+        <MessageItem projectId="p" message={item} me={me} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('查看条件与来源'));
+    expect(screen.getByRole('link', { name: 'baseline.csv' })).toHaveAttribute(
+      'href',
+      '/api/v1/projects/p/files/fil_fixed',
+    );
+    expect(screen.getByRole('link', { name: '使用去年划分' })).toHaveAttribute(
+      'href',
+      '/p/p/go/msg_source',
+    );
   });
 
   it('多张图片排成网格，加载完成后去掉骨架', () => {

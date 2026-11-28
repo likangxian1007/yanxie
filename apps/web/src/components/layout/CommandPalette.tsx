@@ -33,7 +33,7 @@ import { ROLE_LABEL, useMembers, useThreads } from '@/lib/project';
 import { useLogout, useMe } from '@/lib/session';
 import { useThemeStore } from '@/lib/theme';
 import { useLayoutStore } from './layout-store';
-import { INBOX_NAV, MAIN_NAV, projectPath, SETTINGS_NAV } from './nav-items';
+import { COMPUTE_NAV, INBOX_NAV, MAIN_NAV, projectPath, SETTINGS_NAV } from './nav-items';
 import {
   DOC_SEARCH_DEBOUNCE_MS,
   filterMembers,
@@ -165,7 +165,12 @@ function PaletteBody({ projectId, onClose }: { projectId: string; onClose: () =>
         group: tr('跳转'),
         label: item.label,
         icon: item.icon,
-        keywords: item.to,
+        keywords:
+          item.to === 'press'
+            ? '投稿 期刊 会议 征稿 刊会 journal conference submission call for papers'
+            : item.to === COMPUTE_NAV.to
+              ? '云主机 算力 服务器 租用 GPU SSH 终端 compute cloud host server'
+              : item.to,
         run: go(projectPath(projectId, item.to)),
       });
     }
@@ -305,7 +310,15 @@ function PaletteBody({ projectId, onClose }: { projectId: string; onClose: () =>
         group: tr('成员'),
         label: m.user.name,
         hint: `${ROLE_LABEL[m.role]} · ${m.user.email}`,
-        leading: <Avatar name={m.user.name} color={m.user.avatarColor} size={20} aria-hidden />,
+        leading: (
+          <Avatar
+            name={m.user.name}
+            color={m.user.avatarColor}
+            src={m.user.avatarUrl}
+            size={20}
+            aria-hidden
+          />
+        ),
         remote: true,
         run: go(`${projectPath(projectId, 'settings')}?tab=members`),
       });

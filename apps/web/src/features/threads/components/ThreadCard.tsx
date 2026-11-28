@@ -1,7 +1,15 @@
+import { labelRoot } from '@/lib/label-path';
 import { forwardRef, useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { motion } from 'motion/react';
-import { CircleCheck, MessageSquare, Pin, SquareArrowOutUpRight } from 'lucide-react';
+import {
+  BellOff,
+  CircleCheck,
+  MessageSquare,
+  Pin,
+  SquareArrowOutUpRight,
+  Target,
+} from 'lucide-react';
 import { checklistProgress, parseChecklist, type AgentSession, type Thread } from '@srh/shared';
 import {
   AgentThinking,
@@ -15,6 +23,7 @@ import {
 import { cn } from '@/lib/cn';
 import { paletteFromString } from '@/lib/palette';
 import { displayTextClass, STATUS_DOT_CLASS, threadDisplay } from '@/lib/status';
+import { goalOf, goalSummary } from '@/features/harness/goal';
 import { ChecklistView } from './ChecklistView';
 import { ThreadActionsMenu } from './ThreadActions';
 import { useThreadContextMenu } from './thread-actions';
@@ -23,6 +32,8 @@ import { tr } from '@/lib/i18n';
 export interface ThreadCardOwner {
   name: string;
   color?: number | undefined;
+  /** 头像（User.avatarUrl 的取值） */
+  src?: string | null | undefined;
 }
 
 export interface ThreadCardProps extends Omit<CardProps, 'children'> {
@@ -168,6 +179,7 @@ const ThreadCardBody = forwardRef<
   const progress = checklistProgress(checklist);
   const total = checklist.lines.length;
   const done = checklist.lines.filter((l) => l.mark === 'done').length;
+  const goal = goalOf(agent);
 
   if (!compact)
     return (
@@ -192,12 +204,37 @@ const ThreadCardBody = forwardRef<
             {pinned && (
               <Pin size={12} aria-label={tr('已置顶')} className="shrink-0 text-fg-subtle" />
             )}
+            {thread.coordinatorMutedAt && (
+              <BellOff
+                size={12}
+                strokeWidth={1.75}
+                aria-label={tr('协调者已禁言')}
+                className="shrink-0 text-fg-subtle"
+              />
+            )}
             {thread.label && (
               <span className="hidden max-w-24 truncate rounded-sm bg-subtle px-1.5 py-0.5 text-caption font-normal text-fg-muted lg:inline">
                 {thread.label}
               </span>
             )}
           </div>
+          {goal && (
+            <p
+              className={cn(
+                'mt-0.5 flex min-w-0 items-center gap-1.5 text-small',
+                goal.status === 'blocked' ? 'text-warning' : 'text-fg-muted',
+              )}
+              title={goal.text}
+            >
+              <Target
+                size={13}
+                strokeWidth={1.75}
+                aria-label={tr('目标')}
+                className={cn('shrink-0', goal.status === 'active' && 'text-accent-text')}
+              />
+              <span className="min-w-0 truncate">{goalSummary(goal)}</span>
+            </p>
+          )}
           <p className="mt-0.5 flex min-w-0 items-center gap-2 truncate text-small text-fg-subtle">
             {current && <span className="truncate">{current.text}</span>}
             <span className="shrink-0">
@@ -228,7 +265,7 @@ const ThreadCardBody = forwardRef<
           <span className="inline-flex min-w-0 items-center gap-1.5 text-small text-fg-muted lg:col-start-3 lg:row-start-1">
             {owner ? (
               <>
-                <Avatar name={owner.name} color={owner.color} size={20} />
+                <Avatar name={owner.name} color={owner.color} src={owner.src} size={20} />
                 <span className="truncate">{owner.name}</span>
               </>
             ) : (
@@ -292,7 +329,10 @@ const ThreadCardBody = forwardRef<
                 />
               )}
               {thread.label && !compact && (
-                <Badge color={paletteFromString(thread.label)} className="hidden sm:inline-flex">
+                <Badge
+                  color={paletteFromString(labelRoot(thread.label))}
+                  className="hidden sm:inline-flex"
+                >
                   {thread.label}
                 </Badge>
               )}
@@ -385,7 +425,7 @@ const ThreadCardBody = forwardRef<
           {compact && <RelativeTime iso={thread.lastActivityAt} className="truncate" />}
           {owner && (
             <span className="ml-auto inline-flex min-w-0 items-center gap-1.5">
-              <Avatar name={owner.name} color={owner.color} size={20} />
+              <Avatar name={owner.name} color={owner.color} src={owner.src} size={20} />
               <span className={cn('truncate', compact ? 'sr-only' : 'hidden sm:inline')}>
                 {tr('{name} 发起', { name: owner.name })}
               </span>

@@ -229,3 +229,7 @@ bash /opt/yanxie/tools/deploy/deploy.sh
 - 链接 30 分钟内有效、只能用一次；新的申请会作废之前的链接；重置成功后该账号所有登录会话失效。
 - 限流：同一邮箱 15 分钟内最多 3 次、同一 IP 15 分钟内最多 20 次，超出 429。不管邮箱是否注册，响应都一样。
 - 发信在后台进行、不阻塞接口；失败只写 warn 日志（`[mail] 发送失败`），可用 `docker compose logs server | grep mail` 排查。
+
+### 投稿文件排版
+
+Compose 会一并构建、启动 `press-renderer`。应用与排版服务通过 `press-socket` 卷交换本地请求。排版容器使用临时工作目录，以 Pandoc 导入已授权的课题文档，以 LibreOffice 和离线 TeX 宏包排出送审副本。作者在排版服务恢复后可打开原稿重新生成副本。单独运行 Node 服务时，需把排版进程的 socket 挂到 `PRESS_RENDER_SOCKET` 指定的位置，应用进程应有读写 socket 的权限。

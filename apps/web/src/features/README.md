@@ -14,11 +14,7 @@
 | `settings/`    | 设置（项目、成员、记忆、外观）                                      | `settings`                     | 前端线程     |
 | `harness/`     | 斜杠指令、模型 / 强度 / profile 选择（无页面，`index.ts` 导出组件） | —                              | harness 线程 |
 | `docs/`        | 协同文档                                                            | `docs`、`docs/:docId`          | 协作功能线程 |
-| `board/`       | 看板                                                                | `board`                        | 协作功能线程 |
-| `todos/`       | 待办                                                                | `todos`                        | 协作功能线程 |
-| `reviews/`     | 审阅 / LGTM                                                         | `reviews`、`reviews/:reviewId` | 协作功能线程 |
 | `reports/`     | 组会汇报                                                            | `reports`、`reports/:reportId` | 协作功能线程 |
-| `plans/`       | 方案与依据：正式方案、探索副本、提案、团队依据、个人记忆            | `plans`                        | 协作功能线程 |
 
 外壳与基础组件（`components/layout/`、`components/ui/`、`lib/`、`styles/`、`app/`）归 **前端线程**。
 
@@ -36,4 +32,4 @@ features/<x>/
 - 每个页面都要有空状态、加载状态、错误状态（中文文案，见 STYLE.md §7）。
 - 跨功能 import 只允许引用别的功能明确导出的组件，避免循环依赖；拿不准就提升到 `components/`。
 
-任务入口由 `tasks/` 组合看板与待办视图；研究资料由研究空间入口承载。实验与云电脑已移除，旧链接只显示退役说明。
+研究资料由研究空间入口承载。实验与云电脑已移除，旧链接只显示退役说明。

@@ -4,7 +4,7 @@ import { BookOpen, FileText, SquareSlash, type LucideIcon } from 'lucide-react';
 import { Kbd } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { useMotionPreset } from '@/lib/motion';
-import { SLASH_GROUP_LABEL, slashOptionId, type SlashGroup, type SlashItem } from '../slash';
+import { sectionOf, slashOptionId, type SlashGroup, type SlashItem } from '../slash';
 import { tr, trServer } from '@/lib/i18n';
 
 const GROUP_ICON: Record<SlashGroup, LucideIcon> = {
@@ -56,13 +56,18 @@ export function SlashMenu({ id, items, index, grouped, onHover, onPick }: SlashM
         {items.map((item, i) => {
           const Icon = GROUP_ICON[item.group];
           const prev = items[i - 1];
-          const showGroup = grouped && (!prev || prev.group !== item.group);
+          const section = sectionOf(item);
+          const showGroup = grouped && (!prev || sectionOf(prev) !== section);
           const active = i === index;
           return (
-            <div key={`${item.group}:${item.name}`} role="presentation">
+            <div
+              key={`${item.group}:${item.name}`}
+              role="presentation"
+              className="[contain-intrinsic-size:auto_36px] [content-visibility:auto]"
+            >
               {showGroup && (
                 <div role="presentation" className="px-2 pt-1.5 pb-1 text-caption text-fg-subtle">
-                  {SLASH_GROUP_LABEL[item.group]}
+                  {section}
                 </div>
               )}
               <div
@@ -101,6 +106,11 @@ export function SlashMenu({ id, items, index, grouped, onHover, onPick }: SlashM
                   <span className="min-w-0 truncate text-caption font-normal text-fg-subtle sm:ml-auto sm:text-right">
                     {trServer(item.description)}
                   </span>
+                  {item.usage ? (
+                    <span className="shrink-0 text-caption font-normal text-fg-subtle tabular-nums">
+                      {tr('用过 {count} 次', { count: item.usage })}
+                    </span>
+                  ) : null}
                 </span>
               </div>
             </div>

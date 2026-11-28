@@ -9,4 +9,6 @@ export const BILLING_INTERACTIVE_ROUTES = new Set([
   'GET /billing/projects/:id/turns',
   'POST /billing/projects/:id/transfer',
   'PUT /billing/projects/:id/members/:userId/cap',
+  // 课题用量（API.md §2.24.2）：与积分明细同级，只给网页会话
+  'GET /projects/:projectId/usage',
 ]);

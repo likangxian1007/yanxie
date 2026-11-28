@@ -2,11 +2,11 @@ import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { ThreadSummary, ThreadWaiting } from '@srh/shared';
 import type { AppContext } from '../../context';
-import { decisions, inboxItems, outputs, projectMembers, reviews, threads } from '../../db/schema';
+import { decisions, inboxItems, outputs, projectMembers, threads } from '../../db/schema';
 import { requireProject } from '../auth/guard';
 
 type WaitingKind = ThreadWaiting['kind'];
-const WAITING_KINDS: WaitingKind[] = ['decision', 'review', 'mention', 'conflict'];
+const WAITING_KINDS: WaitingKind[] = ['decision', 'mention', 'conflict'];
 
 /** 收件箱 href 里的线程 id：/p/:pid/threads/:tid[?…] */
 export function threadIdFromHref(href: string): string | null {
@@ -52,7 +52,6 @@ export async function threadSummaries(
         userId: inboxItems.userId,
         kind: inboxItems.kind,
         href: inboxItems.href,
-        sourceId: inboxItems.sourceId,
         createdAt: inboxItems.createdAt,
       })
       .from(inboxItems)
@@ -69,27 +68,13 @@ export async function threadSummaries(
       .where(eq(projectMembers.projectId, projectId)),
   ]);
 
-  // 审阅条目的 href 指向审阅页：经 reviews.threadId 找回线程
-  const reviewIds = inbox.filter((i) => i.kind === 'review').map((i) => i.sourceId);
-  const reviewThread = new Map<string, string>();
-  if (reviewIds.length > 0) {
-    const rs = await db
-      .select({ id: reviews.id, threadId: reviews.threadId })
-      .from(reviews)
-      .where(inArray(reviews.id, reviewIds));
-    for (const r of rs) if (r.threadId) reviewThread.set(r.id, r.threadId);
-  }
-
   const memberIds = new Set(members.map((m) => m.userId));
   const idSet = new Set(ids);
   const waiting = new Map<string, ThreadWaiting[]>();
   const sorted = [...inbox].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   for (const item of sorted) {
     if (!memberIds.has(item.userId)) continue;
-    const tid =
-      item.kind === 'review'
-        ? (reviewThread.get(item.sourceId) ?? threadIdFromHref(item.href))
-        : threadIdFromHref(item.href);
+    const tid = threadIdFromHref(item.href);
     if (!tid || !idSet.has(tid)) continue;
     const list = waiting.get(tid) ?? [];
     const kind = item.kind as WaitingKind;

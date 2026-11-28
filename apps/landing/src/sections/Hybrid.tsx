@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, Cloud, Cpu, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowDown, ArrowRight, Cloud, Cpu, Mic, RefreshCw, ShieldCheck } from 'lucide-react';
 
 import { cx, Reveal, SectionHeading, SpotCard, useTicker } from '../components/fx';
 import { useLang } from '../i18n';
@@ -180,6 +180,27 @@ export function Hybrid() {
             );
           })}
         </div>
+        {/* 组会录音本机 NPU 转写（#133）：只在本机，线上不开，不回退云端 */}
+        <Reveal className="mt-4">
+          <SpotCard className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:p-6">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-raised text-agent">
+              <Mic className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-medium text-fg">{h.transcribe.title}</h3>
+                <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-xs text-success">
+                  <Cpu className="size-3" />
+                  {h.transcribe.tag}
+                </span>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-muted">{h.transcribe.desc}</p>
+              <p className="mt-3 font-mono text-[11px] leading-5 break-words text-faint">
+                {h.transcribe.meta}
+              </p>
+            </div>
+          </SpotCard>
+        </Reveal>
         <div className="mt-10 grid gap-8 lg:grid-cols-2">
           <Reveal className="min-w-0">
             <h3 className="font-medium text-fg">{h.dash.title}</h3>

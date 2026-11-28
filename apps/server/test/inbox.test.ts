@@ -31,19 +31,19 @@ const item = (userId: string, kind: InboxItem['kind'], sourceId: string, title =
   });
 
 describe('inbox', () => {
-  let review: InboxItem;
+  let decision: InboxItem;
 
   it('creates with dedupe and inbox.created event', async () => {
     await item(member.user.id, 'finished', 'thr_1');
     await sleep(5);
     await item(member.user.id, 'mention', 'msg_1');
     await sleep(5);
-    review = await item(member.user.id, 'review', 'rev_1');
+    decision = await item(member.user.id, 'decision', 'dec_1');
     await sleep(5);
     await item(member.user.id, 'mention', 'msg_2');
-    const dup = await item(member.user.id, 'review', 'rev_1', '另一个标题');
-    expect(dup.id).toBe(review.id);
-    expect(dup.title).toBe('rev_1');
+    const dup = await item(member.user.id, 'decision', 'dec_1', '另一个标题');
+    expect(dup.id).toBe(decision.id);
+    expect(dup.title).toBe('dec_1');
     await item(owner.user.id, 'decision', 'dec_1');
 
     const evs = await t.app.ctx.bus.listSince(project.id, 0, 1000);
@@ -54,32 +54,34 @@ describe('inbox', () => {
     const res = await member.req('GET', '/inbox');
     expect(res.statusCode).toBe(200);
     const items = res.json<InboxItem[]>();
-    expect(items.map((i) => i.sourceId)).toEqual(['rev_1', 'msg_2', 'msg_1', 'thr_1']);
+    expect(items.map((i) => i.sourceId)).toEqual(['dec_1', 'msg_2', 'msg_1', 'thr_1']);
     expect(items.every((i) => i.userId === member.user.id)).toBe(true);
     const scoped = await member.req('GET', `/inbox?projectId=${project.id}&done=false`);
     expect(scoped.json<InboxItem[]>()).toHaveLength(4);
   });
 
   it('patch read/done; other user gets 404', async () => {
-    expect((await owner.req('PATCH', `/inbox/${review.id}`, { read: true })).statusCode).toBe(404);
-    const r = await member.req('PATCH', `/inbox/${review.id}`, { read: true });
+    expect((await owner.req('PATCH', `/inbox/${decision.id}`, { read: true })).statusCode).toBe(
+      404,
+    );
+    const r = await member.req('PATCH', `/inbox/${decision.id}`, { read: true });
     expect(r.statusCode).toBe(200);
     expect(r.json<InboxItem>().readAt).not.toBeNull();
-    const unread = await member.req('PATCH', `/inbox/${review.id}`, { read: false });
+    const unread = await member.req('PATCH', `/inbox/${decision.id}`, { read: false });
     expect(unread.json<InboxItem>().readAt).toBeNull();
-    const done = await member.req('PATCH', `/inbox/${review.id}`, { done: true });
+    const done = await member.req('PATCH', `/inbox/${decision.id}`, { done: true });
     expect(done.json<InboxItem>().doneAt).not.toBeNull();
     const open = (await member.req('GET', '/inbox')).json<InboxItem[]>();
-    expect(open.map((i) => i.id)).not.toContain(review.id);
+    expect(open.map((i) => i.id)).not.toContain(decision.id);
     const closed = (await member.req('GET', '/inbox?done=true')).json<InboxItem[]>();
-    expect(closed.map((i) => i.id)).toEqual([review.id]);
+    expect(closed.map((i) => i.id)).toEqual([decision.id]);
     const evs = await t.app.ctx.bus.listSince(project.id, 0, 1000);
     expect(
-      evs.filter((e) => e.type === 'inbox.updated' && e.payload.id === review.id),
+      evs.filter((e) => e.type === 'inbox.updated' && e.payload.id === decision.id),
     ).toHaveLength(3);
     // 完成后同来源可以再次生成新条目
-    const again = await item(member.user.id, 'review', 'rev_1');
-    expect(again.id).not.toBe(review.id);
+    const again = await item(member.user.id, 'decision', 'dec_1');
+    expect(again.id).not.toBe(decision.id);
   });
 
   it('markInboxDoneBySource', async () => {

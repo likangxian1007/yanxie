@@ -31,11 +31,81 @@ describe('落地页', () => {
     expect(html).not.toContain('localhost');
   });
 
+  it('定价区块：免费 / 自部署 / 积分充值，导航与页脚有入口', () => {
+    render(<App />);
+    const section = document.getElementById('pricing');
+    expect(section).toBeInTheDocument();
+    const text = section?.textContent ?? '';
+    for (const s of ['免费注册', '14000', '自部署', '积分充值', '33000', 'qwen3.7-plus']) {
+      expect(text).toContain(s);
+    }
+    expect(
+      section?.querySelector('a[href="https://github.com/likangxian1007/yanxie"]'),
+    ).toBeTruthy();
+    expect(document.querySelectorAll('a[href="#pricing"]').length).toBeGreaterThanOrEqual(2);
+    expect(section?.innerHTML).not.toContain('64.177');
+    expect(section?.innerHTML).not.toContain(':8080');
+  });
+
+  it('传统 vs 研协 对比区块：两侧示意与前后对照，放在工作方式之前', () => {
+    render(<App />);
+    const section = document.getElementById('compare');
+    expect(section).toBeInTheDocument();
+    const text = section?.textContent ?? '';
+    for (const s of ['以前一个人扛', '传统科研', '协调者', '线程', 'LGTM', '复制粘贴', '等组会']) {
+      expect(text).toContain(s);
+    }
+    expect(section?.querySelectorAll('svg[role="img"]').length).toBe(2);
+    expect(section?.querySelectorAll('li').length).toBeGreaterThanOrEqual(5);
+    const how = document.getElementById('how');
+    expect(
+      how && section && section.compareDocumentPosition(how) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('不出现已下线的说法', () => {
     render(<App />);
     const text = document.body.textContent ?? '';
     expect(text).not.toContain('云电脑');
     expect(text).not.toContain('实验记录');
+  });
+});
+
+describe('落地页 · 常见问题', () => {
+  it('七条问答放在定价之后、收尾之前，手风琴可展开收起，页脚有入口', async () => {
+    render(<App />);
+    const section = document.getElementById('faq');
+    expect(section).toBeInTheDocument();
+    const pricing = document.getElementById('pricing');
+    expect(
+      pricing &&
+        section &&
+        pricing.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const buttons = section!.querySelectorAll('button[aria-expanded]');
+    expect(buttons.length).toBe(7);
+    const text = section?.textContent ?? '';
+    for (const s of ['ChatGPT', 'Codex', 'NotebookLM', '飞书', '学科', '服务器', '收费']) {
+      expect(text).toContain(s);
+    }
+    // 第一条默认展开，答案区域与按钮互相关联
+    const first = buttons[0] as HTMLButtonElement;
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    const panel = document.getElementById(first.getAttribute('aria-controls') ?? '');
+    expect(panel?.textContent).toContain('协调者');
+    // 点开最后一条：收费问答出现 14000 与团队钱包；第一条收起
+    const last = buttons[6] as HTMLButtonElement;
+    fireEvent.click(last);
+    expect(last.getAttribute('aria-expanded')).toBe('true');
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(await screen.findByText(/14000 积分/u)).toBeInTheDocument();
+    expect(section?.textContent).toContain('团队钱包');
+    expect(document.querySelectorAll('a[href="#faq"]').length).toBeGreaterThanOrEqual(1);
+    expect(
+      section?.querySelector('a[href="https://co.thinkloft.io/docs/faq/positioning"]'),
+    ).toBeTruthy();
+    // 不提未上线能力
+    for (const s of ['自动审阅', '成果库', '云电脑']) expect(text).not.toContain(s);
   });
 });
 

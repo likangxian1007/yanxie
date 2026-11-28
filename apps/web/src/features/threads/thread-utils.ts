@@ -4,7 +4,6 @@ import type {
   OutputKind,
   OutputRef,
   Page,
-  Review,
   StatusBucket,
   Thread,
 } from '@srh/shared';
@@ -304,24 +303,10 @@ export const OUTPUT_KIND_LABEL: Record<OutputKind, string> = {
   experiment: tr('实验记录'),
   report: tr('组会汇报'),
   research: tr('研究空间'),
+  page: tr('页面'),
 };
 
 export { outputHref } from '@/lib/outputs';
-
-// ---------------------------------------------------------------- 审阅
-
-/** 审阅是否属于这个线程：直接审阅线程，或由这个线程（的 agent）发起、审阅它的计划 / 文档等产出。 */
-export function reviewBelongsToThread(r: Review, threadId: string): boolean {
-  return (r.targetKind === 'thread' && r.targetId === threadId) || r.threadId === threadId;
-}
-
-/** GET P/reviews 可能返回数组或 Page：统一成数组，并只留属于这个线程的。 */
-export function reviewsForThread(data: Review[] | Page<Review> | undefined, threadId: string) {
-  const list = Array.isArray(data) ? data : (data?.items ?? []);
-  return list
-    .filter((r) => reviewBelongsToThread(r, threadId))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
 
 /** 格式化 token 数：1234 → 1,234；96300 → 9.6 万 */
 export function formatTokens(n: number): string {

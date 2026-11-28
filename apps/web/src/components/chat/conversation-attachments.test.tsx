@@ -52,7 +52,7 @@ describe('对话附件暂存', () => {
     expect(original.result.current.isUploading).toBe(true);
     for (const other of others) expect(other.result.current.files).toEqual([]);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/v1/projects/p/files');
+    expect(url).toBe('/api/v1/projects/p/files?attachment=project');
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('include');
     expect((init.body as FormData).get('file')).toBe(file);

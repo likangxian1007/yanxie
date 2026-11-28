@@ -1,11 +1,14 @@
 import type { MouseEvent } from 'react';
+import { StaleHint } from './StaleHint';
 import { Link } from 'react-router';
-import { FolderOpen, ListChecks, Vote } from 'lucide-react';
-import { Avatar, AvatarStack, RelativeTime, StatusDot } from '@/components/ui';
+import { BellOff, FolderOpen, ListChecks, Target, Vote } from 'lucide-react';
+import { Avatar, AvatarStack, Badge, RelativeTime, StatusDot } from '@/components/ui';
+import { labelLeaf, labelTreeColorIndex } from '@/lib/label-path';
 import { projectPath } from '@/components/layout/nav-items';
 import { ThreadActionsMenu } from '@/features/threads/components/ThreadActions';
 import { useThreadContextMenu } from '@/features/threads/components/thread-actions';
 import { cn } from '@/lib/cn';
+import { GOAL_BADGE, goalOf, goalSummary } from '@/features/harness/goal';
 import { statusText, type PanelThread } from '../thread-panel';
 import { tr } from '@/lib/i18n';
 
@@ -18,6 +21,8 @@ export interface ThreadPanelRowProps {
   colorOf: (userId: string) => number | undefined;
   /** 是否带动画状态点（同屏循环动画不超过 3 个） */
   animateDot?: boolean;
+  /** 标题后显示标签徽标（按标签分组时组头已写了标签，不重复显示） */
+  showLabel?: boolean;
 }
 
 /** 修饰键或非左键：交给浏览器（新标签 / 完整页面） */
@@ -33,15 +38,18 @@ export function ThreadPanelRow({
   nameOf,
   colorOf,
   animateDot = true,
+  showLabel = false,
 }: ThreadPanelRowProps) {
   const { thread } = row;
   const href = projectPath(projectId, `threads/${thread.id}`);
   const context = useThreadContextMenu(thread, projectId);
   const waitingOthers = row.status.kind === 'waiting' && !row.waitingOnMe ? row.waitingOn : [];
   const status = statusText(row, nameOf);
+  const goal = goalOf(row.agent);
+  const muted = Boolean(thread.coordinatorMutedAt);
 
   return (
-    <li className="group/row relative">
+    <li className="group/row @container/thread-row relative">
       <Link
         to={href}
         onClick={(e) => {
@@ -67,10 +75,26 @@ export function ThreadPanelRow({
           <span className="min-w-0 flex-1 truncate text-body font-medium text-fg">
             {thread.title}
           </span>
+          {showLabel && row.label && (
+            <Badge
+              color={labelTreeColorIndex(row.label)}
+              title={row.label}
+              className="max-w-24 min-w-0 @max-3xs/thread-row:hidden"
+            >
+              <span className="truncate">{labelLeaf(row.label)}</span>
+            </Badge>
+          )}
+          {muted && (
+            <span className="inline-flex shrink-0 text-fg-subtle" title={tr('协调者已禁言')}>
+              <BellOff size={13} strokeWidth={1.75} aria-hidden />
+              <span className="sr-only">{tr('协调者已禁言')}</span>
+            </span>
+          )}
           {waitingOthers.length > 0 && (
             <Avatar
               name={nameOf(waitingOthers[0] ?? '') ?? tr('成员')}
               color={colorOf(waitingOthers[0] ?? '')}
+              userId={waitingOthers[0]}
               size={20}
               aria-hidden
             />
@@ -87,8 +111,31 @@ export function ThreadPanelRow({
           </span>
         </span>
 
+        {goal && (
+          <span
+            className={cn(
+              'flex min-w-0 items-center gap-1.5 pl-4 text-small',
+              goal.status === 'blocked' ? 'text-warning' : 'text-fg-muted',
+            )}
+            title={goal.text}
+          >
+            <Target
+              size={13}
+              strokeWidth={1.75}
+              aria-hidden
+              className={cn('shrink-0', goal.status === 'active' && 'text-accent-text')}
+            />
+            <span className="sr-only">
+              {tr('目标（{status}）：', { status: GOAL_BADGE[goal.status].label })}
+            </span>
+            <span className="min-w-0 truncate">{goalSummary(goal)}</span>
+          </span>
+        )}
         {row.current && (
           <span className="truncate pl-4 text-small text-fg-muted">{row.current}</span>
+        )}
+        {row.status.kind === 'running' && row.agent && (
+          <StaleHint since={row.agent.lastActivityAt} className="pl-4 text-caption text-warning" />
         )}
 
         <span className="flex min-w-0 items-center gap-3 pl-4 text-caption font-normal text-fg-subtle tabular-nums">

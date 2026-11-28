@@ -52,7 +52,7 @@ describe('statsSummary', () => {
         todos: 0,
         documents: 0,
       }),
-    ).toBe('整理了 12 个线程 · 5 个实验 · 3 个审阅');
+    ).toBe('整理了 12 个线程 · 5 个实验');
   });
   it('都为零 / 无统计', () => {
     expect(

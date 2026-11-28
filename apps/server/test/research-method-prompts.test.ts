@@ -84,18 +84,19 @@ describe('跨方法提示词与内置技能', () => {
     expect(notice).toBeGreaterThan(conflict);
     expect(dispatch).toBeGreaterThan(notice);
     expect(message1).toContain('这边先写 §2，§3 的改动等它完成后再并入');
-    expect(message1).toContain('project_ack “好，这就开始。”');
+    expect(message1).toContain('进度显示在原问题下');
+    expect(message1).not.toContain('project_ack');
   });
 
   it.each([
     [
       '1',
-      ['类别：新请求', 'check_conflicts', 'post_message', 'start_thread', 'project_ack', 'ack'],
+      ['类别：新请求', 'check_conflicts', 'post_message', 'start_thread', '进度显示在原问题下'],
     ],
     ['2', ['类别：跟进', 'message_thread', 'context_message_ids', 'post']],
     ['3', ['类别：项目问题', 'research_workspace', '3e-4']],
     ['4', ['成员之间聊天', 'no_reply_needed(reason=awaiting_context)']],
-    ['5', ['类别：转发', 'check_conflicts', 'start_thread', '先请王老师审阅']],
+    ['5', ['类别：转发', 'check_conflicts', 'start_thread', '请王老师在原线程确认']],
   ])('协调者分诊示例 %s 保留相应回执、查询与权限流程', (number, expected) => {
     const text = loadPrompt('coordinator.md');
     const start = text.indexOf(`**消息 ${number}**`);

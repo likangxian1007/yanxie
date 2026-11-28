@@ -14,8 +14,8 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
-import type { ProjectRole, ProjectVisibility, InboxKind } from '@srh/shared';
-import { actor, createdAt, id, textArray, ts, updatedAt } from './_helpers';
+import type { ProjectRole, ProjectVisibility, InboxKind, ProjectAgentSettings } from '@srh/shared';
+import { actor, createdAt, id, jsonObject, textArray, ts, updatedAt } from './_helpers';
 
 export const users = pgTable(
   'users',
@@ -60,6 +60,8 @@ export const projects = pgTable('projects', {
   instructions: text('instructions').notNull().default(''),
   visibility: text('visibility').$type<ProjectVisibility>().notNull().default('team'),
   researchDomains: textArray('research_domains'),
+  /** 协作台设置：协调者 / 新线程的默认模型与推理强度等（ProjectAgentSettings） */
+  settings: jsonObject<ProjectAgentSettings>('settings'),
   createdBy: text('created_by')
     .notNull()
     .references(() => users.id),

@@ -1,12 +1,14 @@
 import { useCallback, useRef, useState } from 'react';
 import type { DocumentAiInput } from '@srh/shared';
-import { ApiRequestError, resolveApiUrl } from '@/lib/api';
+import { ApiRequestError, api, resolveApiUrl } from '@/lib/api';
+import { detectGateway, gatewayChatStream } from '@/lib/local-gateway';
 import { tr } from '@/lib/i18n';
 
 /**
  * 文档内嵌 AI：POST P/docs/:docId/ai，服务端流式返回纯文本（text/plain 分块）。
  * 混合 AI：服务端按动作决定走本机模型还是云端，用 x-srh-ai-* 响应头告诉前端走了哪边；
- * 「仅本地」开关打开时内容只交给本机模型，不出本机。
+ * 「仅本地」开关打开时内容只交给本机模型，不出本机：先试本机网关（算力节点 127.0.0.1:47831，
+ * 浏览器直连，模型调用不经过服务器），网关不在时回退服务器的本地模型路径。
  * 四类编辑器共用：拿到 text 后由编辑器决定插入 / 替换选区 / 写单元格 / 生成幻灯片。
  */
 export type DocAiStatus = 'idle' | 'streaming' | 'done' | 'error';
@@ -15,6 +17,8 @@ export interface DocAiRoute {
   target: 'local' | 'cloud';
   fallback: boolean;
   redacted: number;
+  /** 浏览器经本机网关直连本机模型 */
+  direct?: boolean;
 }
 
 export interface DocAiState {
@@ -53,6 +57,43 @@ function routeOf(res: Response): DocAiRoute | null {
 }
 
 const IDLE: DocAiState = { status: 'idle', text: '', error: null, route: null };
+const DIRECT: DocAiRoute = { target: 'local', fallback: false, redacted: 0, direct: true };
+
+/** 本机网关直连：服务器只拼提示词，模型调用在本机；网关不可用（还没输出）时返回 false */
+async function runViaGateway(
+  projectId: string,
+  docId: string,
+  body: DocumentAiInput,
+  signal: AbortSignal,
+  onText: (chunk: string) => void,
+): Promise<boolean> {
+  let started = false;
+  if (!(await detectGateway())?.services?.some((x) => x.kind === 'llm')) return false;
+  try {
+    const prompt = await api.post<{ system: string; user: string; temperature: number }>(
+      `/projects/${projectId}/docs/${docId}/ai/prompt`,
+      body,
+      { signal },
+    );
+    return await gatewayChatStream(
+      {
+        messages: [
+          { role: 'system', content: prompt.system },
+          { role: 'user', content: prompt.user },
+        ],
+        temperature: prompt.temperature,
+      },
+      (chunk) => {
+        started = true;
+        onText(chunk);
+      },
+      signal,
+    );
+  } catch (err) {
+    if (started || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+    return false;
+  }
+}
 
 export function useDocAi(projectId: string, docId: string) {
   const [state, setState] = useState<DocAiState>(IDLE);
@@ -71,6 +112,18 @@ export function useDocAi(projectId: string, docId: string) {
           ...input,
           privacy: input.privacy ?? (readLocalOnly() ? 'local_only' : 'auto'),
         };
+        if (body.privacy === 'local_only') {
+          const direct = await runViaGateway(projectId, docId, body, ac.signal, (chunk) => {
+            full += chunk;
+            onChunk?.(chunk, full);
+            setState({ status: 'streaming', text: full, error: null, route: DIRECT });
+          });
+          if (direct) {
+            setState({ status: 'done', text: full, error: null, route: DIRECT });
+            return full;
+          }
+          full = '';
+        }
         const res = await fetch(resolveApiUrl(`/projects/${projectId}/docs/${docId}/ai`), {
           method: 'POST',
           credentials: 'include',
@@ -129,7 +182,7 @@ export function useDocAi(projectId: string, docId: string) {
 /** 本次调用走了哪边的短标签（状态行用） */
 export function routeLabel(route: DocAiRoute | null): string | null {
   if (!route) return null;
-  if (route.target === 'local') return tr('本地模型');
+  if (route.target === 'local') return route.direct ? tr('本地模型（本机直连）') : tr('本地模型');
   if (route.fallback) return tr('云端（本地不可用，已回退）');
   return route.redacted > 0 ? tr('云端 · 已脱敏 {n} 处', { n: route.redacted }) : tr('云端');
 }

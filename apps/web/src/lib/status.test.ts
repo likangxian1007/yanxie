@@ -55,10 +55,10 @@ describe('threadDisplay', () => {
     });
   });
 
-  it('agent 空闲但清单还有 ✱：等你回复，不是待验收，也不弹停工提示', () => {
+  it('未完成清单不覆盖明确的服务端状态', () => {
     expect(threadDisplay(thread(), agent('idle'))).toMatchObject({
-      kind: 'awaiting',
-      label: '等你回复',
+      kind: 'review_ready',
+      label: '待验收',
       needsResume: false,
     });
   });

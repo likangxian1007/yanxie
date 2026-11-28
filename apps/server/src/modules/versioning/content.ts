@@ -16,7 +16,7 @@ import type { AppContext } from '../../context';
 import { documents, files, notebooks } from '../../db/schema';
 import { liveDocument } from '../../realtime/collab';
 import { notFound } from '../collab-common';
-import { docJson, toMarkdown } from '../documents/ydoc';
+import { docJson, initContent, toMarkdown } from '../documents/ydoc';
 import { pmBlocksToMarkdown } from '../documents/markdown';
 import { ensureWorkbook, listSheets } from '../documents/sheet-model';
 import { diskPath, isTextMime } from '../files/service';
@@ -139,12 +139,37 @@ export async function targetInfo(
 export async function currentYState(ctx: AppContext, info: TargetInfo): Promise<Uint8Array> {
   const live = liveDocument(ctx, info.id);
   if (live) return Y.encodeStateAsUpdate(live);
-  const table = info.kind === 'document' ? documents : notebooks;
+  if (info.kind === 'document') {
+    const [row] = await ctx.db.db
+      .select({
+        state: documents.ydocState,
+        text: documents.contentText,
+        kind: documents.kind,
+        title: documents.title,
+      })
+      .from(documents)
+      .where(eq(documents.id, info.id));
+    if (!row) notFound('文档');
+    if (row.state?.length) return row.state;
+    const doc = new Y.Doc();
+    try {
+      if (row.text) initContent(doc, row.kind, row.text, row.title);
+      return Y.encodeStateAsUpdate(doc);
+    } finally {
+      doc.destroy();
+    }
+  }
   const [row] = await ctx.db.db
-    .select({ state: table.ydocState })
-    .from(table)
-    .where(eq(table.id, info.id));
-  return row?.state ?? Y.encodeStateAsUpdate(new Y.Doc());
+    .select({ state: notebooks.ydocState })
+    .from(notebooks)
+    .where(eq(notebooks.id, info.id));
+  if (row?.state) return row.state;
+  const doc = new Y.Doc();
+  try {
+    return Y.encodeStateAsUpdate(doc);
+  } finally {
+    doc.destroy();
+  }
 }
 
 export function docFromState(state: Uint8Array): Y.Doc {

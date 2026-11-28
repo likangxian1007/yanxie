@@ -10,6 +10,8 @@
 interface PriceMilli {
   input: number;
   output: number;
+  /** 命中上游缓存的输入单价；不填按 input 计（宁可多收不亏） */
+  cachedInput?: number;
 }
 
 /** key 为模型名（不含 provider 前缀，OpenRouter 的 vendor/ 前缀也去掉后匹配） */
@@ -20,8 +22,10 @@ export const FALLBACK_PRICES: Record<string, PriceMilli> = {
   'claude-sonnet-5.5': { input: 2000, output: 10000 },
   'gpt-5.6-terra': { input: 2000, output: 12000 },
   'gemini-3.8-flash': { input: 825, output: 4125 },
-  'deepseek-flash': { input: 300, output: 1200 },
-  'deepseek-v4-pro': { input: 1600, output: 3200 },
+  // DeepSeek 缓存命中约为未命中的 1/10；这里按 1/5 计，留出余量。
+  // agent 多轮调用里约 85% 的输入是缓存命中，按全价算会把积分多扣好几倍。
+  'deepseek-flash': { input: 300, output: 1200, cachedInput: 60 },
+  'deepseek-v4-pro': { input: 1600, output: 3200, cachedInput: 320 },
 };
 
 /** 未知模型的保守估价（取表里最贵的输入 / 输出） */
@@ -37,10 +41,21 @@ export function priceFor(model: string): PriceMilli {
 }
 
 /** 估算成本（micro-USD，向上取整） */
-export function estimateCostMicros(model: string, input: number, output: number): number {
+export function estimateCostMicros(
+  model: string,
+  input: number,
+  output: number,
+  cachedInput = 0,
+): number {
   const p = priceFor(model);
+  const inTokens = Math.max(0, input);
+  const hit = Math.min(inTokens, Math.max(0, cachedInput));
+  const hitPrice = p.cachedInput ?? p.input;
   // tokens × (USD/1M) = micro-USD；价格是千分之一美元，所以再 /1000
-  return ceilDiv(Math.max(0, input) * p.input + Math.max(0, output) * p.output, 1000);
+  return ceilDiv(
+    (inTokens - hit) * p.input + hit * hitPrice + Math.max(0, output) * p.output,
+    1000,
+  );
 }
 
 /** 上游给的美元成本 → micro-USD（向上取整，防止浮点把 0.0000015 变 0） */

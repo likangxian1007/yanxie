@@ -1,0 +1,836 @@
+.va-shell {
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--fg);
+  line-height: 1.5;
+}
+/* 课题外壳里的投稿页：高度跟着主区，不再占满整屏 */
+.pub-embedded > .va-shell {
+  min-height: 0;
+  flex: 1 0 auto;
+}
+.va-shell a:focus-visible,
+.va-shell button:focus-visible,
+.va-shell summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.va-header {
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.va-header-inner,
+.va-page {
+  width: min(100%, 1232px);
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 3rem);
+}
+.va-header-inner {
+  min-height: 70px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.va-brand {
+  display: inline-flex;
+  gap: 0.65rem;
+  align-items: center;
+  font-size: 1.45rem;
+  line-height: 1.1;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+.va-brand small {
+  display: block;
+  margin-top: 0.3rem;
+  font-family: var(--font-sans);
+  font-size: 0.73rem;
+  font-weight: 550;
+  color: var(--fg-muted);
+  letter-spacing: 0.01em;
+}
+.va-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  border: 1px solid currentColor;
+}
+.va-header nav,
+.va-actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.va-header nav a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+}
+.va-header nav a:hover,
+.va-header nav a:focus-visible {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+.va-page {
+  padding-block: clamp(1.3rem, 4vw, 3rem) 4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.va-page h1 {
+  font-weight: 730;
+  font-size: clamp(1.65rem, 4.5vw, 2.4rem);
+  letter-spacing: -0.028em;
+  line-height: 1.18;
+}
+.va-page h2 {
+  font-weight: 680;
+  font-size: 1.1rem;
+  line-height: 1.3;
+}
+.va-page h3 {
+  font-weight: 680;
+  font-size: 0.95rem;
+}
+.va-page h4 {
+  font-weight: 650;
+}
+.va-heading,
+.va-record-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: end;
+  gap: 1.25rem;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--line-strong);
+}
+.va-page .va-link,
+.va-missing a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.va-primary {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  align-self: start;
+  color: var(--accent-fg);
+  background: var(--accent-solid);
+  border-radius: 0.375rem;
+  padding: 0.55rem 0.9rem;
+  font-weight: 630;
+}
+.va-primary:hover {
+  background: var(--accent-solid-hover);
+}
+.va-muted,
+.va-page label > small,
+.va-page dl dd time {
+  color: var(--fg-muted);
+  font-size: 0.84rem;
+}
+.va-door {
+  max-width: 920px;
+  min-height: 52vh;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  align-content: center;
+  align-items: center;
+  gap: 2rem;
+}
+.va-door h1,
+.va-door p,
+.va-start > p {
+  margin-bottom: 0.75rem;
+}
+.va-tracks {
+  display: flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.va-tracks a {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  align-items: center;
+  flex: 1 1 13rem;
+  min-width: 0;
+  max-width: 27rem;
+  color: var(--fg);
+  background: var(--surface);
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--line-strong);
+}
+.va-tracks a:hover,
+.va-manuscripts a:hover {
+  background: var(--subtle);
+  color: var(--accent-text);
+}
+.va-tracks a svg {
+  flex: none;
+}
+.va-tracks small,
+.va-manuscripts small,
+.va-manuscripts time {
+  display: block;
+  color: var(--fg-muted);
+  font-size: 0.77rem;
+  font-weight: 480;
+}
+.va-start {
+  max-width: 720px;
+  margin-inline: auto;
+}
+.va-start > h1 {
+  margin-bottom: 1rem;
+}
+.va-form {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.va-form label {
+  min-width: 0;
+  display: grid;
+  gap: 0.3rem;
+  font-weight: 560;
+}
+.va-form :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.va-form fieldset {
+  min-width: 0;
+}
+.va-form .va-choice,
+.va-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 480;
+  line-height: 1.4;
+}
+.va-choice input {
+  flex: none;
+  accent-color: var(--accent);
+}
+.va-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+}
+.va-source {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  background: var(--subtle);
+  border-inline-start: 3px solid var(--accent);
+}
+.va-source > p > svg {
+  display: inline-block;
+  vertical-align: text-bottom;
+  margin-inline-end: 0.25rem;
+}
+.va-missing {
+  max-width: 720px;
+  padding: 2rem 1rem;
+  margin-inline: auto;
+}
+.va-rule-panel,
+.va-queue-group {
+  padding: 1rem;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  min-width: 0;
+}
+.va-queue-group h2,
+.va-rule-panel h2 {
+  margin-block-end: 0.65rem;
+}
+.va-queue-group h2 small {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+.va-queue-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-end: 0.75rem;
+}
+.va-queue-tabs [aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.va-manuscripts a {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.65rem 0.4rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.83rem;
+}
+.va-manuscripts a > :last-child {
+  text-align: end;
+}
+.va-manuscripts strong {
+  font-size: 0.9rem;
+}
+.va-dossier-home,
+.va-recall-home,
+.va-comma-home {
+  display: grid;
+  gap: clamp(1rem, 4vw, 2.5rem);
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+.va-dossier-home h1 {
+  margin-bottom: 1rem;
+}
+.va-dossiers,
+.va-editorial-list,
+.va-rounds,
+.va-program-home {
+  display: grid;
+  gap: 1rem;
+}
+.va-dossiers,
+.va-rounds,
+.va-program-home {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.va-recall-home {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.va-editorial-list {
+  gap: 0.6rem;
+}
+.va-editorial-list .va-queue-group {
+  padding: 0.7rem 0.9rem;
+}
+.va-recall-home aside .va-tracks {
+  flex-direction: column;
+}
+.va-comma-home {
+  grid-template-columns: minmax(0, 246px) minmax(0, 1fr);
+}
+.va-dispositions {
+  display: grid;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.va-dispositions button {
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+  padding: 0.55rem 0.8rem;
+  min-height: 44px;
+}
+.va-dispositions button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.va-dispositions b {
+  display: inline-block;
+  width: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.va-calendar {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  background: var(--subtle);
+}
+.va-calendar dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.35rem;
+  font-size: 0.82rem;
+}
+.va-calendar dt {
+  font-weight: 600;
+}
+.va-calendar + .va-tracks {
+  margin-bottom: 1rem;
+}
+.va-workspace.au-page {
+  padding: 0;
+}
+.va-record-header {
+  align-items: start;
+}
+.va-record-header > * {
+  min-width: 0;
+}
+.va-record-header h1 {
+  margin-block: 0.2rem 0.65rem;
+}
+.va-record-number {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+.va-record-actions {
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+  font-size: 0.82rem;
+}
+.va-stage {
+  display: inline-block;
+  margin-inline-start: 0.4rem;
+  padding: 0.18rem 0.45rem;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-size: 0.8rem;
+}
+.va-stage:is(
+  [data-stage='revision'],
+  [data-stage='proof'],
+  [data-stage='in_principle'],
+  [data-stage='response']
+) {
+  color: var(--warning-text);
+  background: var(--warning-soft);
+}
+.va-stage[data-stage='published'] {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.va-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 205px) minmax(0, 1fr);
+  gap: clamp(1rem, 3vw, 2rem);
+  align-items: start;
+}
+.va-steps {
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.va-steps button {
+  min-height: 44px;
+  text-align: start;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  border-inline-start: 3px solid transparent;
+  font-size: 0.86rem;
+  font-weight: 570;
+}
+.va-steps button:hover {
+  background: var(--subtle);
+}
+.va-steps button[aria-current] {
+  border-inline-start-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.va-panel {
+  display: grid;
+  gap: 0.9rem;
+  padding: clamp(0.85rem, 2vw, 1.5rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.va-body {
+  min-width: 0;
+}
+.va-body .pub-section {
+  margin: 0;
+}
+.va-alert {
+  display: grid;
+  gap: 0.5rem;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--subtle);
+  padding: 0.8rem;
+  margin-block-end: 0.75rem;
+}
+.va-shell [role='alert'] {
+  color: var(--danger);
+}
+.va-panel summary {
+  cursor: pointer;
+}
+.va-panel > details {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.va-next {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+.va-panel .va-actions button {
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}
+.va-check-results,
+.va-check-issue,
+.va-thread,
+.va-review-version,
+.va-correspondence {
+  display: grid;
+  gap: 0.7rem;
+}
+.va-check-issue {
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line);
+}
+.va-check-issue[data-level='error'] {
+  color: var(--danger);
+}
+.va-correspondence {
+  margin-block-start: 0.6rem;
+}
+.va-protocol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  margin-bottom: 1rem;
+  background: var(--line);
+}
+.va-protocol li {
+  padding: 0.55rem 0.7rem;
+  background: var(--subtle);
+  font-size: 0.85rem;
+}
+.va-protocol li[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 650;
+}
+.va-official-review,
+.va-meta-review {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line-strong);
+}
+.va-meta-review {
+  background: var(--subtle);
+}
+.va-official-review header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+.va-official-review header span {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.va-finding,
+.va-official-reply {
+  padding: 0.55rem 0.7rem;
+  border-inline-start: 2px solid var(--line-strong);
+}
+.va-finding blockquote {
+  color: var(--fg-muted);
+  margin-bottom: 0.3rem;
+}
+.va-official-reply {
+  margin-inline-start: clamp(0.25rem, 2.5vw, 1.15rem);
+  background: var(--subtle);
+}
+.va-program-items {
+  display: grid;
+  gap: 0.65rem;
+}
+.va-program-items li {
+  border: 1px solid var(--line);
+  padding: 0.75rem;
+  min-width: 0;
+}
+.va-program-items legend {
+  font-weight: 650;
+}
+.va-program-proof {
+  padding: 1rem;
+  border: 1px solid var(--line-strong);
+  display: grid;
+  gap: 0.75rem;
+}
+.va-program-proof header {
+  padding-bottom: 0.6rem;
+  border-bottom: 2px solid var(--line-strong);
+}
+
+.va-shell[data-venue='wall'] .va-header {
+  border-top: 4px solid var(--accent);
+}
+.va-shell[data-venue='wall'] .va-mark {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.va-shell[data-venue='wall'] .va-heading .va-tracks small {
+  display: none;
+}
+.va-shell[data-venue='wall'] .va-heading .va-tracks {
+  min-width: 148px;
+}
+.va-shell[data-venue='wall'] .va-layout {
+  grid-template-columns: minmax(0, 228px) minmax(0, 1fr);
+}
+.va-shell[data-venue='archive'] .va-brand,
+.va-shell[data-venue='archive'] h1,
+.va-shell[data-venue='archive'] .va-panel h2 {
+  font-family: var(--font-serif);
+}
+.va-shell[data-venue='archive'] .va-header {
+  border-bottom: 3px double var(--line-strong);
+}
+.va-shell[data-venue='archive'] .va-mark {
+  transform: rotate(-5deg);
+  color: var(--danger);
+}
+.va-shell[data-venue='archive'] .va-queue-group {
+  border-top: 4px solid var(--line-strong);
+}
+.va-shell[data-venue='archive'] .va-steps {
+  background: var(--subtle);
+}
+.va-shell[data-venue='recall'] .va-header {
+  background: var(--subtle);
+}
+.va-shell[data-venue='recall'] .va-mark {
+  border-radius: 50%;
+  color: var(--accent-text);
+}
+.va-shell[data-venue='recall'] .va-queue-group h2 {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.45rem;
+}
+.va-shell[data-venue='recall'] .va-layout {
+  grid-template-columns: minmax(0, 235px) minmax(0, 1fr);
+}
+.va-shell[data-venue='comma'] .va-brand {
+  font-family: var(--font-serif);
+}
+.va-shell[data-venue='comma'] .va-mark {
+  font: 750 1.6rem/1 var(--font-serif);
+}
+.va-shell[data-venue='comma'] .va-header {
+  border-top: 4px solid var(--fg);
+}
+.va-shell[data-venue='comma'] .va-tracks a {
+  max-width: 20rem;
+}
+.va-shell[data-venue='token'] .va-brand {
+  letter-spacing: -0.05em;
+}
+.va-shell[data-venue='token'] .va-mark {
+  border-radius: 0.45rem;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.va-shell[data-venue='token'] .va-layout,
+.va-shell[data-venue='street'] .va-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+.va-shell:is([data-venue='token'], [data-venue='street']) .va-steps {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.va-shell:is([data-venue='token'], [data-venue='street']) .va-steps button {
+  border-inline-start: 0;
+  border-bottom: 3px solid transparent;
+}
+.va-shell:is([data-venue='token'], [data-venue='street']) .va-steps button[aria-current] {
+  border-bottom-color: var(--accent);
+}
+.va-shell[data-venue='street'] .va-brand {
+  font-family: var(--font-serif);
+}
+.va-shell[data-venue='street'] .va-mark {
+  border: 2px solid currentColor;
+  border-radius: 0.15rem;
+}
+.va-shell[data-venue='street'] .va-program-home {
+  border-top: 3px double var(--line-strong);
+  padding-top: 1rem;
+}
+
+@media (max-width: 730px) {
+  .va-header-inner {
+    align-items: start;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding-top: 0.65rem;
+  }
+  .va-header nav {
+    gap: 0.25rem 1rem;
+  }
+  .va-header nav a {
+    min-height: 36px;
+  }
+  .va-door,
+  .va-dossier-home,
+  .va-recall-home,
+  .va-comma-home {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .va-door {
+    min-height: auto;
+  }
+  .va-queue-group,
+  .va-rule-panel {
+    padding: 0.75rem;
+  }
+  .va-shell .va-workspace .va-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  .va-shell .va-workspace .va-steps {
+    flex-flow: row wrap;
+  }
+  .va-steps button {
+    padding-inline: 0.55rem;
+  }
+  .va-protocol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .va-rounds,
+  .va-dossiers,
+  .va-program-home {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .va-manuscripts a {
+    gap: 0.6rem;
+  }
+  .va-calendar dl {
+    gap: 0.5rem 1rem;
+  }
+}
+
+.va-start-intake {
+  max-width: 1080px;
+}
+.va-intake {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.va-intake > header {
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--line-strong);
+}
+.va-intake > header p {
+  margin-top: 0.35rem;
+  color: var(--fg-muted);
+}
+.va-intake-split,
+.va-intake-dossier,
+.va-intake-grid {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.va-intake-split {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.va-intake-panel,
+.va-intake-original,
+.va-intake-files {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.va-intake-original {
+  border-inline-start: 3px solid var(--accent);
+}
+.va-intake-original input::file-selector-button {
+  margin-inline-end: 0.55rem;
+  padding-inline: 0.5rem;
+}
+.va-intake-files dl {
+  display: grid;
+  gap: 0.55rem;
+}
+.va-intake-files h2 {
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--line);
+}
+.va-intake-files dl > div {
+  padding-top: 0.4rem;
+}
+.va-intake-files dt {
+  font-weight: 620;
+}
+.va-intake-files dd {
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+}
+.va-intake-archive .va-intake-dossier > section {
+  border-top: 3px double var(--line-strong);
+}
+.va-intake-archive .va-intake-files dl {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.va-intake-recall .va-intake-split aside {
+  background: var(--subtle);
+}
+.va-intake-recall .va-intake-panel fieldset legend {
+  font-weight: 680;
+  margin-bottom: 0.55rem;
+}
+.va-intake-designations p {
+  padding: 0.75rem;
+  border-inline-start: 1px solid var(--line-strong);
+}
+.va-intake-token .va-calendar {
+  margin-bottom: 0;
+}
+.va-intake-street .va-intake-panel {
+  border-top: 2px solid var(--fg-muted);
+}
+.va-start-intake > .va-form > .va-actions {
+  padding-top: 0.65rem;
+}
+@media (max-width: 700px) {
+  .va-intake-split,
+  .va-intake-dossier,
+  .va-intake-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .va-intake-panel,
+  .va-intake-original,
+  .va-intake-files {
+    padding: 0.75rem;
+  }
+}
+
+.va-letter-signature {
+  margin-top: 1.25rem;
+  text-align: end;
+  font-weight: 600;
+}

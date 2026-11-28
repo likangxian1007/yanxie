@@ -21,7 +21,10 @@ import type {
   ActorRef,
   AgentRole,
   AgentStatus,
+  AgentContextUsage,
   AgentStepKind,
+  SubagentLogEntry,
+  SubagentStatus,
   AuthorKind,
   ClaimMode,
   ClaimResourceKind,
@@ -29,6 +32,7 @@ import type {
   DecisionOption,
   DecisionState,
   EventType,
+  GoalStatus,
   MemoryType,
   MessageKind,
   OutputKind,
@@ -81,6 +85,9 @@ export const threads = pgTable(
     statusText: text('status_text').notNull().default(''),
     resolved: boolean('resolved').notNull().default(false),
     forwardedAt: ts('forwarded_at'),
+    /** 成员对这个线程禁言了协调者（/mute）：协调者不再给它发消息、催促或打断；null = 没禁言 */
+    coordinatorMutedAt: ts('coordinator_muted_at'),
+    coordinatorMutedBy: jsonb('coordinator_muted_by').$type<ActorRef>(),
     lastActivityAt: ts('last_activity_at').notNull().defaultNow(),
     createdAt: createdAt(),
   },
@@ -108,6 +115,14 @@ export const agentSessions = pgTable(
     profile: text('profile'),
     /** /goal 设定的持续目标；null = 无（harness 线程） */
     goal: text('goal'),
+    /** 持续目标的状态：active 推进中 / paused 暂停（不自动续跑）/ blocked 受阻（等成员） */
+    goalStatus: text('goal_status').$type<GoalStatus>().notNull().default('active'),
+    /** 受阻原因或最近一次 update_goal 的说明 */
+    goalNote: text('goal_note'),
+    goalSetAt: ts('goal_set_at'),
+    goalSetBy: jsonb('goal_set_by').$type<ActorRef>(),
+    /** true = 成员在输入框里为这个会话单独选了模型；false = 跟随课题默认（默认变了会一起改） */
+    modelPinned: boolean('model_pinned').notNull().default(false),
     activity: text('activity'),
     workingForUserId: text('working_for_user_id').references(() => users.id, {
       onDelete: 'set null',
@@ -124,6 +139,8 @@ export const agentSessions = pgTable(
       .$type<{ input: number; output: number; cached: number }>()
       .notNull()
       .default(sql`'{"input":0,"output":0,"cached":0}'::jsonb`),
+    /** 上下文占用快照（最近一次模型调用写入；@srh/shared AgentContextUsage）；null = 还没调用过 */
+    contextUsage: jsonb('context_usage').$type<AgentContextUsage>(),
     /** 运行锁：持有者实例 id + 过期时间，防止同一会话并发跑两个 turn */
     lockedBy: text('locked_by'),
     lockedUntil: ts('locked_until'),
@@ -158,6 +175,51 @@ export const agentSteps = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('agent_steps_session_idx').on(t.sessionId, t.id)],
+);
+
+/**
+ * 子 agent：主 agent（线程 / 个人会话 / 协调者）用 spawn_subagent 派出的后台小任务。
+ * 子 agent 的完整对话只在内存里跑，这里存给人看的进度（log 最多 60 条）和最终结论。
+ */
+export const agentSubagents = pgTable(
+  'agent_subagents',
+  {
+    id: id(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    /** 派它的主 agent 会话 */
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    threadId: text('thread_id'),
+    turnId: text('turn_id').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    prompt: text('prompt').notNull(),
+    status: text('status').$type<SubagentStatus>().notNull().default('running'),
+    result: text('result'),
+    error: text('error'),
+    toolCalls: integer('tool_calls').notNull().default(0),
+    rounds: integer('rounds').notNull().default(0),
+    current: text('current'),
+    log: jsonb('log')
+      .$type<SubagentLogEntry[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    tokenUsage: jsonb('token_usage')
+      .$type<{ input: number; output: number; cached: number }>()
+      .notNull()
+      .default(sql`'{"input":0,"output":0,"cached":0}'::jsonb`),
+    model: text('model'),
+    createdAt: createdAt(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+    finishedAt: ts('finished_at'),
+  },
+  (t) => [
+    index('agent_subagents_session_idx').on(t.sessionId, t.id),
+    index('agent_subagents_status_idx').on(t.status),
+  ],
 );
 
 export const decisions = pgTable(
@@ -301,7 +363,7 @@ export const events = pgTable(
 
 /**
  * agent 会话的待处理唤醒（路由器写、调度器消费）。一行 = 一个要放进下一个 <wake> 信封的条目：
- * 新消息、协调者转达、决策卡回答、审阅结论、认领冲突、定时任务……
+ * 新消息、协调者转达、决策卡回答、认领冲突、定时任务……
  * wakes=false 的条目只为知情（如线程动态送达协调者），不单独触发 turn，随下一次唤醒一起送达。
  * 落库是为了进程重启后不丢唤醒。
  */

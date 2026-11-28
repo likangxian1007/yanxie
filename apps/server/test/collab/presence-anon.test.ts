@@ -216,7 +216,7 @@ describe('REALTIME_DEV_ANON=true：匿名请求不再被当成负责人', () => 
     ['GET', `/api/v1/projects/${ANON_PID}/docs/doc_anon/markdown`],
     ['POST', `/api/v1/projects/${ANON_PID}/docs`],
     ['GET', `/api/v1/projects/${ANON_PID}/notebooks`],
-    ['GET', `/api/v1/projects/${ANON_PID}/todos`],
+    ['GET', `/api/v1/projects/${ANON_PID}/reports`],
   ])('REST %s %s 不带 Cookie → 401', async (method, path) => {
     const res = await app.inject({
       method: method as 'GET' | 'POST',

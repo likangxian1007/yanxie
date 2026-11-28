@@ -442,4 +442,61 @@ describe('P/events', () => {
     expect(limited.map((e) => e.seq)).toEqual([1, 2]);
     expect((await o.req('GET', `/projects/${p.id}/events?afterSeq=-1`)).statusCode).toBe(422);
   });
+
+  it('pages backwards with beforeSeq and filters by types (activity panel)', async () => {
+    const { project: p, owner: o, others } = await setupProject(t.app, ['member']);
+    const [mem] = others as [Session];
+    for (let i = 0; i < 5; i++) {
+      await o.req('POST', `/projects/${p.id}/timeline`, { body: `动态 ${i}` });
+    }
+    const personal = (
+      await mem.req('POST', `/projects/${p.id}/threads`, { body: '只有自己能看到' })
+    ).json<Thread>();
+    // 成员能看到全部事件（包括自己的个人线程），用它定上界
+    const all = (await mem.req('GET', `/projects/${p.id}/events`)).json<AnyProjectEvent[]>();
+    const top = all.at(-1)!.seq + 1;
+    const types = 'message.created,thread.created';
+
+    const first = await o.req(
+      'GET',
+      `/projects/${p.id}/events?beforeSeq=${top}&types=${types}&limit=3`,
+    );
+    expect(first.statusCode).toBe(200);
+    const page1 = first.json<AnyProjectEvent[]>();
+    const cursor = Number(first.headers['x-prev-event-seq']);
+    // 最新的 3 条原始事件里有成员的个人线程，对所有者过滤掉；游标仍按原始扫描位置前进
+    expect(page1.every((e) => e.threadId !== personal.id)).toBe(true);
+    expect(page1.every((e) => e.type === 'message.created' || e.type === 'thread.created')).toBe(
+      true,
+    );
+    expect(page1.map((e) => e.seq)).toEqual([...page1.map((e) => e.seq)].sort((a, b) => a - b));
+    expect(cursor).toBeGreaterThan(0);
+    expect(page1.every((e) => e.seq >= cursor)).toBe(true);
+
+    const second = await o.req(
+      'GET',
+      `/projects/${p.id}/events?beforeSeq=${cursor}&types=${types}&limit=3`,
+    );
+    const page2 = second.json<AnyProjectEvent[]>();
+    expect(page2.length).toBeGreaterThan(0);
+    expect(page2.every((e) => e.seq < cursor)).toBe(true);
+
+    // 一次取完：游标为 0 表示已到最早
+    const rest = await o.req('GET', `/projects/${p.id}/events?beforeSeq=${top}&limit=1000`);
+    expect(rest.headers['x-prev-event-seq']).toBe('0');
+    expect(rest.json<AnyProjectEvent[]>().length).toBeGreaterThan(5);
+
+    // 成员自己能翻到个人线程
+    const mine = (
+      await mem.req('GET', `/projects/${p.id}/events?beforeSeq=${top}&types=${types}&limit=50`)
+    ).json<AnyProjectEvent[]>();
+    expect(mine.some((e) => e.type === 'thread.created' && e.payload.id === personal.id)).toBe(
+      true,
+    );
+
+    expect((await o.req('GET', `/projects/${p.id}/events?beforeSeq=0`)).statusCode).toBe(422);
+    expect(
+      (await o.req('GET', `/projects/${p.id}/events?beforeSeq=${top}&types=DROP TABLE`)).statusCode,
+    ).toBe(422);
+  });
 });

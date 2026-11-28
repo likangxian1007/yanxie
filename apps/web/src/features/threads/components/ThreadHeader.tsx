@@ -1,7 +1,10 @@
+import { labelRoot } from '@/lib/label-path';
 import { useState, type FormEvent } from 'react';
 import { useLocation } from 'react-router';
 import { PageActions, PageTitle } from '@/components/layout/Page';
 import {
+  Bell,
+  BellOff,
   CircleCheck,
   Link2,
   MoreHorizontal,
@@ -10,6 +13,8 @@ import {
   PinOff,
   RotateCcw,
   Square,
+  Target,
+  GitBranch,
 } from 'lucide-react';
 import type { AgentSession, ProjectMember, Thread } from '@srh/shared';
 import {
@@ -32,7 +37,11 @@ import { paletteFromString } from '@/lib/palette';
 import { usePinStore, usePins } from '@/lib/pins';
 import { isAgentBusy } from '@/lib/project';
 import { displayTextClass, STATUS_DOT_CLASS, threadDisplay } from '@/lib/status';
-import { useStopAgent, useUpdateThread } from '../thread-api';
+import { GOAL_BADGE, goalOf } from '@/features/harness/goal';
+import { useCoordinatorMute, useStopAgent, useUpdateThread } from '../thread-api';
+import { CoordinatorMutedChip } from './CoordinatorMutedChip';
+import { ForkDialog } from './ForkDialog';
+import { ThreadRulesChip } from '@/features/harness/components/ThreadRules';
 import { tr } from '@/lib/i18n';
 
 export interface ThreadHeaderProps {
@@ -108,6 +117,24 @@ export function ThreadHeader({
   const togglePin = usePinStore((s) => s.toggle);
   const busy = isAgentBusy(agent);
   const display = threadDisplay(thread, agent);
+  const goal = goalOf(agent);
+  const mute = useCoordinatorMute(projectId);
+  const muted = Boolean(thread.coordinatorMutedAt);
+  const [forkOpen, setForkOpen] = useState(false);
+  const toggleMute = () =>
+    mute.mutate(
+      { id: thread.id, muted: !muted },
+      {
+        onSuccess: () =>
+          toast({
+            tone: 'success',
+            title: muted
+              ? tr('已解除禁言，协调者可以重新跟进这个线程')
+              : tr('已对这个线程禁言协调者，它不会再来干扰'),
+          }),
+        onError: (e) => toast.error(tr('没改成'), e.message),
+      },
+    );
 
   const saveTitle = (title: string) =>
     update.mutate(
@@ -216,6 +243,26 @@ export function ThreadHeader({
             <MenuItem icon={<Link2 strokeWidth={1.75} />} onSelect={copyLink}>
               {tr('复制链接')}
             </MenuItem>
+            {writable && thread.kind === 'project' && (
+              <MenuItem
+                icon={muted ? <Bell strokeWidth={1.75} /> : <BellOff strokeWidth={1.75} />}
+                description={
+                  muted ? undefined : tr('协调者不再给它发消息、催促或打断（仍能看到对话）')
+                }
+                onSelect={toggleMute}
+              >
+                {muted ? tr('解除对协调者的禁言') : tr('禁言协调者')}
+              </MenuItem>
+            )}
+            {writable && thread.kind === 'project' && thread.agentSessionId && (
+              <MenuItem
+                icon={<GitBranch strokeWidth={1.75} />}
+                description={tr('带着到现在的对话另开一条线，原线程不受影响')}
+                onSelect={() => setForkOpen(true)}
+              >
+                {tr('分支出新线程')}
+              </MenuItem>
+            )}
             {writable && busy && (
               <>
                 <MenuSeparator />
@@ -225,6 +272,9 @@ export function ThreadHeader({
               </>
             )}
           </Menu>
+          {forkOpen && (
+            <ForkDialog projectId={projectId} thread={thread} onClose={() => setForkOpen(false)} />
+          )}
         </PageActions>
       </div>
 
@@ -240,7 +290,13 @@ export function ThreadHeader({
           )}
           <span className={cn('text-fg', displayTextClass(display.kind))}>{display.label}</span>
         </span>
-        {thread.label && <Badge color={paletteFromString(thread.label)}>{thread.label}</Badge>}
+        {thread.label && (
+          <Badge color={paletteFromString(labelRoot(thread.label))}>{thread.label}</Badge>
+        )}
+        <CoordinatorMutedChip thread={thread} projectId={projectId} writable={writable} />
+        {thread.kind === 'project' && (
+          <ThreadRulesChip projectId={projectId} threadId={thread.id} />
+        )}
         {thread.resolved && (
           <Badge tone="success">
             <CircleCheck size={12} strokeWidth={1.75} aria-hidden />
@@ -249,7 +305,12 @@ export function ThreadHeader({
         )}
         {owner && (
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            <Avatar name={owner.user.name} color={owner.user.avatarColor} size={20} />
+            <Avatar
+              name={owner.user.name}
+              color={owner.user.avatarColor}
+              src={owner.user.avatarUrl}
+              size={20}
+            />
             <span className="truncate">{tr('{name} 发起', { name: owner.user.name })}</span>
           </span>
         )}
@@ -262,6 +323,30 @@ export function ThreadHeader({
           <RelativeTime iso={thread.lastActivityAt} />
         </span>
       </div>
+      {goal && (
+        <p
+          className={cn(
+            'mt-2 flex min-w-0 items-start gap-1.5 text-small',
+            goal.status === 'blocked' ? 'text-warning' : 'text-fg-muted',
+          )}
+        >
+          <Target
+            size={14}
+            strokeWidth={1.75}
+            aria-hidden
+            className={cn('mt-0.5 shrink-0', goal.status === 'active' && 'text-accent-text')}
+          />
+          <span className="shrink-0 font-medium text-fg">{tr('目标')}</span>
+          <Badge tone={GOAL_BADGE[goal.status].tone} className="shrink-0">
+            {GOAL_BADGE[goal.status].label}
+          </Badge>
+          <span className="min-w-0 line-clamp-2 break-words">
+            {goal.status === 'blocked' && goal.note
+              ? tr('{text}（受阻：{note}）', { text: goal.text, note: goal.note })
+              : goal.text}
+          </span>
+        </p>
+      )}
     </header>
   );
 }

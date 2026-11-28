@@ -1,6 +1,7 @@
 import { clientId } from '@/lib/client-id';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { RESULTS_VISIBLE } from '@/features/results/visibility';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Page,
@@ -12,7 +13,6 @@ import type {
   ResearchRunStaleness,
   ResearchProcessingExecution,
   ResearchRunStep,
-  Review,
 } from '@srh/shared';
 import { Button, Dialog, Input, Select, Skeleton, Textarea } from '@/components/ui';
 import { api, ApiRequestError } from '@/lib/api';
@@ -952,6 +952,20 @@ function RunResult({
                   >
                     {tr('打开最新结果与依据')}
                   </Button>
+                  {/* 研究成果卡：把这一版固定产物发布成成果（feat/research-results） */}
+                  {RESULTS_VISIBLE && writable && latest.output.artifact && (
+                    <Link
+                      className="ml-1 text-small text-accent-text hover:underline"
+                      to={`/p/${pid}/results?${new URLSearchParams({
+                        publishArtifact: latest.output.artifact.id,
+                        mime: latest.output.artifact.mime,
+                        name: latest.output.title,
+                        record: recordId,
+                      }).toString()}`}
+                    >
+                      {tr('发布为成果')}
+                    </Link>
+                  )}
                   {history.length > 1 && (
                     <details>
                       <summary className="cursor-pointer text-fg-muted">{tr('此前版本')}</summary>
@@ -963,9 +977,10 @@ function RunResult({
                             key={`${attempt}:${output.itemId}:${output.version}`}
                             className="mt-1"
                           >
-                            {tr('第 ')}
-                            {output.artifact?.version ?? output.version}
-                            {tr(' 版 ·')} {ORIGIN[output.origin]}{' '}
+                            {tr('第 {version} 版 ·', {
+                              version: output.artifact?.version ?? output.version,
+                            })}{' '}
+                            {ORIGIN[output.origin]}{' '}
                             {output.artifact && (
                               <a
                                 className="text-accent-text hover:underline"
@@ -1237,9 +1252,7 @@ function RunResult({
               </p>
               {step.attempts.map((attempt) => (
                 <div key={attempt.number} className="ml-3 mt-1 text-caption text-fg-muted">
-                  {tr('第 ')}
-                  {attempt.number}
-                  {tr(' 次 · ')}
+                  {tr('第 {n} 次 · ', { n: attempt.number })}
                   {STATUS[attempt.status]}
                   {attempt.error && <p className="text-danger">{attempt.error}</p>}
                   {attempt.logs.length > 0 && (
@@ -1432,53 +1445,13 @@ function ProcessingDetails({
 }
 
 function WorkspaceAudit({ pid, recordId }: { pid: string; recordId: string }) {
-  const reviews = useQuery({
-    queryKey: ['p', pid, 'research', 'record-reviews', recordId],
-    queryFn: ({ signal }) =>
-      api.get<Review[]>(`/projects/${pid}/reviews`, {
-        signal,
-        query: { targetKind: 'research_record', targetId: recordId },
-      }),
-  });
   const findings = useQuery({
     queryKey: ['p', pid, 'research', 'record-findings', recordId],
     queryFn: ({ signal }) => researchApi.findings(pid, recordId, signal),
   });
-  const status = {
-    open: tr('审阅中'),
-    approved: tr('审阅通过'),
-    changes_requested: tr('要求修改'),
-    closed: tr('审阅已关闭'),
-  } as const;
   return (
-    <section className="space-y-2" aria-label={tr('审阅与结论')}>
-      <h3 className="text-small font-semibold">{tr('审阅与结论')}</h3>
-      {reviews.isPending ? (
-        <p className="text-caption text-fg-muted">{tr('正在读取审阅…')}</p>
-      ) : reviews.isError ? (
-        <p className="text-caption text-danger">
-          {tr('无法读取审阅状态。')}
-          <Button size="sm" variant="ghost" onClick={() => void reviews.refetch()}>
-            {tr('重试')}
-          </Button>
-        </p>
-      ) : reviews.data.length ? (
-        <ul className="space-y-1 text-small">
-          {reviews.data.map((review) => (
-            <li key={review.id}>
-              <Link
-                className="text-accent-text hover:underline"
-                to={`/p/${pid}/reviews/${review.id}`}
-              >
-                {review.title}
-              </Link>{' '}
-              · {status[review.status]}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-small text-fg-muted">{tr('尚无审阅')}</p>
-      )}
+    <section className="space-y-2" aria-label={tr('研究结论')}>
+      <h3 className="text-small font-semibold">{tr('研究结论')}</h3>
       {findings.isPending ? (
         <p className="text-caption text-fg-muted">{tr('正在读取结论…')}</p>
       ) : findings.isError ? (

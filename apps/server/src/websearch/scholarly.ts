@@ -1,13 +1,17 @@
+import { arxivSlot } from './arxiv-gate';
 import { decodeEntities } from './text';
 import { fetchApi, NetError } from './net';
 
 /**
- * 学术检索：并发查 OpenAlex、Semantic Scholar、Crossref、arXiv，按 DOI / arXiv 号 / 标题去重合并，
+ * 学术检索：并发查 OpenAlex、Crossref、arXiv、Europe PMC（都免费、可商用），按 DOI / arXiv 号 / 标题去重合并，
  * 用倒数排名融合（RRF）排序，引用数做轻微加权。任何一个源失败都不影响其他源，状态写进 sources_status。
+ * 限速：arXiv 全进程串行、间隔 3 秒（arxiv-gate.ts）；OpenAlex / Crossref 带 mailto 进礼貌池。
+ * Semantic Scholar 的许可限非商业用途，不接。
  */
 
-export type PaperSource = 'openalex' | 'semantic_scholar' | 'crossref' | 'arxiv';
-export const PAPER_SOURCES: PaperSource[] = ['openalex', 'semantic_scholar', 'crossref', 'arxiv'];
+export type PaperSource = 'openalex' | 'crossref' | 'arxiv' | 'europepmc';
+/** Semantic Scholar 的 API 许可限非商业用途，不接 */
+export const PAPER_SOURCES: PaperSource[] = ['openalex', 'crossref', 'arxiv', 'europepmc'];
 
 export interface Paper {
   title: string;
@@ -31,7 +35,6 @@ export interface PaperSearchOptions {
   sources: PaperSource[];
   sort: 'relevance' | 'citations' | 'recent';
   mailto: string;
-  semanticScholarKey: string;
 }
 
 const UA = (mailto: string) =>
@@ -56,6 +59,12 @@ export const normArxiv = (s: unknown): string | null => {
   if (typeof s !== 'string') return null;
   const m = /(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(v\d+)?/iu.exec(s);
   return m ? m[1]! : null;
+};
+
+/** arXiv 自己注册的 DOI（10.48550/arXiv.2010.13902）→ arXiv 号，用于跨源去重 */
+export const arxivFromDoi = (doi: string | null): string | null => {
+  const m = doi ? /^10\.48550\/arxiv\.(.+)$/iu.exec(doi) : null;
+  return m ? normArxiv(m[1]) : null;
 };
 
 const normTitle = (t: string) =>
@@ -134,7 +143,7 @@ export function mapOpenAlex(w: OpenAlexWork): Paper {
     date: w.publication_date ?? null,
     venue: clean(w.primary_location?.source?.display_name) || null,
     doi,
-    arxiv_id: arxiv,
+    arxiv_id: arxiv ?? arxivFromDoi(doi),
     url: doi ? `https://doi.org/${doi}` : (w.primary_location?.landing_page_url ?? w.id ?? null),
     pdf_url: w.best_oa_location?.pdf_url ?? w.open_access?.oa_url ?? null,
     citations: w.cited_by_count ?? null,
@@ -156,57 +165,84 @@ async function searchOpenAlex(q: string, o: PaperSearchOptions): Promise<Paper[]
   return ((json.results as OpenAlexWork[]) ?? []).map(mapOpenAlex).filter((x) => x.title);
 }
 
-// ---------------------------------------------------------------- Semantic Scholar
+// ---------------------------------------------------------------- Europe PMC
 
-interface S2Paper {
+interface EpmcResult {
+  id?: string;
+  source?: string;
+  pmid?: string;
+  pmcid?: string;
+  doi?: string;
   title?: string;
-  year?: number | null;
-  publicationDate?: string | null;
-  venue?: string | null;
-  authors?: { name?: string }[];
-  externalIds?: { DOI?: string; ArXiv?: string } | null;
-  url?: string;
-  openAccessPdf?: { url?: string | null } | null;
-  citationCount?: number;
-  abstract?: string | null;
-  tldr?: { text?: string } | null;
-}
-
-export function mapS2(p: S2Paper): Paper {
-  const doi = normDoi(p.externalIds?.DOI);
-  return {
-    title: clean(p.title),
-    authors: authorList((p.authors ?? []).map((a) => a.name ?? '').filter(Boolean)),
-    year: p.year ?? null,
-    date: p.publicationDate ?? null,
-    venue: clean(p.venue) || null,
-    doi,
-    arxiv_id: normArxiv(p.externalIds?.ArXiv),
-    url: p.url ?? (doi ? `https://doi.org/${doi}` : null),
-    pdf_url: p.openAccessPdf?.url || null,
-    citations: p.citationCount ?? null,
-    abstract: cut(clean(p.abstract) || clean(p.tldr?.text) || null),
-    sources: ['semantic_scholar'],
+  authorString?: string;
+  pubYear?: string;
+  journalTitle?: string;
+  journalInfo?: { journal?: { title?: string } };
+  firstPublicationDate?: string;
+  abstractText?: string;
+  citedByCount?: number;
+  isOpenAccess?: string;
+  fullTextUrlList?: {
+    fullTextUrl?: { availabilityCode?: string; documentStyle?: string; url?: string }[];
   };
 }
 
-async function searchS2(q: string, o: PaperSearchOptions): Promise<Paper[]> {
+export function mapEuropePmc(r: EpmcResult): Paper {
+  const doi = normDoi(r.doi);
+  const oaPdf =
+    r.fullTextUrlList?.fullTextUrl?.find(
+      (u) =>
+        u.documentStyle === 'pdf' && (u.availabilityCode === 'OA' || u.availabilityCode === 'F'),
+    )?.url ??
+    (r.isOpenAccess === 'Y' && r.pmcid
+      ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${r.pmcid}&blobtype=pdf`
+      : null);
+  const page = r.pmid
+    ? `https://europepmc.org/article/MED/${r.pmid}`
+    : r.source && r.id
+      ? `https://europepmc.org/article/${r.source}/${r.id}`
+      : null;
+  return {
+    title: clean(r.title).replace(/\.$/u, ''),
+    authors: authorList(
+      (r.authorString ?? '')
+        .replace(/\.$/u, '')
+        .split(/,\s*/u)
+        .map((a) => a.trim())
+        .filter(Boolean),
+    ),
+    year: Number(r.pubYear) || null,
+    date: r.firstPublicationDate ?? null,
+    venue:
+      clean(r.journalInfo?.journal?.title ?? r.journalTitle) ||
+      (r.source === 'PPR' ? 'Preprint' : null),
+    doi,
+    arxiv_id: arxivFromDoi(doi),
+    url: doi ? `https://doi.org/${doi}` : page,
+    pdf_url: oaPdf ? oaPdf.replace(/^http:/u, 'https:') : null,
+    citations: typeof r.citedByCount === 'number' ? r.citedByCount : null,
+    abstract: cut(clean(r.abstractText) || null),
+    sources: ['europepmc'],
+  };
+}
+
+async function searchEuropePmc(q: string, o: PaperSearchOptions): Promise<Paper[]> {
+  let query = q;
+  if (o.yearFrom || o.yearTo) {
+    query = `(${q}) AND (PUB_YEAR:[${o.yearFrom ?? 1900} TO ${o.yearTo ?? 2100}])`;
+  }
   const p = new URLSearchParams({
-    query: q,
-    limit: String(Math.min(o.max * 2, 50)),
-    fields:
-      'title,year,publicationDate,venue,authors,externalIds,url,openAccessPdf,citationCount,abstract',
+    query,
+    format: 'json',
+    resultType: 'core',
+    pageSize: String(Math.min(o.max * 2, 40)),
   });
-  if (o.yearFrom || o.yearTo) p.set('year', `${o.yearFrom ?? ''}-${o.yearTo ?? ''}`);
-  const headers: Record<string, string> = o.semanticScholarKey
-    ? { 'x-api-key': o.semanticScholarKey }
-    : {};
-  const json = await getJson(
-    `https://api.semanticscholar.org/graph/v1/paper/search?${p}`,
-    o,
-    headers,
-  );
-  return ((json.data as S2Paper[]) ?? []).map(mapS2).filter((x) => x.title);
+  if (o.sort === 'citations') p.set('sort', 'CITED desc');
+  if (o.sort === 'recent') p.set('sort', 'P_PDATE_D desc');
+  if (o.mailto) p.set('email', o.mailto);
+  const json = await getJson(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?${p}`, o);
+  const list = (json.resultList as { result?: EpmcResult[] } | undefined)?.result ?? [];
+  return list.map(mapEuropePmc).filter((x) => x.title);
 }
 
 // ---------------------------------------------------------------- Crossref
@@ -238,7 +274,7 @@ export function mapCrossref(it: CrossrefItem): Paper {
     date: parts.length ? parts.map((n) => String(n).padStart(2, '0')).join('-') : null,
     venue: clean(it['container-title']?.[0]) || null,
     doi,
-    arxiv_id: null,
+    arxiv_id: arxivFromDoi(doi),
     url: doi ? `https://doi.org/${doi}` : (it.URL ?? null),
     pdf_url: it.link?.find((l) => l['content-type'] === 'application/pdf')?.URL ?? null,
     citations: it['is-referenced-by-count'] ?? null,
@@ -324,24 +360,6 @@ export function arxivQuery(q: string): string {
   return terms.map((t) => `all:${t}`).join(' AND ');
 }
 
-// arXiv 要求同一来源的请求间隔约 3 秒，并发调用会被 429/503：全进程串行排队
-const ARXIV_GAP_MS = 3_000;
-let arxivChain: Promise<unknown> = Promise.resolve();
-let arxivLast = 0;
-function arxivSlot<T>(fn: () => Promise<T>): Promise<T> {
-  const run = arxivChain.then(async () => {
-    const wait = arxivLast + ARXIV_GAP_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    try {
-      return await fn();
-    } finally {
-      arxivLast = Date.now();
-    }
-  });
-  arxivChain = run.catch(() => undefined);
-  return run;
-}
-
 async function searchArxiv(q: string, o: PaperSearchOptions): Promise<Paper[]> {
   const p = new URLSearchParams({
     search_query: arxivQuery(q),
@@ -393,9 +411,9 @@ async function searchArxiv(q: string, o: PaperSearchOptions): Promise<Paper[]> {
 
 const SEARCHERS: Record<PaperSource, (q: string, o: PaperSearchOptions) => Promise<Paper[]>> = {
   openalex: searchOpenAlex,
-  semantic_scholar: searchS2,
   crossref: searchCrossref,
   arxiv: searchArxiv,
+  europepmc: searchEuropePmc,
 };
 
 function mergeInto(a: Paper, b: Paper): Paper {
@@ -430,7 +448,7 @@ export function mergeRanked(
   const keysOf = (p: Paper) =>
     [
       p.doi ? `doi:${p.doi}` : null,
-      p.arxiv_id ? `arxiv:${p.arxiv_id}` : null,
+      (p.arxiv_id ?? arxivFromDoi(p.doi)) ? `arxiv:${p.arxiv_id ?? arxivFromDoi(p.doi)}` : null,
       p.title ? `t:${normTitle(p.title)}` : null,
     ].filter((k): k is string => Boolean(k) && k!.length > 6);
   for (const list of lists) {
@@ -469,18 +487,25 @@ export function mergeRanked(
   return scored.slice(0, max).map((m) => m.paper);
 }
 
-export async function paperSearch(
-  q: string,
-  o: PaperSearchOptions,
-): Promise<{ results: Paper[]; status: Record<string, string> }> {
+export interface SourceLists {
+  lists: Paper[][];
+  status: Record<string, string>;
+  /** 各源原始返回条数之和（漏斗第一层） */
+  retrieved: number;
+}
+
+/** 一个检索式并发查各源，返回各源的原始列表（还没合并） */
+export async function searchSources(q: string, o: PaperSearchOptions): Promise<SourceLists> {
   const settled = await Promise.allSettled(o.sources.map((s) => SEARCHERS[s](q, o)));
   const status: Record<string, string> = {};
   const lists: Paper[][] = [];
+  let retrieved = 0;
   settled.forEach((r, i) => {
     const name = o.sources[i]!;
     if (r.status === 'fulfilled') {
       status[name] = `ok（${r.value.length}）`;
       lists.push(r.value);
+      retrieved += r.value.length;
     } else {
       status[name] = `失败：${(r.reason as Error).message}`;
     }
@@ -493,5 +518,13 @@ export async function paperSearch(
       'network',
     );
   }
+  return { lists, status, retrieved };
+}
+
+export async function paperSearch(
+  q: string,
+  o: PaperSearchOptions,
+): Promise<{ results: Paper[]; status: Record<string, string> }> {
+  const { lists, status } = await searchSources(q, o);
   return { results: mergeRanked(lists, o.max, o.sort), status };
 }

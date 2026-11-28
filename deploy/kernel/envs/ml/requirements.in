@@ -1,0 +1,9 @@
+# 机器学习：PyTorch（CPU 版）/ Transformers / 梯度提升树
+-c ../base.lock
+-r ../base.in
+torch
+torchvision
+transformers
+xgboost-cpu
+lightgbm
+scikit-learn

@@ -6,6 +6,16 @@ dir="${IPYTHONDIR:-$HOME/.ipython}/profile_default/startup"
 if mkdir -p "$dir" 2>/dev/null; then
   cp /usr/local/share/srh/ipython-startup/*.py "$dir"/ 2>/dev/null || true
 fi
-# pip 装到 ~/.local（项目数据卷）。目录在 Python 启动前就要存在，否则第一次 pip install 后要重启内核才 import 得到
+# pip 装到用户目录（课题数据卷，重启不丢）。同一课题的不同计算环境共用数据卷，
+# 用户装的包按环境分开放，免得一个环境里 pip 升级的包盖掉另一个环境锁定的版本。
+# 通用环境沿用原来的 ~/.local（之前装过的包不用重装）。
+if [ -n "${SRH_ENV:-}" ] && [ "$SRH_ENV" != "general" ]; then
+  export PYTHONUSERBASE="$HOME/.local/envs/$SRH_ENV"
+  export PATH="$PYTHONUSERBASE/bin:$PATH"
+  export R_LIBS_USER="$HOME/.local/envs/$SRH_ENV/R"
+else
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+# 目录在 Python 启动前就要存在，否则第一次 pip install 后要重启内核才 import 得到
 mkdir -p "$(python -m site --user-site)" 2>/dev/null || true
 exec "$@"

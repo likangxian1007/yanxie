@@ -19,6 +19,7 @@ export interface DocActions {
   onOpen: (doc: DocumentMeta) => void;
   /** 在浏览器新标签页打开 */
   onOpenInNewTab: (doc: DocumentMeta) => void;
+  onSubmitManuscript?: (doc: DocumentMeta) => void;
   onRename: (doc: DocumentMeta) => void;
   onMove: (doc: DocumentMeta) => void;
   onArchive: (doc: DocumentMeta) => void;
@@ -59,6 +60,11 @@ export function DocMenuItems({
       <MenuItem icon={icon(Link2)} onSelect={() => actions.onCopyLink(doc)}>
         {tr('复制链接')}
       </MenuItem>
+      {actions.onSubmitManuscript && editable && !doc.archivedAt && (
+        <MenuItem icon={icon(PenLine)} onSelect={() => actions.onSubmitManuscript?.(doc)}>
+          {tr('以此稿投稿')}
+        </MenuItem>
+      )}
       {actions.onShare && (
         <MenuItem icon={icon(Share2)} onSelect={() => actions.onShare?.(doc)}>
           {tr('分享与权限…')}

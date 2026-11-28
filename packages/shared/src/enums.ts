@@ -52,7 +52,15 @@ export type AgentStepKind = z.infer<typeof AgentStepKind>;
 export const DecisionState = z.enum(['open', 'answered', 'withdrawn']);
 export type DecisionState = z.infer<typeof DecisionState>;
 
-export const OutputKind = z.enum(['file', 'link', 'document', 'experiment', 'report', 'research']);
+export const OutputKind = z.enum([
+  'file',
+  'link',
+  'document',
+  'experiment',
+  'report',
+  'research',
+  'page',
+]);
 export type OutputKind = z.infer<typeof OutputKind>;
 
 export const MemoryType = z.enum(['user', 'feedback', 'project', 'reference']);
@@ -127,3 +135,7 @@ export const INBOX_PRIORITY: Record<InboxKind, number> = {
   finished: 5,
   recheck: 3,
 };
+
+/** 持续目标的状态：推进中 / 已暂停（不自动续跑）/ 受阻（等成员决定） */
+export const GoalStatus = z.enum(['active', 'paused', 'blocked']);
+export type GoalStatus = z.infer<typeof GoalStatus>;

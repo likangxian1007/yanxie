@@ -2,10 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Report } from '@srh/shared';
 import {
-  BadgeCheck,
   ChevronDown,
   FileText,
-  ListTodo,
   ListTree,
   MessagesSquare,
   PenLine,
@@ -39,10 +37,9 @@ export function GeneratingPanel({ report }: { report: Report }) {
     >
       <AgentThinking label={tr('正在整理这一期的上下文')} size="md" />
       <p className="mt-1 text-small text-fg-muted">
-        {tr(
-          '协调者正在读取 {value}{value2}的线程、实验、审阅和文档改动，写好后会自动出现在这里，不用刷新。',
-          { value: formatPeriod(report.periodStart, report.periodEnd), value2: ' ' },
-        )}
+        {tr('正在整理 {value} 的线程和文档改动。', {
+          value: formatPeriod(report.periodStart, report.periodEnd),
+        })}
       </p>
       <div className="mt-6 flex flex-col gap-3">
         {SKELETON_ROWS.map((cls, i) => (
@@ -291,14 +288,12 @@ export function ReportSources({ report }: { report: Report }) {
               <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 md:grid-cols-3">
                 <StatTile icon={i(ListTree)} label={tr('线程')} value={s.threads} />
                 <StatTile icon={i(MessagesSquare)} label={tr('讨论消息')} value={s.messages} />
-                <StatTile icon={i(BadgeCheck)} label={tr('审阅')} value={s.reviews} />
-                <StatTile icon={i(ListTodo)} label={tr('待办')} value={s.todos} />
                 <StatTile icon={i(FileText)} label={tr('文档改动')} value={s.documents} />
               </div>
             ) : (
               <p className="text-small text-fg-subtle">
                 {report.status === 'generating'
-                  ? tr('生成完成后会列出用到的线程、实验和审阅数量。')
+                  ? tr('生成完成后可查看汇报来源。')
                   : tr('这份汇报是手动编写的，没有自动收集项目上下文。')}
               </p>
             )}

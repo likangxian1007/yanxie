@@ -1,3 +1,4 @@
+import { clientId } from '@/lib/client-id';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { motion } from 'motion/react';
@@ -8,6 +9,9 @@ import { PageTitle } from '@/components/layout/Page';
 import { BackLink } from '@/components/layout/BackLink';
 import { projectPath } from '@/components/layout/nav-items';
 import { findProfile, HarnessComposer } from '@/features/harness';
+import { useMeUser } from '@/lib/session';
+import { useConversationDraft, clearSubmittedDraft } from '@/components/chat/conversation-drafts';
+import { clearSubmittedAttachments } from '@/components/chat/conversation-attachments';
 import { useHarness } from '@/lib/harness';
 import { useMotionPreset } from '@/lib/motion';
 import { useCreatePersonalThread } from '../workspace-api';
@@ -48,7 +52,9 @@ export function NewSessionHero({
   listParams.delete('new');
   const listHref = `${projectPath(projectId, 'workspace')}?${listParams}`;
   const { variants } = useMotionPreset();
-  const [draft, setDraft] = useState('');
+  const me = useMeUser();
+  const request = useRef<{ payload: string; id: string } | null>(null);
+  const [draft, setDraft] = useConversationDraft(projectId, 'new-personal', me?.id);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const create = useCreatePersonalThread(projectId);
   const harness = useHarness(projectId);
@@ -119,12 +125,23 @@ export function NewSessionHero({
               </Button>
             ) : undefined
           }
-          onSubmit={({ body }) => {
+          onSubmit={({ body, fileIds }) => {
             // 所有明确选择都随会话一起创建，第一轮即生效。
+            const payload = JSON.stringify([body, fileIds, settings]);
+            if (request.current?.payload !== payload) request.current = { payload, id: clientId() };
             create.mutate(
-              { body, ...settings },
+              { body, ...(fileIds ? { fileIds } : {}), ...settings, requestId: request.current.id },
               {
                 onSuccess: (thread) => {
+                  request.current = null;
+                  clearSubmittedAttachments(
+                    me?.id,
+                    projectId,
+                    'new-personal',
+                    'agent',
+                    fileIds ?? [],
+                  );
+                  clearSubmittedDraft(projectId, 'new-personal', me?.id, 'agent', draft);
                   navigate(`${projectPath(projectId, `workspace/${thread.id}`)}?${listParams}`);
                 },
                 onError: (e) => {

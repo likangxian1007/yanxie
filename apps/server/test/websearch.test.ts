@@ -7,7 +7,7 @@ import {
   invertedToText,
   mapCrossref,
   mapOpenAlex,
-  mapS2,
+  mapEuropePmc,
   mergeRanked,
   normArxiv,
   normDoi,
@@ -122,20 +122,46 @@ describe('scholarly', () => {
     });
   });
 
-  it('maps Semantic Scholar and Crossref records', () => {
-    const s = mapS2({
-      title: 'GraphCL',
-      year: 2020,
-      externalIds: { DOI: '10.5555/ABC', ArXiv: '2010.13902' },
-      openAccessPdf: { url: 'https://arxiv.org/pdf/2010.13902' },
-      citationCount: 10,
-      authors: [{ name: 'A' }],
+  it('maps Europe PMC and Crossref records', () => {
+    const e = mapEuropePmc({
+      id: '38000001',
+      source: 'MED',
+      pmid: '38000001',
+      pmcid: 'PMC1234567',
+      doi: '10.1038/S41586-023-0001',
+      title: 'Protein structure prediction at scale.',
+      authorString: 'Jumper J, Evans R, Pritzel A.',
+      pubYear: '2023',
+      journalInfo: { journal: { title: 'Nature' } },
+      abstractText: '<h4>Background</h4>We predict structures.',
+      citedByCount: 42,
+      isOpenAccess: 'Y',
+      fullTextUrlList: {
+        fullTextUrl: [
+          { availabilityCode: 'S', documentStyle: 'doi', url: 'https://doi.org/x' },
+          {
+            availabilityCode: 'OA',
+            documentStyle: 'pdf',
+            url: 'http://europepmc.org/articles/PMC1234567?pdf=render',
+          },
+        ],
+      },
     });
-    expect(s).toMatchObject({
-      doi: '10.5555/abc',
-      arxiv_id: '2010.13902',
-      pdf_url: 'https://arxiv.org/pdf/2010.13902',
+    expect(e).toMatchObject({
+      title: 'Protein structure prediction at scale',
+      authors: ['Jumper J', 'Evans R', 'Pritzel A'],
+      year: 2023,
+      venue: 'Nature',
+      doi: '10.1038/s41586-023-0001',
+      citations: 42,
+      pdf_url: 'https://europepmc.org/articles/PMC1234567?pdf=render',
+      abstract: 'Background We predict structures.',
+      sources: ['europepmc'],
     });
+    // arXiv 自己注册的 DOI 会映射回 arXiv 号，方便和 arXiv 源去重
+    expect(
+      mapEuropePmc({ title: 'P', doi: '10.48550/arXiv.2010.13902', source: 'PPR', id: 'PPR1' }),
+    ).toMatchObject({ arxiv_id: '2010.13902', venue: 'Preprint' });
     const c = mapCrossref({
       DOI: '10.1145/3442381.3449802',
       title: ['Graph Contrastive Learning with Adaptive Augmentation'],
@@ -182,17 +208,17 @@ describe('scholarly', () => {
         sources: ['arxiv'],
       }),
     ];
-    const s2 = [
+    const epmc = [
       base({
         title: 'GraphCL',
         doi: '10.1/a',
         arxiv_id: '2010.13902',
         citations: 120,
-        sources: ['semantic_scholar'],
+        sources: ['europepmc'],
       }),
-      base({ title: 'Third One', doi: '10.1/c', sources: ['semantic_scholar'] }),
+      base({ title: 'Third One', doi: '10.1/c', sources: ['europepmc'] }),
     ];
-    const merged = mergeRanked([openalex, arxiv, s2], 10);
+    const merged = mergeRanked([openalex, arxiv, epmc], 10);
     expect(merged).toHaveLength(3);
     expect(merged[0]).toMatchObject({
       title: 'GraphCL',
@@ -201,8 +227,35 @@ describe('scholarly', () => {
       pdf_url: 'https://arxiv.org/pdf/2010.13902',
       citations: 120,
     });
-    expect(merged[0]!.sources.sort()).toEqual(['arxiv', 'openalex', 'semantic_scholar']);
-    expect(mergeRanked([openalex, s2], 10, 'citations')[0]!.citations).toBe(120);
+    expect(merged[0]!.sources.sort()).toEqual(['arxiv', 'europepmc', 'openalex']);
+    expect(mergeRanked([openalex, epmc], 10, 'citations')[0]!.citations).toBe(120);
+  });
+
+  it('dedupes an arXiv-registered DOI against the bare arXiv id', () => {
+    const p = (over: Partial<Paper>): Paper => ({
+      title: 'A',
+      authors: [],
+      year: null,
+      date: null,
+      venue: null,
+      doi: null,
+      arxiv_id: null,
+      url: null,
+      pdf_url: null,
+      citations: null,
+      abstract: null,
+      sources: [],
+      ...over,
+    });
+    const merged = mergeRanked(
+      [
+        [p({ title: 'Attention', doi: '10.48550/arxiv.1706.03762', sources: ['crossref'] })],
+        [p({ title: 'Attention Is All You Need', arxiv_id: '1706.03762', sources: ['arxiv'] })],
+      ],
+      10,
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.sources.sort()).toEqual(['arxiv', 'crossref']);
   });
 });
 

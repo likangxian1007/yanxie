@@ -24,6 +24,18 @@ export const notebooks = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     deletedAt: ts('deleted_at'),
+    /** 计算环境（NotebookEnvId，见 deploy/kernel/envs）；决定内核跑在哪个镜像里 */
+    env: text('env').notNull().default('general'),
   },
   (t) => [index('notebooks_project_idx').on(t.projectId)],
 );
+
+/** 课题级的 Notebook 设置：新建 Notebook 默认用哪个计算环境 */
+export const notebookProjectSettings = pgTable('notebook_project_settings', {
+  projectId: text('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  defaultEnv: text('default_env').notNull().default('general'),
+  updatedBy: jsonb('updated_by').$type<ActorRef>(),
+  updatedAt: updatedAt(),
+});

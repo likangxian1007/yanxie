@@ -16,7 +16,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { Menu, MenuItem, MenuLabel, MenuSeparator, toast } from '@/components/ui';
+import { Menu, MenuItem, MenuLabel, MenuSeparator, PointAnchor, toast } from '@/components/ui';
 import { useDocAi } from '../../ai/useDocAi';
 import { decodeText } from '../../import/xlsx';
 import { downloadBlob, downloadText, isMac, safeFileName, setAwareness } from '../shared/dom';
@@ -1459,13 +1459,7 @@ export function SheetEditor({
             focusSink();
           }
         }}
-        trigger={
-          <span
-            aria-hidden
-            className="pointer-events-none fixed size-px"
-            style={{ left: ctx?.x ?? -10, top: ctx?.y ?? -10 }}
-          />
-        }
+        trigger={<PointAnchor at={ctx} className="size-px" />}
       >
         <MenuLabel>{rangeText}</MenuLabel>
         {editable && (

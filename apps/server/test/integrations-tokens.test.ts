@@ -196,17 +196,17 @@ describe('用令牌调用接口', () => {
 
   it('只读令牌在协作模块的写接口同样 403（collab-common 身份链）', async () => {
     const ro = await createToken(owner, { name: '只读-协作', scopes: READ });
-    // 看板 / 待办 / 文档 / 审阅 / 版本走的是 collab-common 的 requireProject，与上面的消息链不同
-    const read = await call('GET', `/projects/${project.id}/todos`, ro.data.token);
+    // 文档 / 版本走的是 collab-common 的 requireProject，与上面的消息链不同
+    const read = await call('GET', `/projects/${project.id}/docs`, ro.data.token);
     expect(read.statusCode).toBe(200);
-    const todo = await call('POST', `/projects/${project.id}/todos`, ro.data.token, {
-      title: '只读令牌不该建出这条待办',
+    const docWrite = await call('POST', `/projects/${project.id}/docs`, ro.data.token, {
+      title: '只读令牌不该建出这份文档',
     });
-    expect(todo.statusCode).toBe(403);
+    expect(docWrite.statusCode).toBe(403);
 
     const rw = await createToken(owner, { name: '可写-协作', scopes: WRITE });
-    const ok = await call('POST', `/projects/${project.id}/todos`, rw.data.token, {
-      title: '来自令牌的一条待办',
+    const ok = await call('POST', `/projects/${project.id}/docs`, rw.data.token, {
+      title: '来自令牌的一份文档',
     });
     expect(ok.statusCode).toBe(201);
   });

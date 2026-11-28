@@ -23,7 +23,7 @@ import { createInboxItem } from '../inbox/service';
  * resourceRef 约定：
  * - document：`doc_xxx`；doc_section：`doc_xxx#<标题原文>`（文档认领覆盖其所有章节）
  * - file：项目共享文件夹内的路径或 glob（`*` 不跨目录、`**` 跨目录、`?` 单字符）
- * - experiment / card：对象 id；topic：自由文本（去空白后不区分大小写比较）
+ * - research：研究空间 id；topic：自由文本（去空白后不区分大小写比较）
  *
  * 冲突：两个有效（active 且未到期）认领重叠，且任一方为 exclusive；shared + shared 可共存。
  * 同一持有者（holder.id 相同）或同一线程（threadId 相同且非空）的认领之间永不冲突。
@@ -350,6 +350,7 @@ export async function createClaim(
 ): Promise<WorkClaim> {
   if (input.resourceKind === 'experiment')
     throw new ApiError('validation_failed', '实验功能已移除');
+  if (input.resourceKind === 'card') throw new ApiError('validation_failed', '看板卡片已移除');
   const threadId = input.threadId ?? null;
   const onBehalfOfUserId = input.onBehalfOfUserId ?? null;
   const ttlSec = input.ttlSec ?? DEFAULT_TTL_SEC;

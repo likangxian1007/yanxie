@@ -1,3 +1,4 @@
+import { labelRoot } from '@/lib/label-path';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, LayoutGroup, motion, type Variants } from 'motion/react';
@@ -21,6 +22,7 @@ import { paletteFromString, paletteVar } from '@/lib/palette';
 import { usePins } from '@/lib/pins';
 import { useAgents, useMemberMap, useProjectId, useThreads } from '@/lib/project';
 import { STATUS_DOT_CLASS } from '@/lib/status';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { ThreadCard } from '../components/ThreadCard';
 import { ErrorCard, LinkButton, ThreadCardSkeleton } from '../components/ThreadStates';
 import {
@@ -62,7 +64,9 @@ function cardProps(t: Thread, ctx: CardContext) {
     href: `${ctx.listHref}${ctx.listHref.includes('?') ? '&' : '?'}thread=${encodeURIComponent(t.id)}`,
     fullHref: projectPath(ctx.pid, `threads/${t.id}`),
     returnHref: ctx.listHref,
-    owner: member ? { name: member.user.name, color: member.user.avatarColor } : null,
+    owner: member
+      ? { name: member.user.name, color: member.user.avatarColor, src: member.user.avatarUrl }
+      : null,
     activity: agent?.activity ?? null,
     agent: agent ?? null,
     animate: t.id === ctx.animatedId,
@@ -273,6 +277,7 @@ export function ThreadsPage() {
   };
 
   const setQuery = (value: string) => setParam('q', value || null);
+  const queryInput = useImeSafeInput(query, setQuery);
   const setShowResolved = (value: boolean) => setParam('resolved', value ? '1' : null);
 
   const hasAny = all.some((t) => t.kind === 'project');
@@ -309,7 +314,6 @@ export function ThreadsPage() {
         framed
         icon={ListTree}
         title={tr('还没有线程')}
-        description={tr('从协作台开始一项工作。')}
         action={
           <LinkButton
             to={projectPath(pid, '')}
@@ -340,7 +344,7 @@ export function ThreadsPage() {
             ? tr('有 {hiddenResolved} 个已解决的线程被隐藏了，打开「显示已解决」可以看到。', {
                 hiddenResolved,
               })
-            : tr('换个分组或关键词看看。')
+            : undefined
         }
         action={
           query.trim() ? (
@@ -371,7 +375,7 @@ export function ThreadsPage() {
                   <span
                     aria-hidden
                     className="size-2 rounded-full"
-                    style={{ background: paletteVar(paletteFromString(g.label)) }}
+                    style={{ background: paletteVar(paletteFromString(labelRoot(g.label))) }}
                   />
                 )}
                 {g.label ?? tr('未加标签')}
@@ -401,8 +405,7 @@ export function ThreadsPage() {
         <Input
           type="search"
           size="sm"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          {...queryInput.inputProps}
           placeholder={tr('搜索标题或标签')}
           aria-label={tr('搜索线程')}
           leading={<Search strokeWidth={1.75} aria-hidden />}

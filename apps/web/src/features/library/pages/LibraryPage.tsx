@@ -2,6 +2,7 @@ import { previewReturnTo } from '@/features/resource-preview/links';
 import { ResourcePreviewLink } from '@/features/resource-preview/ResourcePreviewLink';
 import { ListToolbar } from '@/components/layout/ListToolbar';
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { motion } from 'motion/react';
@@ -34,6 +35,7 @@ import {
   usePapers,
 } from '../api';
 import { CiteToDocDialog } from '../components/CiteToDocDialog';
+import { LibraryScopeSwitch } from '../components/LibraryScopeSwitch';
 import { ImportDialog } from '../components/ImportDialog';
 import { PaperCard } from '../components/PaperCard';
 import { ParseProgress } from '../components/ParseProgress';
@@ -94,6 +96,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
   const [tagValue, setTag] = useListQueryState('tag', '');
   const tag = tagValue || null;
   const [search, setSearch] = useListQueryState('q', '');
+  const searchInput = useImeSafeInput(search, setSearch);
   const [picked, setSelected] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
 
@@ -191,7 +194,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
       leftIcon={<Plus strokeWidth={2} aria-hidden />}
       onClick={() => setImporting(true)}
     >
-      {personal ? tr('导入论文') : tr('导入到个人库')}
+      {tr('导入论文')}
     </Button>
   );
 
@@ -215,7 +218,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
         framed
         icon={AlertTriangle}
         title={tr('文献库没有加载出来')}
-        description={tr('{message} 可以稍后重试。', { message: query.error.message })}
+        description={query.error.message}
         action={
           <Button variant="primary" onClick={() => void query.refetch()} loading={query.isFetching}>
             {tr('重试')}
@@ -237,7 +240,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
       <EmptyState
         icon={SearchX}
         title={tr('没有符合条件的论文')}
-        description={tr('换个关键词或标签试试；下面的全文检索会在论文正文里找。')}
+
         action={
           <Button
             variant="secondary"
@@ -288,6 +291,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
 
   return (
     <Page width="full">
+      <LibraryScopeSwitch personal={personal} projectId={projectId} className="mb-4" />
       <PageHeader
         title={personal ? tr('个人文献库') : tr('项目文献库')}
         actions={
@@ -309,19 +313,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-small text-fg-muted">
         <Badge>{personal ? tr('仅自己可见') : tr('项目成员共享')}</Badge>
-        <span>
-          {personal
-            ? tr('论文和阅读记录保存在你的个人库。')
-            : tr('新导入先存入个人库，不会自动向项目公开。')}
-        </span>
-        {!personal && (
-          <Link
-            to="/library"
-            className="inline-flex min-h-11 items-center text-accent-text hover:underline"
-          >
-            {tr('打开个人库')}
-          </Link>
-        )}
+        {!personal && <span>{tr('新导入先存入个人库，不会自动向项目公开。')}</span>}
       </div>
 
       {!personal && query.isSuccess && (
@@ -368,8 +360,7 @@ function LibraryContents({ pid }: { pid: LibraryScope }) {
             search={
               <Input
                 type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                {...searchInput.inputProps}
                 placeholder={tr('搜索论文')}
                 aria-label={tr('搜索论文')}
                 leading={<Search strokeWidth={1.75} aria-hidden />}

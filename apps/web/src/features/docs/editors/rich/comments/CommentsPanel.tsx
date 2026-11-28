@@ -363,6 +363,7 @@ function CommentItem({
         name={trServer(comment.author.name)}
         color={member?.user.avatarColor}
         src={member?.user.avatarUrl}
+        userId={comment.author.kind === 'agent' ? undefined : comment.author.id}
         kind={comment.author.kind === 'agent' ? 'agent' : 'user'}
         size={24}
       />

@@ -16,6 +16,7 @@ import {
   parseSlashLine,
   pickBehavior,
   resolveSlash,
+  sectionOf,
   slashQuery,
   type SlashContext,
 } from './slash';
@@ -66,6 +67,8 @@ const COMMANDS: SlashCommand[] = [
   cmd('goal', 'prompt', { argumentHint: '<目标>' }),
   cmd('plan', 'prompt'),
   cmd('stop', 'client'),
+  cmd('mute', 'session'),
+  cmd('unmute', 'session'),
   cmd('weekly', 'prompt', { id: 'cmd_1', scope: 'project', description: '整理本周进展' }),
 ];
 const SKILLS: Skill[] = [
@@ -107,6 +110,49 @@ describe('buildSlashItems', () => {
 
     const hero = buildSlashItems({ commands: COMMANDS, skills: [] }, NO_SESSION).map((i) => i.name);
     expect(hero).toEqual(['help', 'skill', 'goal', 'plan', 'weekly']);
+  });
+});
+
+describe('Skill 库分节与按分类搜索', () => {
+  const meta = (category: NonNullable<Skill['meta']>['category'], summary: string) => ({
+    summary,
+    category,
+    group: '',
+    disciplines: [],
+    stages: [],
+    examples: [],
+  });
+  const lib: Skill[] = [
+    skill('did-analysis', {
+      scope: 'builtin',
+      name: '双重差分（DID）',
+      meta: meta('social', '政策效果评估'),
+      usageCount: 3,
+    }),
+    skill('paper-deep-read', {
+      scope: 'builtin',
+      name: '论文精读拆解',
+      meta: meta('literature', '拆解一篇论文'),
+    }),
+    skill('lab-weekly', { name: '组内周报' }),
+  ];
+  const items = buildSlashItems({ commands: [], skills: lib }, PERSONAL);
+
+  it('组内方法在前，内置按分类顺序；描述用一句话用途，带使用次数', () => {
+    expect(items.map((i) => `${sectionOf(i)}:${i.name}`)).toEqual([
+      '组内方法:lab-weekly',
+      '文献:paper-deep-read',
+      '社会科学:did-analysis',
+    ]);
+    expect(items.find((i) => i.name === 'did-analysis')).toMatchObject({
+      description: '政策效果评估',
+      usage: 3,
+    });
+  });
+
+  it('输入分类名能列出这一类', () => {
+    expect(filterSlashItems(items, '社会科学').map((i) => i.name)).toEqual(['did-analysis']);
+    expect(filterSlashItems(items, '文献').map((i) => i.name)).toEqual(['paper-deep-read']);
   });
 });
 
@@ -203,6 +249,29 @@ describe('resolveSlash', () => {
     expect(resolveSlash('/goal clear', heroItems, NO_SESSION).type).toBe('unavailable');
   });
 
+  it('/goal pause|resume 走 commands/run；/mute、/unmute 只在项目线程里可用', () => {
+    expect(resolveSlash('/goal pause', items, PERSONAL)).toEqual({
+      type: 'session',
+      name: 'goal',
+      args: 'pause',
+    });
+    expect(resolveSlash('/goal Resume', items, PERSONAL)).toEqual({
+      type: 'session',
+      name: 'goal',
+      args: 'resume',
+    });
+    expect(resolveSlash('/mute', items, PERSONAL).type).toBe('unavailable');
+    expect(items.some((i) => i.name === 'mute')).toBe(false);
+    const thread: SlashContext = { hasSession: true, personal: false, projectThread: true };
+    const threadItems = buildSlashItems({ commands: COMMANDS, skills: [] }, thread);
+    expect(resolveSlash('/mute', threadItems, thread)).toEqual({
+      type: 'session',
+      name: 'mute',
+      args: '',
+    });
+    expect(resolveSlash('/unmute', threadItems, thread).type).toBe('session');
+  });
+
   it('选中 prompt 类插入文本，其余直接执行', () => {
     const goal = items.find((i) => i.name === 'goal');
     const clear = items.find((i) => i.name === 'clear');
@@ -210,6 +279,27 @@ describe('resolveSlash', () => {
     expect(goal && pickBehavior(goal)).toBe('insert');
     expect(clear && pickBehavior(clear)).toBe('execute');
     expect(model && pickBehavior(model)).toBe('execute');
+  });
+
+  it('/btw 是要写问题的前端指令：选中时插入，发送时前端执行（忙时闲时都能用）', () => {
+    const withBtw = buildSlashItems(
+      { commands: [...COMMANDS, cmd('btw', 'client', { argumentHint: '<问题>' })], skills: [] },
+      SESSION,
+    );
+    const btw = withBtw.find((i) => i.name === 'btw');
+    expect(btw && pickBehavior(btw)).toBe('insert');
+    expect(resolveSlash('/btw 你现在读到哪了？', withBtw, SESSION)).toEqual({
+      type: 'client',
+      name: 'btw',
+      args: '你现在读到哪了？',
+    });
+    // 还没有会话时不显示
+    expect(
+      buildSlashItems(
+        { commands: [cmd('btw', 'client')], skills: [] },
+        { hasSession: false, personal: false },
+      ),
+    ).toEqual([]);
   });
 });
 

@@ -36,8 +36,9 @@ export function appendAgentDraft(
   threadId: string | null,
   userId: string | undefined,
   quote: string,
+  channel: 'agent' | 'team' = 'agent',
 ) {
-  const key = draftKey(projectId, threadId, userId, 'agent');
+  const key = draftKey(projectId, threadId, userId, channel);
   const store = useDraftStore.getState();
   const current = store.drafts[key] ?? '';
   store.set(key, current ? `${current}\n\n${quote}` : quote);
@@ -53,4 +54,20 @@ export function clearSubmittedDraft(
   const key = draftKey(projectId, threadId, userId, channel);
   const store = useDraftStore.getState();
   if (store.drafts[key] === submitted) store.set(key, '');
+}
+
+/**
+ * 发送失败：输入框还空着就把原文放回去（发送时已经先清空，好让文字直接飞成气泡）。
+ * 人已经开始写下一条了就不覆盖。
+ */
+export function restoreFailedDraft(
+  projectId: string,
+  threadId: string | null,
+  userId: string | undefined,
+  channel: 'agent' | 'team',
+  submitted: string,
+) {
+  const key = draftKey(projectId, threadId, userId, channel);
+  const store = useDraftStore.getState();
+  if (!(store.drafts[key] ?? '').trim()) store.set(key, submitted);
 }

@@ -125,6 +125,7 @@ const SETTINGS_KEYWORDS: Record<SettingsTab, string> = {
   profile: tr('profile me theme 个人 外观 主题 头像 名字'),
   integrations: tr('integrations token api token 接入 令牌 门禁卡 agent dots'),
   notify: tr('notify notification webhook 通知 飞书 企业微信 钉钉 群机器人'),
+  'kernel-env': tr('kernel env notebook python r 计算环境 软件包 预装 内核'),
 };
 
 const settingsTo = (tab: SettingsTab) => `settings?tab=${tab}`;

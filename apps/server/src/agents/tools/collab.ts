@@ -1,14 +1,12 @@
-import { inArray, eq, and, sql } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  ReviewTargetKind,
-  TodoPriority,
   type ClaimMode,
   type ClaimResourceKind,
   type DocumentMeta,
   type WorkClaim,
 } from '@srh/shared';
-import { projectMembers, reviews, users } from '../../db/schema';
+import { users } from '../../db/schema';
 import { findConflicts, findCoveringClaim, type ClaimResource } from '../../modules/claims/service';
 import { excerpt } from '../../modules/timeline/service';
 import {
@@ -28,9 +26,9 @@ import {
 } from './types';
 
 /**
- * 协作对象工具：文档、看板卡片、待办、审阅、组会汇报。
+ * 协作对象工具：文档和组会汇报。
  * 实现全部经由协作端口（collab-port.ts）；端口没注册的部分，对应工具不出现在工具列表里。
- * 写入守卫（ARCHITECTURE.md §5.3.6）在这里做：edit_document / update_card
+ * 写入守卫（ARCHITECTURE.md §5.3.6）在这里做：edit_document
  * 必须持有覆盖该资源的有效认领，且没有别人的冲突认领。
  */
 
@@ -251,7 +249,6 @@ const Slide = z.object({
   body: z.string().max(20_000),
   layout: z.enum(['title', 'content', 'two-column', 'section']).optional(),
 });
-const DueAt = z.string().nullable().optional().describe('截止时间，ISO 8601；null 清空');
 
 // ---------------------------------------------------------------- 文档
 
@@ -649,199 +646,11 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-const boardTools = [
-  defineTool({
-    name: 'create_card',
-    description:
-      '在看板上建一张卡片（不需要认领）。不传 board_id / column_id 时放进默认看板的第一列。',
-    roles: ALL_ROLES,
-    enabled: has('boards'),
-    schema: z.object({
-      title: z.string().trim().min(1).max(200),
-      description: z.string().max(20_000).optional(),
-      board_id: z.string().optional(),
-      column_id: z.string().optional(),
-      assignee_ids: z.array(z.string()).max(20).optional().describe('成员 user id'),
-      labels: z.array(z.string().max(20)).max(10).optional(),
-      due_at: DueAt,
-    }),
-    async run(tc, args) {
-      const card = await port('boards').createCard(tc.ctx, tc.actor, tc.project.id, {
-        title: args.title,
-        ...(args.description !== undefined ? { description: args.description } : {}),
-        ...(args.board_id ? { boardId: args.board_id } : {}),
-        ...(args.column_id ? { columnId: args.column_id } : {}),
-        ...(args.assignee_ids ? { assigneeIds: args.assignee_ids } : {}),
-        ...(args.labels ? { labels: args.labels } : {}),
-        ...(args.due_at !== undefined ? { dueAt: args.due_at } : {}),
-      });
-      return {
-        ok: true,
-        card_id: card.id,
-        board_id: card.boardId,
-        column_id: card.columnId,
-        version: card.version,
-        link: docLink(card.id, card.title),
-      };
-    },
-  }),
-
-  defineTool({
-    name: 'update_card',
-    description:
-      '修改看板卡片（必须先认领 card，否则被拒）：标题、描述、移动到某列、指派人、标签、截止时间、关联线程。带 base_version（卡片的 version）。',
-    roles: WORKER_ROLES,
-    enabled: has('boards'),
-    schema: z.object({
-      card_id: z.string(),
-      base_version: z.number().int(),
-      title: z.string().trim().min(1).max(200).optional(),
-      description: z.string().max(20_000).optional(),
-      column_id: z.string().optional().describe('移到这一列'),
-      assignee_ids: z.array(z.string()).max(20).optional(),
-      labels: z.array(z.string().max(20)).max(10).optional(),
-      due_at: DueAt,
-    }),
-    async run(tc, args) {
-      await requireCoveringClaim(
-        tc,
-        { resourceKind: 'card', resourceRef: args.card_id },
-        { label: `卡片 ${args.card_id}`, suggestMode: 'exclusive' },
-      );
-      const card = await port('boards').updateCard(tc.ctx, tc.actor, tc.project.id, args.card_id, {
-        baseVersion: args.base_version,
-        ...(args.title !== undefined ? { title: args.title } : {}),
-        ...(args.description !== undefined ? { description: args.description } : {}),
-        ...(args.column_id !== undefined ? { columnId: args.column_id } : {}),
-        ...(args.assignee_ids !== undefined ? { assigneeIds: args.assignee_ids } : {}),
-        ...(args.labels !== undefined ? { labels: args.labels } : {}),
-        ...(args.due_at !== undefined ? { dueAt: args.due_at } : {}),
-        ...(tc.thread?.kind === 'project' ? { threadId: tc.thread.id } : {}),
-      });
-      return { ok: true, card_id: card.id, version: card.version, column_id: card.columnId };
-    },
-  }),
-];
-
-const todoTools = [
-  defineTool({
-    name: 'create_todo',
-    description:
-      '建一条待办（不需要认领）。指派给别人只在成员明确说了或 brief 写了时做。personal=true 为个人待办（个人会话里默认 true）。',
-    roles: ALL_ROLES,
-    enabled: has('todos'),
-    schema: z.object({
-      title: z.string().trim().min(1).max(200),
-      notes: z.string().max(5000).optional(),
-      assignee_id: z.string().optional().describe('成员 user id'),
-      priority: TodoPriority.optional(),
-      due_at: DueAt,
-      personal: z.boolean().optional(),
-    }),
-    async run(tc, args) {
-      const personal = args.personal ?? tc.session.role === 'personal';
-      const assigneeId =
-        args.assignee_id ?? (personal ? tc.session.workingForUserId : null) ?? null;
-      const todo = await port('todos').create(tc.ctx, tc.actor, tc.project.id, {
-        title: args.title,
-        personal,
-        assigneeId,
-        ...(args.notes !== undefined ? { notes: args.notes } : {}),
-        ...(args.priority ? { priority: args.priority } : {}),
-        ...(args.due_at !== undefined ? { dueAt: args.due_at } : {}),
-      });
-      return {
-        ok: true,
-        todo_id: todo.id,
-        personal,
-        assignee_id: todo.assigneeId,
-        link: docLink(todo.id, todo.title),
-      };
-    },
-  }),
-];
-
-// ---------------------------------------------------------------- 审阅与汇报
-
-const reviewTools = [
-  defineTool({
-    name: 'request_review',
-    description:
-      '请求审阅。target_kind=plan 时 target_id 是承载计划的消息或文档 id。summary ≤ 5 行，能脱离聊天独立读懂。' +
-      'reviewer_ids 是成员的 user id（导师见记忆或成员列表里的 advisor）。要求修改后重新提交 = 再调一次。',
-    roles: ALL_ROLES,
-    enabled: has('reviews'),
-    schema: z.object({
-      target_kind: ReviewTargetKind.exclude(['experiment']),
-      target_id: z.string().min(1),
-      title: z.string().trim().min(1).max(120),
-      summary: z.string().max(10_000).optional(),
-      reviewer_ids: z.array(z.string()).min(1).max(10),
-    }),
-    async run(tc, args) {
-      const members = await tc.ctx.db.db
-        .select({ userId: projectMembers.userId })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, tc.project.id),
-            inArray(projectMembers.userId, args.reviewer_ids),
-          ),
-        );
-      const known = new Set(members.map((m) => m.userId));
-      const unknown = args.reviewer_ids.filter((id) => !known.has(id));
-      if (unknown.length > 0) {
-        throw new ToolError(
-          `这些 reviewer_ids 不是项目成员：${unknown.join(', ')}。先 list_members 查 user id`,
-        );
-      }
-      const reviewsPort = port('reviews');
-      // 同一对象上这个 agent 之前发起、还没结束的审阅：新一轮送审后关掉（验收：旧审阅一直开着，导师分不清）
-      const previous = await tc.ctx.db.db
-        .select({ id: reviews.id })
-        .from(reviews)
-        .where(
-          and(
-            eq(reviews.projectId, tc.project.id),
-            eq(reviews.targetKind, args.target_kind),
-            eq(reviews.targetId, args.target_id),
-            inArray(reviews.status, ['open', 'changes_requested']),
-            sql`${reviews.requestedBy}->>'id' = ${tc.session.id}`,
-          ),
-        );
-      const review = await reviewsPort.create(tc.ctx, tc.actor, tc.project.id, {
-        targetKind: args.target_kind,
-        targetId: args.target_id,
-        title: args.title,
-        reviewerIds: args.reviewer_ids,
-        ...(args.summary !== undefined ? { summary: args.summary } : {}),
-        ...(tc.thread ? { threadId: tc.thread.id } : {}),
-      });
-      const superseded: string[] = [];
-      if (reviewsPort.close) {
-        for (const p of previous) {
-          await reviewsPort
-            .close(tc.ctx, tc.actor, tc.project.id, p.id)
-            .then(() => superseded.push(p.id))
-            .catch(() => undefined);
-        }
-      }
-      return {
-        ok: true,
-        review_id: review.id,
-        status: review.status,
-        link: docLink(review.id, review.title),
-        ...(superseded.length
-          ? { superseded_reviews: superseded, note: '同一对象的旧审阅已关闭，以这一条为准' }
-          : {}),
-      };
-    },
-  }),
-
+const reportTools = [
   defineTool({
     name: 'draft_report',
     description:
-      '生成组会汇报草稿。服务器会把这段时间的时间线、线程、研究空间与实际运行、审阅、文档变更、待办整理好交给汇报生成器。' +
+      '生成组会汇报草稿。服务器会把这段时间的时间线、线程、研究空间与实际运行、决策卡和文档变更整理好交给汇报生成器。' +
       'period_start / period_end 用 ISO 日期；instructions 只放成员对汇报的要求，没有就不传。返回 report_id。',
     roles: ['coordinator'],
     enabled: has('reports'),
@@ -876,9 +685,4 @@ const reviewTools = [
   }),
 ];
 
-export const collabTools: ToolDef[] = [
-  ...documentTools,
-  ...boardTools,
-  ...todoTools,
-  ...reviewTools,
-];
+export const collabTools: ToolDef[] = [...documentTools, ...reportTools];

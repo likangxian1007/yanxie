@@ -88,6 +88,8 @@ export const ShareGrant = z.object({
   name: z.string(),
   email: z.string().nullable(),
   avatarColor: z.number().int(),
+  /** 头像（User.avatarUrl 的取值）；旧服务端不给 */
+  avatarUrl: z.string().nullable().optional(),
   level: ShareLevel,
   /** 不是本课题成员（通过邮箱邀请的外部账号） */
   external: z.boolean(),

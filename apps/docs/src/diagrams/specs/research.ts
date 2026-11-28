@@ -1,0 +1,167 @@
+import { Camera, FileCheck2, GitFork, ListChecks, Play, RefreshCw } from 'lucide-react';
+import type { FlowSpec } from '../types';
+
+/**
+ * 研究空间的一次运行（modules/research：execution.ts prepareRun / drive / runStaleness、
+ * execution-store.ts insertRun / findRunByKey、artifacts.ts saveArtifact、snapshots.ts）
+ */
+export const researchRun: FlowSpec = {
+  title: { zh: '研究空间的一次运行', en: 'One research-space run' },
+  height: 344,
+  narrowHeight: 640,
+  nodes: [
+    {
+      id: 'start',
+      x: 78,
+      y: 82,
+      w: 128,
+      tone: 'user',
+      icon: ListChecks,
+      label: { zh: '选步骤 · 运行', en: 'Pick steps · run' },
+      sub: { zh: '1–100 步 · 幂等键', en: '1–100 steps · idem key' },
+      narrow: { x: 180, y: 36, w: 180 },
+    },
+    {
+      id: 'freeze',
+      x: 248,
+      y: 82,
+      w: 132,
+      tone: 'neutral',
+      icon: Camera,
+      label: { zh: '冻结', en: 'Freeze' },
+      sub: { zh: '定义 · 代码 · 输入快照', en: 'Defs · code · inputs' },
+      narrow: { x: 180, y: 126, w: 190 },
+    },
+    {
+      id: 'drive',
+      x: 428,
+      y: 82,
+      w: 132,
+      tone: 'service',
+      icon: GitFork,
+      label: { zh: '调度', en: 'Schedule' },
+      sub: { zh: '依赖齐的步骤并发', en: 'Ready steps in parallel' },
+      narrow: { x: 180, y: 216, w: 190 },
+    },
+    {
+      id: 'step',
+      x: 576,
+      y: 172,
+      w: 120,
+      tone: 'model',
+      icon: Play,
+      label: { zh: '执行一步', en: 'Run a step' },
+      sub: { zh: 'AI · Notebook · 人工', en: 'AI · notebook · human' },
+      narrow: { x: 180, y: 310, w: 190 },
+    },
+    {
+      id: 'artifact',
+      x: 428,
+      y: 262,
+      w: 132,
+      tone: 'store',
+      icon: FileCheck2,
+      label: { zh: '产物版本', en: 'Artifact version' },
+      sub: { zh: '只追加 · SHA-256', en: 'Append-only · SHA-256' },
+      narrow: { x: 180, y: 404, w: 190 },
+    },
+    {
+      id: 'done',
+      x: 262,
+      y: 262,
+      w: 164,
+      tone: 'agent',
+      label: { zh: '收尾', en: 'Settle' },
+      sub: { zh: '成功 · 失败 · 待确认', en: 'succeeded · failed · waiting' },
+      narrow: { x: 180, y: 494, w: 210 },
+    },
+    {
+      id: 'stale',
+      x: 86,
+      y: 262,
+      w: 152,
+      tone: 'neutral',
+      icon: RefreshCw,
+      label: { zh: '过期检查', en: 'Staleness' },
+      sub: { zh: '输入变了 → 待复核', en: 'Inputs changed → recheck' },
+      narrow: { x: 180, y: 590, w: 190 },
+    },
+  ],
+  edges: [
+    { id: 's-f', from: 'start', to: 'freeze' },
+    { id: 'f-d', from: 'freeze', to: 'drive' },
+    { id: 'd-s', from: 'drive', to: 'step', bend: -14, narrowBend: 0 },
+    { id: 's-a', from: 'step', to: 'artifact', bend: -14, narrowBend: 0 },
+    {
+      id: 'a-d',
+      from: 'artifact',
+      to: 'drive',
+      dashed: true,
+      label: { zh: '下游可用', en: 'feeds next' },
+      hideNarrowLabel: true,
+      narrowBend: -70,
+    },
+    { id: 'a-done', from: 'artifact', to: 'done' },
+    { id: 'done-st', from: 'done', to: 'stale', dashed: true },
+  ],
+  steps: [
+    {
+      caption: {
+        zh: '画布上的连线只表达研究关系，不会自己触发执行。成员或 agent 选中 1–100 个步骤点运行，请求带一个幂等键：同一个键重复提交，返回原来那次运行。',
+        en: 'Lines on the canvas only express research relations and never run anything. A member or agent selects 1–100 steps and starts a run with an idempotency key; resubmitting the same key returns the original run.',
+      },
+      nodes: ['start'],
+      edges: [],
+      ms: 3400,
+    },
+    {
+      caption: {
+        zh: '启动即冻结：步骤定义、Notebook 代码、所有输入材料的完整正文都在这一刻拍快照，并校验依赖图无环。之后成员再改原件，也不影响这次运行。',
+        en: 'Starting freezes everything: step definitions, notebook code and the full text of every input are snapshotted, and the dependency graph is checked for cycles. Later edits to the originals do not affect this run.',
+      },
+      nodes: ['start', 'freeze'],
+      edges: ['s-f'],
+      packets: [{ edge: 's-f' }],
+      ms: 3400,
+    },
+    {
+      caption: {
+        zh: '调度器循环挑出“依赖都已成功”的步骤并发执行，跑完再挑下一批，直到没有可执行的步骤。停止请求每秒轮询一次，进程重启时运行标为已中断、不自动重做。',
+        en: 'The scheduler loops: run every step whose dependencies have succeeded, in parallel, then pick the next batch until none is ready. Stop requests are polled every second; on restart the run is marked interrupted, never silently redone.',
+      },
+      nodes: ['freeze', 'drive', 'step'],
+      edges: ['f-d', 'd-s'],
+      packets: [{ edge: 'f-d' }, { edge: 'd-s', delay: 1100 }],
+      ms: 3600,
+    },
+    {
+      caption: {
+        zh: '每次执行新开一条尝试，记录日志和错误。AI 步骤写草稿、表格计算出表格或图、Notebook 步骤跑冻结的代码，人工检查则停在 waiting 等成员确认。',
+        en: 'Each execution opens a new attempt with its own log and errors. AI steps draft text, table steps compute tables or charts, notebook steps run the frozen code, and human checks pause in waiting for a member.',
+      },
+      nodes: ['step'],
+      edges: [],
+      ms: 3400,
+    },
+    {
+      caption: {
+        zh: '产物写成不可覆盖的新版本，读时校验 SHA-256，并标明出处（AI 草稿、计算产物、成员记录）。只有成功的尝试真正引用的产物才算发布，下游步骤才拿得到。',
+        en: 'Artifacts are written as new, immutable versions, checked by SHA-256 on read and labelled by origin (AI draft, computed, member report). Only artifacts referenced by a successful attempt are published and reach downstream steps.',
+      },
+      nodes: ['step', 'artifact', 'drive'],
+      edges: ['s-a', 'a-d'],
+      packets: [{ edge: 's-a' }, { edge: 'a-d', delay: 1200 }],
+      ms: 3600,
+    },
+    {
+      caption: {
+        zh: '没有可执行的步骤时收尾：有失败就是 failed，有人工待确认就是 waiting，全部成功才是 succeeded。之后输入再变，界面提示“输入已变化，结果待复核”，但旧运行和旧产物原样保留。',
+        en: 'With nothing left to run the run settles: failed if any step failed, waiting if a human check is pending, succeeded only if all passed. If inputs change later the UI says results need review, while old runs and artifacts stay untouched.',
+      },
+      nodes: ['artifact', 'done', 'stale'],
+      edges: ['a-done', 'done-st'],
+      packets: [{ edge: 'a-done' }, { edge: 'done-st', delay: 1100, tone: 'warning' }],
+      ms: 3800,
+    },
+  ],
+};

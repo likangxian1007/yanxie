@@ -8,7 +8,10 @@ import { tr } from '@/lib/i18n';
 
 const SETTINGS_GROUPS: { label: string; tabs: SettingsTab[] }[] = [
   { label: tr('个人'), tabs: ['profile', 'integrations', 'notify'] },
-  { label: tr('课题'), tabs: ['general', 'members', 'invites', 'memory', 'versioning'] },
+  {
+    label: tr('课题'),
+    tabs: ['general', 'members', 'invites', 'memory', 'versioning', 'kernel-env'],
+  },
   {
     label: tr('智能体'),
     tabs: ['instructions', 'routines', 'models', 'mcp', 'skills', 'commands', 'agent-profiles'],
@@ -85,9 +88,36 @@ export function SettingsNavigation({
                   </Link>
                 </li>
               ))}
+              {group.label === tr('课题') && (
+                <li>
+                  {/* 用量是独立页面（/p/:id/usage），不是设置 tab */}
+                  <Link
+                    to={projectPath(projectId, 'usage')}
+                    onClick={onNavigate}
+                    className="flex min-h-8 items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-small text-fg-muted hover:bg-muted/60 hover:text-fg max-md:min-h-11"
+                  >
+                    {tr('用量')}
+                    <ChevronRight size={14} aria-hidden className="text-fg-subtle md:hidden" />
+                  </Link>
+                </li>
+              )}
             </ul>
           </section>
         ))}
+        <Link
+          to="/hybrid"
+          onClick={onNavigate}
+          className="flex min-h-11 items-center rounded-sm px-2 text-small text-fg-muted hover:bg-muted"
+        >
+          {tr('混合 AI 运行诊断')}
+        </Link>
+        <Link
+          to="/compute"
+          onClick={onNavigate}
+          className="flex min-h-11 items-center rounded-sm px-2 text-small text-fg-muted hover:bg-muted"
+        >
+          {tr('算力节点与调度')}
+        </Link>
       </nav>
     </div>
   );

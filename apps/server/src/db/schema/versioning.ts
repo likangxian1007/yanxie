@@ -59,7 +59,6 @@ export const changeProposals = pgTable(
     explanation: text('explanation').notNull().default(''),
     author: actor('author'),
     threadId: text('thread_id'),
-    reviewId: text('review_id'),
     status: text('status').$type<ProposalStatus>().notNull().default('open'),
     baseState: bytea('base_state').notNull(),
     draftState: bytea('draft_state').notNull(),
@@ -70,10 +69,7 @@ export const changeProposals = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [
-    index('change_proposals_target_idx').on(t.projectId, t.targetKind, t.targetId),
-    index('change_proposals_review_idx').on(t.reviewId),
-  ],
+  (t) => [index('change_proposals_target_idx').on(t.projectId, t.targetKind, t.targetId)],
 );
 
 export const versioningSettings = pgTable('versioning_settings', {

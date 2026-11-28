@@ -3,14 +3,14 @@ import type { AppConfig } from '../../config';
 import { extractHtml, extractPdf, type Extracted } from '../../websearch/extract';
 import { generalSearch, type WebSearchResponse } from '../../websearch/general';
 import { fetchPublic, NetError, readCapped } from '../../websearch/net';
-import { PAPER_SOURCES, paperSearch, type Paper } from '../../websearch/scholarly';
 import { decodeBody } from '../../websearch/text';
+import { clearScholarCache, paperSearchTool } from './scholar';
 import { ALL_ROLES, defineTool, ToolError, type ToolDef } from './types';
 
 /**
  * 联网工具（只在 AGENT_WEB=true 时出现在工具列表里；旧变量 AGENT_FETCH_URL=true 同样生效）：
  * - web_search：通用网页搜索（自托管 SearXNG，退回 DuckDuckGo），可按时间范围 / 语言 / 新闻分类过滤；
- * - paper_search：学术检索，并发查 OpenAlex、Semantic Scholar、Crossref、arXiv，去重合并；
+ * - paper_search：学术检索，直连 OpenAlex、Crossref、arXiv、Europe PMC，去重合并，线程里显示检索漏斗卡（scholar.ts）；
  * - fetch_url：抓取公网网页或 PDF，抽取正文（Readability / pdf.js），可分段续读。
  * 实现细节在 src/websearch/。fetch_url 只能访问公网地址（建连时再校验一次，防 DNS rebinding）。
  */
@@ -25,12 +25,7 @@ const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 type WebConfig = Pick<
   AppConfig,
-  | 'AGENT_WEB'
-  | 'AGENT_FETCH_URL'
-  | 'SEARXNG_URL'
-  | 'WEB_SEARCH_FALLBACK'
-  | 'RESEARCH_CONTACT_EMAIL'
-  | 'SEMANTIC_SCHOLAR_API_KEY'
+  'AGENT_WEB' | 'AGENT_FETCH_URL' | 'SEARXNG_URL' | 'WEB_SEARCH_FALLBACK' | 'RESEARCH_CONTACT_EMAIL'
 >;
 
 export const webEnabled = (ctx: { config: Partial<WebConfig> }) =>
@@ -53,6 +48,22 @@ async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 export function clearWebCache() {
   cache.clear();
+  clearScholarCache();
+}
+
+/** 网页的引用写法：[[标题或站点]](网址)。方括号会打断 Markdown，换成全角 */
+export function webCite(title: string, url: string): string {
+  let host = url;
+  try {
+    host = new URL(url).hostname.replace(/^www\./u, '');
+  } catch {
+    // 留原样
+  }
+  const t = (title || host).replace(/\s+/gu, ' ').trim();
+  const label = (t.length > 28 ? `${t.slice(0, 28)}…` : t)
+    .replace(/\[/gu, '［')
+    .replace(/\]/gu, '］');
+  return `[[${label}]](${url.replace(/\)/gu, '%29').replace(/ /gu, '%20')})`;
 }
 
 const toolErr = (err: unknown): never => {
@@ -120,7 +131,7 @@ export const webTools: ToolDef[] = [
             seen.add(x.url);
             return true;
           })
-          .map((x) => ({ ...x, query: r.query })),
+          .map((x) => ({ ...x, query: r.query, cite: webCite(x.title, x.url) })),
       );
       const answers = runs.flatMap((r) => r.res?.answers ?? []);
       const unresponsive = [...new Set(runs.flatMap((r) => r.res?.unresponsive ?? []))];
@@ -135,82 +146,12 @@ export const webTools: ToolDef[] = [
         note:
           results.length === 0
             ? '没有结果：换关键词、去掉时间范围，或改用英文再试'
-            : '引用时给出网址；要核实细节请用 fetch_url 读原文，不要只凭摘要片段下结论',
+            : '引用时用每条的 cite（[[简称]](网址)）；要核实细节请用 fetch_url 读原文，不要只凭摘要片段下结论',
       };
     },
   }),
 
-  defineTool({
-    name: 'paper_search',
-    description:
-      '学术文献检索：同时查 OpenAlex、Semantic Scholar、Crossref 和 arXiv，按 DOI / arXiv 号去重合并。' +
-      '返回标题、作者、年份、期刊会议、DOI、arXiv 号、引用数、开放获取 PDF 链接和摘要。' +
-      '可按年份过滤、按相关度 / 引用数 / 时间排序。读全文用 fetch_url 打开 pdf_url 或 arXiv 链接。',
-    roles: ALL_ROLES,
-    enabled: webEnabled,
-    schema: z.object({
-      query: queryArg,
-      max_results: z
-        .number()
-        .int()
-        .min(1)
-        .max(25)
-        .optional()
-        .describe('每个检索式返回几篇，默认 10'),
-      year_from: z.number().int().min(1900).max(2100).optional(),
-      year_to: z.number().int().min(1900).max(2100).optional(),
-      sort: z.enum(['relevance', 'citations', 'recent']).optional(),
-      sources: z
-        .array(z.enum(['openalex', 'semantic_scholar', 'crossref', 'arxiv']))
-        .min(1)
-        .optional()
-        .describe('只查这些源；默认全部'),
-    }),
-    async run(tc, args) {
-      const cfg = tc.ctx.config as unknown as WebConfig;
-      const queries = Array.isArray(args.query) ? args.query : [args.query];
-      const opts = {
-        max: args.max_results ?? 10,
-        yearFrom: args.year_from,
-        yearTo: args.year_to,
-        sort: args.sort ?? 'relevance',
-        sources: args.sources ?? PAPER_SOURCES,
-        mailto: cfg.RESEARCH_CONTACT_EMAIL,
-        semanticScholarKey: cfg.SEMANTIC_SCHOLAR_API_KEY,
-      };
-      const seen = new Set<string>();
-      const results: (Paper & { query: string })[] = [];
-      const status: Record<string, Record<string, string>> = {};
-      const errors: string[] = [];
-      for (const q of queries) {
-        try {
-          const r = await cached(
-            `paper|${q}|${JSON.stringify({ ...opts, semanticScholarKey: '' })}`,
-            () => paperSearch(q, opts),
-          );
-          status[q] = r.status;
-          for (const p of r.results) {
-            const key = p.doi ?? p.arxiv_id ?? p.title.toLowerCase();
-            if (seen.has(key)) continue;
-            seen.add(key);
-            results.push({ ...p, query: q });
-          }
-        } catch (err) {
-          errors.push(`${q}：${(err as Error).message}`);
-        }
-      }
-      if (results.length === 0 && errors.length) toolErr(new ToolError(errors.join('\n')));
-      return {
-        results,
-        sources_status: queries.length === 1 ? status[queries[0]!] : status,
-        ...(errors.length ? { errors } : {}),
-        note:
-          results.length === 0
-            ? '没有检索到论文：换英文术语、同义词或放宽年份再试'
-            : '作者、年份、DOI 以这里返回的为准；没读过原文的结论要标“据摘要”',
-      };
-    },
-  }),
+  paperSearchTool(webEnabled as never),
 
   defineTool({
     name: 'fetch_url',
@@ -292,6 +233,7 @@ export const webTools: ToolDef[] = [
         ...(doc.pages ? { pages: doc.pages } : {}),
         mode: doc.mode,
         fetched_at: new Date().toISOString(),
+        cite: webCite(doc.title || doc.siteName || '', url.href),
         text: slice,
         start_char: start,
         total_chars: total,

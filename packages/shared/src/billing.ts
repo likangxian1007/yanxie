@@ -146,3 +146,110 @@ export const CreditAdjustInput = z.object({
   note: z.string().max(200).optional(),
 });
 export type CreditAdjustInput = z.infer<typeof CreditAdjustInput>;
+
+// ---------------------------------------------------------------------------
+// 课题用量（GET /projects/:projectId/usage，API.md §2.24.2）
+// ---------------------------------------------------------------------------
+
+/** 统计范围：最近 7 天 / 30 天 / 全部 */
+export const UsageRange = z.enum(['7d', '30d', 'all']);
+export type UsageRange = z.infer<typeof UsageRange>;
+
+export const ProjectUsageQuery = z.object({
+  range: UsageRange.default('30d'),
+  /** 浏览器所在时区相对 UTC 的分钟数（东八区 480），按天走势用；默认 0 */
+  tz: z.coerce.number().int().min(-840).max(840).default(0),
+});
+export type ProjectUsageQuery = z.infer<typeof ProjectUsageQuery>;
+
+/** 一组用量的 token 与积分（tokens = input + output；cached 包含在 input 里） */
+export interface UsageAmounts {
+  input: number;
+  output: number;
+  /** input 里命中上游缓存的部分 */
+  cached: number;
+  tokens: number;
+  /** cached / 已知缓存情况的 input；没有可算的数据时为 null */
+  hitRate: number | null;
+  /** 消耗的积分（计费关闭、管理员免扣时为 0） */
+  credits: number;
+  /** 记账的模型调用次数 */
+  requests: number;
+}
+
+/**
+ * 线程表的一行。
+ * - coordinator：协调者（每个课题一行）
+ * - thread：项目线程（可点进线程）
+ * - personal：「我的个人会话」合并为一行，只出现在本人视图，不含标题与内容
+ * - other：不属于任何会话的调用（文献库、文档 AI、研究空间、汇报、看图……），按 note 分行
+ */
+export type UsageRowKind = 'coordinator' | 'thread' | 'personal' | 'other';
+
+export interface UsageThreadRow extends UsageAmounts {
+  key: string;
+  kind: UsageRowKind;
+  threadId: string | null;
+  /** thread 为线程标题；其余为 null（由前端显示固定文案） */
+  title: string | null;
+  /** other 行的来源（library / docs-ai / research / report / vision / translation …） */
+  note: string | null;
+  /** 用得最多的模型（`<provider>/<model>`），没有记账时为会话当前模型 */
+  model: string | null;
+  lastActiveAt: string | null;
+  /** 合并的会话数（personal 行） */
+  sessions: number;
+  /** 占总 tokens 的比例 0–1 */
+  share: number;
+}
+
+export interface UsageModelRow extends UsageAmounts {
+  model: string;
+  share: number;
+}
+
+export interface UsageMemberRow extends UsageAmounts {
+  /** null = 「其他成员」合并行（不可管理者看不到他人明细） */
+  userId: string | null;
+  name: string | null;
+  avatarColor: number;
+  avatarUrl: string | null;
+  isMe: boolean;
+  /** 合并行包含的成员数 */
+  members: number;
+  /** 其中团队积分 / 个人积分各多少 */
+  creditsTeam: number;
+  creditsPersonal: number;
+  /** 占比 0–1：有积分时按积分，否则按 tokens */
+  share: number;
+}
+
+export interface UsageDay {
+  /** 本地日期 YYYY-MM-DD（按请求的 tz） */
+  date: string;
+  tokens: number;
+  credits: number;
+}
+
+export interface ProjectUsage {
+  projectId: string;
+  range: UsageRange;
+  /** 统计起点（all 为 null） */
+  since: string | null;
+  generatedAt: string;
+  billingEnabled: boolean;
+  /** 能看到每位成员的明细（owner / advisor）；否则只有自己 + 其他成员合并行 */
+  membersDetailed: boolean;
+  totals: UsageAmounts & {
+    /** 有用量的项目线程数 */
+    threads: number;
+    /** 协调者占总 tokens 的比例；没有用量时 null */
+    coordinatorShare: number | null;
+    creditsTeam: number;
+    creditsPersonal: number;
+  };
+  models: UsageModelRow[];
+  threads: UsageThreadRow[];
+  members: UsageMemberRow[];
+  days: UsageDay[];
+}

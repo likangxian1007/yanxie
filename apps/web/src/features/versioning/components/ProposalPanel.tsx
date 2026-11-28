@@ -12,26 +12,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ChangeProposal, HunkDecision, ProposalHunk } from '@srh/shared';
-import {
-  Badge,
-  Button,
-  Dialog,
-  Markdown,
-  RelativeTime,
-  Skeleton,
-  Tooltip,
-  toast,
-} from '@/components/ui';
+import { Badge, Button, Dialog, Markdown, RelativeTime, Tooltip, toast } from '@/components/ui';
 import { ApiRequestError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useMotionPreset } from '@/lib/motion';
-import {
-  useCloseProposal,
-  useMergeProposal,
-  useProposal,
-  useProposalDecisions,
-  useVersioningEvents,
-} from '../api';
+import { useCloseProposal, useMergeProposal, useProposalDecisions } from '../api';
 import { CellChange, NotebookCellDiff } from './ContentDiff';
 import { tr, trServer } from '@/lib/i18n';
 
@@ -43,55 +28,10 @@ const DOC_KIND_NOUN: Record<string, string> = {
 };
 
 function proposalTargetHref(pid: string, p: ChangeProposal): string | null {
-  // notebook 的页面入口在它所属的实验里；没挂实验的 notebook 没有独立页面
   if (p.targetKind === 'notebook') {
     return `/p/${pid}/notebooks/${p.targetId}`;
   }
   return `/p/${pid}/docs/${p.targetId}`;
-}
-
-/**
- * 改动提案的审阅视图（嵌在审阅详情的「改动」页签）：
- * 逐条接受 / 拒绝，标出和正文冲突的改动，合入已接受的，或 LGTM 后整体合入。
- */
-export function ProposalPanel({
-  pid,
-  proposalId,
-  writable,
-  isReviewer,
-}: {
-  pid: string;
-  proposalId: string;
-  writable: boolean;
-  /** 当前用户是这条审阅的审阅人：主按钮是「LGTM 并合入」 */
-  isReviewer: boolean;
-}) {
-  useVersioningEvents(pid);
-  const q = useProposal(pid, proposalId);
-  if (q.isPending) {
-    return (
-      <div role="status" aria-label={tr('正在加载改动')} className="flex flex-col gap-3">
-        <Skeleton className="h-16" />
-        <Skeleton className="h-28" />
-        <Skeleton className="h-28" />
-      </div>
-    );
-  }
-  if (q.isError) {
-    return (
-      <div className="flex items-center gap-3 rounded-md bg-danger-soft px-3 py-2.5 text-small text-danger">
-        <AlertTriangle size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
-        <span className="min-w-0 flex-1">
-          {tr('改动提案没有加载出来：')}
-          {q.error instanceof ApiRequestError ? q.error.message : tr('请稍后再试')}
-        </span>
-        <Button size="sm" variant="ghost" onClick={() => void q.refetch()}>
-          {tr('重试')}
-        </Button>
-      </div>
-    );
-  }
-  return <ProposalBody pid={pid} p={q.data} writable={writable} isReviewer={isReviewer} />;
 }
 
 function counts(p: ChangeProposal) {
@@ -106,16 +46,14 @@ function counts(p: ChangeProposal) {
   return { accepted, rejected, pending };
 }
 
-function ProposalBody({
+export function ProposalPanel({
   pid,
   p,
   writable,
-  isReviewer,
 }: {
   pid: string;
   p: ChangeProposal;
   writable: boolean;
-  isReviewer: boolean;
 }) {
   const { variants } = useMotionPreset();
   const decide = useProposalDecisions(pid, p.id);
@@ -150,7 +88,6 @@ function ProposalBody({
       {
         acceptPending: which === 'all',
         skipConflicts,
-        lgtm: which === 'all' && isReviewer,
       },
       {
         onSuccess: (r) => {
@@ -311,7 +248,7 @@ function ProposalBody({
             onClick={() => setConfirm('all')}
             loading={merge.isPending && merge.variables?.acceptPending === true}
           >
-            {isReviewer ? tr('LGTM 并合入') : tr('全部接受并合入')}
+            {tr('全部接受并合入')}
           </Button>
           <Button
             variant="secondary"
@@ -340,11 +277,10 @@ function ProposalBody({
         description={
           confirm === 'all'
             ? tr(
-                '已拒绝的 {rejected} 处不会合入，其余 {value} 处写进正文{value2}。合入前的内容会先存成版本。',
+                '已拒绝的 {rejected} 处不会合入，其余 {value} 处写进正文。合入前的内容会先存成版本。',
                 {
                   rejected: c.rejected,
                   value: c.accepted + c.pending,
-                  value2: isReviewer ? tr('，同时给这条审阅 LGTM') : '',
                 },
               )
             : c.pending > 0
@@ -403,7 +339,7 @@ function ProposalBody({
         onOpenChange={setConfirmClose}
         size="sm"
         title={tr('关闭这份提案？')}
-        description={tr('正文保持不变，这份提案和它的审阅一并关闭，记录会保留。')}
+        description={tr('关闭后仍可查看这份提案。')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmClose(false)}>

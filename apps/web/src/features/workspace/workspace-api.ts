@@ -22,8 +22,14 @@ export function useCreatePersonalThread(pid: string) {
   const qc = useQueryClient();
   return useMutation({
     /** 明确选择的模型、强度和角色随首条消息一起创建。 */
-    mutationFn: (input: { body: string; title?: string } & SessionSettingsInput) =>
-      api.post<Thread>(`/projects/${pid}/threads`, input),
+    mutationFn: (
+      input: {
+        body: string;
+        title?: string;
+        fileIds?: string[];
+        requestId?: string;
+      } & SessionSettingsInput,
+    ) => api.post<Thread>(`/projects/${pid}/threads`, input),
     onSuccess: (thread) => upsertThread(qc, pid, thread),
   });
 }
@@ -55,13 +61,21 @@ export function useUpdatePersonalThread(pid: string) {
 export function useForwardThread(pid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ thread, note }: { thread: Thread; note: string }) =>
-      api.post<Message>(`/projects/${pid}/threads/${thread.id}/forward`, { note }),
+    mutationFn: ({
+      thread,
+      ...body
+    }: {
+      thread: Thread;
+      note: string;
+      requestId: string;
+      selection: { messageId: string; text: string; fileIds: string[]; outputIds?: string[] };
+    }) => api.post<Message>(`/projects/${pid}/threads/${thread.id}/forward`, body),
     onSuccess: (msg, { thread }) => {
       const current = qc.getQueryData<Thread>(qk.thread(pid, thread.id)) ?? thread;
       upsertThread(qc, pid, {
         ...current,
-        forwardedAt: current.forwardedAt ?? msg.createdAt,
+        forwardedAt: msg.createdAt,
+        lastForwardMessageId: msg.id,
         lastActivityAt: msg.createdAt,
       });
       qc.setQueryData<MessagePages>(qk.timeline(pid), (d) => upsertMessage(d, msg));

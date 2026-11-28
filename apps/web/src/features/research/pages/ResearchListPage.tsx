@@ -18,6 +18,7 @@ import {
 } from '@/components/ui';
 import { canWrite, useMyRole, useProjectId } from '@/lib/project';
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { useQueryClient } from '@tanstack/react-query';
 import { researchKey, useResearchEvents, useResearchList } from '../data';
 import { filterResearchList, researchItemHref } from '../lib/list';
@@ -40,6 +41,7 @@ export function ResearchWorkspacesPage() {
   useResearchEvents(pid);
   useListStateScope('research');
   const [search, setSearch] = useListQueryState('q', '');
+  const searchInput = useImeSafeInput(search, setSearch);
   const [status, setStatus] = useListQueryState('status', 'all');
   const [sort, setSort] = useListQueryState('sort', 'newest');
   const [creating, setCreating] = useState(false);
@@ -76,8 +78,7 @@ export function ResearchWorkspacesPage() {
               aria-label={tr('搜索研究空间')}
               placeholder={tr('搜索研究')}
               leading={<Search size={16} />}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              {...searchInput.inputProps}
             />
           }
           filters={

@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { PaperDetail } from '@srh/shared';
@@ -159,7 +159,14 @@ function open(path: string) {
   const qc = client();
   const router = createMemoryRouter(
     [
-      ...routes.filter((r) => r.path !== '/p/:projectId' && r.path !== '/login'),
+      // 课题路由（在共用外壳 shell 下）换成只渲染文献库页面，不需要课题成员身份
+      ...routes
+        .filter((r) => r.path !== '/login')
+        .map((r): RouteObject =>
+          r.id === 'shell' && !r.index
+            ? { ...r, children: r.children?.filter((c) => c.path !== '/p/:projectId') }
+            : r,
+        ),
       { path: '/login', element: <div>登录入口</div> },
       { path: '/p/:projectId/library', element: <LibraryPage /> },
       { path: '/p/:projectId/library/:paperId', element: <PaperReaderPage /> },
@@ -215,9 +222,10 @@ describe('L02：个人库入口与个人优先导入', () => {
     projects = [{ id: 'prj_team', name: '课题', role: 'guest', archivedAt: null }];
     const { router } = open('/p/prj_team/library');
     expect(await screen.findByRole('link', { name: '团队论文' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '导入到个人库' }));
+    fireEvent.click(screen.getByRole('button', { name: '导入论文' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('本次导入不会发布到项目');
+    expect(within(dialog).getByRole('radio', { name: '仅存个人' })).toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: '加入当前课题' })).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('arXiv 编号、DOI 或 PDF 链接'), {
       target: { value },
     });
@@ -228,6 +236,34 @@ describe('L02：个人库入口与个人优先导入', () => {
     expect(posts[0]).toMatchObject({ path: '/api/v1/library/papers' });
     expect(JSON.parse(posts[0]!.body)).toEqual({ [kind]: value });
     expect(await screen.findByRole('heading', { name: '私人论文' })).toBeInTheDocument();
+  });
+
+  it('文献库顶部的「本课题 / 我的」切换在两个库之间跳转', async () => {
+    projects = [{ id: 'prj_team', name: '课题', role: 'guest', archivedAt: null }];
+    const { router } = open('/p/prj_team/library');
+    expect(await screen.findByRole('link', { name: '团队论文' })).toBeInTheDocument();
+    const scope = screen.getByRole('navigation', { name: '文献库范围' });
+    expect(within(scope).getByRole('link', { name: '本课题' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const mine = within(scope).getByRole('link', { name: '我的' });
+    expect(mine).toHaveAttribute('href', '/library');
+    expect(mine).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('link', { name: '打开个人库' })).toBeNull();
+    fireEvent.click(mine);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/library'));
+  });
+
+  it('没有课题时个人库的切换只剩「我的」', async () => {
+    open('/library');
+    await screen.findByRole('heading', { name: '个人文献库' });
+    const scope = screen.getByRole('navigation', { name: '文献库范围' });
+    expect(within(scope).getByRole('link', { name: '我的' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(scope).queryByRole('link', { name: '本课题' })).toBeNull();
   });
 
   it('PDF 文件上传使用个人接口并提示重复文件', async () => {
@@ -246,7 +282,7 @@ describe('L02：个人库入口与个人优先导入', () => {
     expect(upload?.path).toBe('/api/v1/library/papers');
     expect(upload?.body).toBeInstanceOf(FormData);
     expect((upload?.body as FormData).get('file')).toBeInstanceOf(File);
-    expect(screen.getByText('个人库里已经有这篇')).toBeInTheDocument();
+    expect(screen.getByText('资料库里已经有这篇')).toBeInTheDocument();
   });
 
   it('个人阅读接入私人 PDF 和笔记，不能直接插入项目引用', async () => {

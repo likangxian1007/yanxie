@@ -1,0 +1,7 @@
+# 通用数据科学
+-c ../base.lock
+-r ../base.in
+scikit-learn
+statsmodels
+sympy
+xlrd

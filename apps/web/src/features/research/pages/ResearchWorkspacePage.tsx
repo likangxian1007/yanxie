@@ -58,11 +58,6 @@ import { tr } from '@/lib/i18n';
 const WorkspaceCanvas = lazy(() => import('../components/WorkspaceCanvas'));
 const WorkspaceExecution = lazy(() => import('../components/WorkspaceExecution'));
 const WorkspaceEvidenceDialog = lazy(() => import('../components/WorkspaceEvidenceDialog'));
-const RequestReviewDialog = lazy(() =>
-  import('@/features/reviews/components/RequestReviewDialog').then((m) => ({
-    default: m.RequestReviewDialog,
-  })),
-);
 const LABEL: Record<ResearchItemKind, string> = {
   note: tr('笔记'),
   resource: tr('材料'),
@@ -162,7 +157,6 @@ function Workspace({
   } | null>(null);
   const [connectionKind, setConnectionKind] = useState<'note' | 'table' | 'figure'>('note');
   const [recordDialog, setRecordDialog] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [executionOpen, setExecutionOpen] = useState(false);
   const [executionSelection, setExecutionSelection] = useState<string[]>([]);
   const focusOrigin = useRef<string[] | null>(null);
@@ -582,7 +576,6 @@ function Workspace({
           <MenuItem onSelect={() => setRecordDialog(true)}>{tr('编辑名称与问题')}</MenuItem>
           <MenuItem onSelect={() => showEvidence('findings')}>{tr('依据与分析')}</MenuItem>
           <MenuItem onSelect={() => showEvidence('history')}>{tr('历史内容')}</MenuItem>
-          <MenuItem onSelect={() => setReviewOpen(true)}>{tr('请求审阅')}</MenuItem>
           {(['markdown', 'json', 'csv'] as const).map((format) => (
             <MenuItem
               key={format}
@@ -975,15 +968,6 @@ function Workspace({
           writable={writable}
           onClose={() => setRecordDialog(false)}
         />
-      )}
-      {reviewOpen && (
-        <Suspense fallback={null}>
-          <RequestReviewDialog
-            open
-            onOpenChange={setReviewOpen}
-            defaultTarget={{ kind: 'research_record', id: recordId, title: snapshot.record.title }}
-          />
-        </Suspense>
       )}
       {evidenceSection && (
         <Suspense fallback={<Skeleton className="h-24" />}>

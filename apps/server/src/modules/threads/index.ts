@@ -1,22 +1,26 @@
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { forkThread } from './fork';
+import { forwardSelection } from './forward';
 import {
   ApiError,
+  CoordinatorMuteInput,
   DecisionAnswerInput,
   MessageCreateInput,
   MessageListQuery,
   PersonalThreadCreateInput,
+  ThreadForkInput,
   ThreadForwardInput,
   ThreadListQuery,
+  ThreadTidyApplyInput,
   ThreadUpdateInput,
-  type ForwardMessageMeta,
 } from '@srh/shared';
-import { messages, threads } from '../../db/schema';
+import { requestTidy, settleTidy } from './tidy';
 import { modelCatalog } from '../../agents/llm/registry';
 import { parse } from '../../lib/http';
 import { apiTokenFor, requireProject } from '../auth/guard';
 import { listProfiles } from '../harness/catalog';
 import { attachmentOutputs } from '../timeline';
-import { createMessage, excerpt, listMessages } from '../timeline/service';
+import { queueMeta } from '../timeline/queue';
+import { createMessage, listMessages } from '../timeline/service';
 import type { ModuleDef } from '../types';
 import {
   createPersonalThread,
@@ -25,6 +29,7 @@ import {
   getThreadRow,
   listThreads,
   requireVisibleThread,
+  setCoordinatorMuted,
   settleDecision,
   toDecision,
   toThread,
@@ -81,6 +86,13 @@ export const threadsModule: ModuleDef = {
         projectId: req.params.projectId,
         user,
         body: input.body,
+        requestId: input.requestId,
+        attachments: await attachmentOutputs(
+          ctx,
+          req.params.projectId,
+          input.fileIds ?? [],
+          user.id,
+        ),
         title: input.title,
         profile: input.profile ?? null,
         model: input.model === null ? catalog?.defaultModel || undefined : input.model,
@@ -110,6 +122,37 @@ export const threadsModule: ModuleDef = {
       );
       const input = parse(ThreadUpdateInput, req.body);
       return updateThread(ctx, row, input, actor);
+    });
+
+    // 对这个线程禁言 / 解除禁言协调者（与 /mute、/unmute 同一个动作）
+    app.patch<{ Params: PT }>(
+      '/projects/:projectId/threads/:threadId/coordinator-mute',
+      async (req) => {
+        const { user, actor } = await requireProject(req, req.params.projectId, 'write');
+        const row = await requireVisibleThread(
+          ctx,
+          req.params.projectId,
+          req.params.threadId,
+          user.id,
+        );
+        const input = parse(CoordinatorMuteInput, req.body);
+        return (await setCoordinatorMuted(ctx, row, input.muted, actor)).thread;
+      },
+    );
+
+    // 分支出新线程：带着原线程到现在的对话和同一个模型，两边互不影响（只有成员）
+    app.post<{ Params: PT }>('/projects/:projectId/threads/:threadId/fork', async (req, reply) => {
+      const { user, actor } = await requireProject(req, req.params.projectId, 'write');
+      if (actor.kind !== 'user') throw new ApiError('forbidden', '只有成员能分支线程');
+      const row = await requireVisibleThread(
+        ctx,
+        req.params.projectId,
+        req.params.threadId,
+        user.id,
+      );
+      const input = parse(ThreadForkInput, req.body ?? {});
+      const thread = await forkThread(ctx, row, input, { id: user.id, name: user.name }, actor);
+      return reply.status(201).send(thread);
     });
 
     // 删除个人会话（只有主人；别人的个人会话一律 404，项目线程 403）
@@ -143,6 +186,7 @@ export const threadsModule: ModuleDef = {
           user.id,
         );
         const input = parse(MessageCreateInput, req.body);
+        const token = await apiTokenFor(req);
         const message = await createMessage(ctx, {
           projectId: req.params.projectId,
           threadId: row.id,
@@ -152,9 +196,15 @@ export const threadsModule: ModuleDef = {
           agentVisible: input.agentVisible,
           meta: {
             ...(input.fileIds.length ? { fileIds: input.fileIds } : {}),
-            ...((await apiTokenFor(req)) ? { viaToken: tokenMark((await apiTokenFor(req))!) } : {}),
+            ...(token ? { viaToken: tokenMark(token) } : {}),
+            ...queueMeta({ ...input, viaToken: Boolean(token) }),
           },
-          outputs: await attachmentOutputs(ctx, req.params.projectId, input.fileIds),
+          outputs: await attachmentOutputs(
+            ctx,
+            req.params.projectId,
+            input.fileIds,
+            row.kind === 'personal' ? user.id : null,
+          ),
         });
         // 成员在已解决的线程里发言 = 重开
         if (row.resolved && input.agentVisible) {
@@ -174,48 +224,7 @@ export const threadsModule: ModuleDef = {
           throw new ApiError('not_found', '个人会话不存在');
         }
         const input = parse(ThreadForwardInput, req.body);
-        const recent = await ctx.db.db
-          .select()
-          .from(messages)
-          .where(
-            and(
-              eq(messages.threadId, row.id),
-              isNull(messages.deletedAt),
-              eq(messages.agentVisible, true),
-            ),
-          )
-          .orderBy(desc(messages.id))
-          .limit(6);
-        const summary = recent
-          .reverse()
-          .map((m) => `${m.authorName}：${excerpt(m.body, 160)}`)
-          .join('\n');
-        const meta: ForwardMessageMeta = {
-          threadId: row.id,
-          threadTitle: row.title,
-          summary,
-          forwardedBy: actor,
-        };
-        const message = await createMessage(ctx, {
-          projectId: row.projectId,
-          threadId: null,
-          author: actor,
-          kind: 'forward',
-          body: input.note,
-          meta,
-        });
-        const [updated] = await ctx.db.db
-          .update(threads)
-          .set({ forwardedAt: new Date() })
-          .where(eq(threads.id, row.id))
-          .returning();
-        await ctx.bus.publish({
-          projectId: row.projectId,
-          threadId: row.id,
-          type: 'thread.updated',
-          payload: await toThread(ctx, updated!),
-          actor,
-        });
+        const message = await forwardSelection(ctx, row, actor, input);
         return reply.status(201).send(message);
       },
     );
@@ -231,6 +240,24 @@ export const threadsModule: ModuleDef = {
           await requireVisibleThread(ctx, req.params.projectId, row.threadId, user.id);
         }
         return toDecision(row);
+      },
+    );
+
+    // 成员点「整理」：请协调者看一遍线程并发一张整理卡（对标 DSH tidy）
+    app.post<{ Params: P }>('/projects/:projectId/threads/tidy', async (req) => {
+      const { actor } = await requireProject(req, req.params.projectId, 'write');
+      if (actor.kind !== 'user') throw new ApiError('forbidden', '只有成员能发起整理');
+      return requestTidy(ctx, req.params.projectId, actor);
+    });
+
+    // 成员在整理卡上点「应用」或「不用了」
+    app.post<{ Params: P & { messageId: string } }>(
+      '/projects/:projectId/tidy/:messageId',
+      async (req) => {
+        const { actor } = await requireProject(req, req.params.projectId, 'write');
+        if (actor.kind !== 'user') throw new ApiError('forbidden', '只有成员能确认整理');
+        const input = parse(ThreadTidyApplyInput, req.body);
+        return settleTidy(ctx, req.params.projectId, req.params.messageId, input, actor);
       },
     );
 

@@ -4,7 +4,6 @@ import { animate, AnimatePresence, motion, useMotionValue } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
-  BadgeCheck,
   FileText,
   Inbox,
   ListTree,
@@ -33,7 +32,6 @@ const ICONS: Record<StepIcon, LucideIcon> = {
   threads: ListTree,
   workspace: UserRound,
   docs: FileText,
-  reviews: BadgeCheck,
   reports: Presentation,
   inbox: Inbox,
   search: Search,

@@ -598,6 +598,11 @@ export async function exportNotebook(
 ): Promise<ExportFile> {
   const base = safeFilename(title);
   const utf8 = (s: string) => Buffer.from(s, 'utf8');
+  // 「脚本」导出跟着内核语言：R 计算环境导出 .R（同样是 percent 格式，RStudio / VS Code 可按块运行）
+  const isR = (nb.metadata.language_info as { name?: string } | undefined)?.name === 'R';
+  const script = isR
+    ? { ext: 'R', type: 'text/x-r; charset=utf-8' }
+    : { ext: 'py', type: 'text/x-python; charset=utf-8' };
   switch (format) {
     case 'ipynb':
       return {
@@ -607,8 +612,8 @@ export async function exportNotebook(
       };
     case 'py':
       return {
-        filename: `${base}.py`,
-        contentType: 'text/x-python; charset=utf-8',
+        filename: `${base}.${script.ext}`,
+        contentType: script.type,
         body: utf8(toPy(nb, title)),
       };
     case 'md':
@@ -635,7 +640,7 @@ export async function exportNotebook(
       const html = toHtml(nb, title, opts);
       const entries = [
         { name: `${base}/${base}.ipynb`, data: utf8(`${JSON.stringify(toIpynb(nb), null, 1)}\n`) },
-        { name: `${base}/${base}.py`, data: utf8(toPy(nb, title)) },
+        { name: `${base}/${base}.${script.ext}`, data: utf8(toPy(nb, title)) },
         { name: `${base}/${base}.md`, data: utf8(mdText) },
         { name: `${base}/${base}.html`, data: utf8(html) },
         ...images.map((i) => ({ name: `${base}/${i.name}`, data: i.data })),

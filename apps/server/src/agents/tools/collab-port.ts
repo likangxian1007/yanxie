@@ -1,10 +1,6 @@
 import type { z } from 'zod';
 import type {
   ActorRef,
-  Board,
-  Card,
-  CardCreateInput,
-  CardUpdateInput,
   DocumentCreateInput,
   DocumentMeta,
   Experiment,
@@ -15,10 +11,6 @@ import type {
   ExperimentUpdateInput,
   Report,
   ReportCreateInput,
-  Review,
-  ReviewCreateInput,
-  Todo,
-  TodoCreateInput,
 } from '@srh/shared';
 import type { AppContext } from '../../context';
 
@@ -129,43 +121,6 @@ export interface ExperimentsPort {
   ): Promise<ExperimentLog>;
 }
 
-export interface BoardsPort {
-  createCard(
-    ctx: AppContext,
-    actor: ActorRef,
-    projectId: string,
-    input: Partial<In<typeof CardCreateInput>> & { title: string; boardId?: string },
-  ): Promise<Card>;
-  updateCard(
-    ctx: AppContext,
-    actor: ActorRef,
-    projectId: string,
-    cardId: string,
-    input: In<typeof CardUpdateInput>,
-  ): Promise<Card>;
-  ensureDefaultBoard(ctx: AppContext, actor: ActorRef, projectId: string): Promise<Board>;
-}
-
-export interface TodosPort {
-  create(
-    ctx: AppContext,
-    actor: ActorRef,
-    projectId: string,
-    input: In<typeof TodoCreateInput>,
-  ): Promise<Todo>;
-}
-
-export interface ReviewsPort {
-  create(
-    ctx: AppContext,
-    actor: ActorRef,
-    projectId: string,
-    input: In<typeof ReviewCreateInput> & { threadId?: string },
-  ): Promise<Review>;
-  /** 关闭一条审阅（重新送审时关掉被取代的旧审阅）；协作模块注册 closeReview */
-  close?(ctx: AppContext, actor: ActorRef, projectId: string, reviewId: string): Promise<Review>;
-}
-
 export interface ReportsPort {
   draft(
     ctx: AppContext,
@@ -188,9 +143,6 @@ export interface CollabPort {
   documents: DocumentsPort;
   /** @deprecated 实验能力已移除，此端口不再注册。 */
   experiments: ExperimentsPort;
-  boards: BoardsPort;
-  todos: TodosPort;
-  reviews: ReviewsPort;
   reports: ReportsPort;
   search: SearchPort;
 }

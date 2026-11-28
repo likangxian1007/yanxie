@@ -15,6 +15,10 @@ export * from './format';
 export * from './notebooks';
 export * from './desktop';
 export * from './harness';
+// 持续目标、项目默认模型、协调者禁言（feat/dsh-parity-goal）
+export * from './agent-settings';
+// 子 agent（feat/subagents）
+export * from './subagents';
 // 文献库（feat/paper-library）
 export * from './entities-library';
 export * from './events-library';
@@ -51,3 +55,23 @@ export * from './feedback';
 export * from './billing';
 // 本地 + 云端混合 AI（feat/hybrid-local-ai）
 export * from './hybrid';
+
+export * from './forward-reference';
+export * from './publishing';
+export * from './publishing-venues';
+export * from './publishing-packets';
+
+// 用户头像：预置头像库与上传头像（feat/user-avatars）
+export * from './avatars';
+// 项目待办账本与辅助面板标签偏好（feat/dsh-tabs-todos）
+export * from './project-todos';
+// 研究成果卡（feat/research-results）
+export * from './results';
+// 交互页面（feat/pages）
+export * from './pages';
+// 算力网络：节点、调度决策、任务（feat/compute-nodes，docs/compute.md）
+export * from './compute';
+// 学术检索漏斗卡与回复引用（feat/scholar-search）
+export * from './scholar';
+// Notebook 计算环境：预装领域软件包的内核镜像（feat/compute-packs）
+export * from './notebook-envs';

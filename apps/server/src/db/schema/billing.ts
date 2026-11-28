@@ -26,6 +26,8 @@ export type CreditKind = 'signup' | 'usage' | 'topup' | 'refund' | 'adjust' | 't
 export type PayOrderStatus = 'created' | 'paid' | 'refunded' | 'failed';
 /** personal = 用户个人余额；team = 项目团队余额（project_credit_balances） */
 export type CreditWallet = 'personal' | 'team';
+/** 用量流水的归属范围（见 credit_ledger.scope） */
+export type CreditScope = 'project' | 'personal';
 
 export const creditBalances = pgTable('credit_balances', {
   userId: text('user_id')
@@ -63,6 +65,15 @@ export const creditLedger = pgTable(
     wallet: text('wallet').$type<CreditWallet>().notNull().default('personal'),
     /** agent 一轮的 turnId（用量行），用于「这一轮消耗 N 积分」 */
     turnRef: text('turn_ref'),
+    /**
+     * 用量行：产生这次调用的 agent 会话（agent_sessions.id）。不加外键：个人会话删除后流水仍在，
+     * 用量页按 scope 把它算回付款人自己。旧数据为空，按 turn_ref → agent_steps 推断。
+     */
+    sessionId: text('session_id'),
+    /** 用量行：inputTokens 里命中上游缓存的部分；旧数据为空（未知） */
+    cachedTokens: integer('cached_tokens'),
+    /** 用量行：project = 项目范围；personal = 个人会话、个人库等只属于付款人的调用；旧数据为空 */
+    scope: text('scope').$type<CreditScope>(),
     createdAt: createdAt(),
   },
   (t) => [

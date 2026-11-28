@@ -23,9 +23,13 @@ services:
       args:
         # 部署子路径（例如 /app/），构建时写进前端；来自 .env 的 WEB_BASE_PATH，默认根路径
         VITE_BASE_PATH: ${WEB_BASE_PATH:-/}
+        # 构建对应的提交短哈希，deploy.sh 导出
+        VITE_BUILD_SHA: ${BUILD_SHA:-}
     image: srh-app:latest
     restart: unless-stopped
     depends_on:
+      press-renderer:
+        condition: service_started
       db:
         condition: service_healthy
     env_file:
@@ -35,6 +39,7 @@ services:
       NODE_ENV: production
       PORT: 8787
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-srh}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-srh}}
+      PRESS_RENDER_SOCKET: /run/press/render.sock
       DB_AUTO_MIGRATE: ${DB_AUTO_MIGRATE:-true}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8787}
@@ -55,6 +60,7 @@ services:
       KERNEL_MODE: ${KERNEL_MODE:-docker}
       DOCKER_HOST: tcp://docker-proxy:2375
       KERNEL_IMAGE: ${KERNEL_IMAGE:-srh-kernel:latest}
+      KERNEL_IMAGE_PREFIX: ${KERNEL_IMAGE_PREFIX:-srh-kernel}
       KERNEL_CPUS: ${KERNEL_CPUS:-2}
       KERNEL_MEMORY_MB: ${KERNEL_MEMORY_MB:-2048}
       KERNEL_IDLE_MINUTES: ${KERNEL_IDLE_MINUTES:-60}
@@ -67,6 +73,7 @@ services:
       GROBID_URL: ${GROBID_URL:-http://grobid:8070}
       CROSSREF_MAILTO: ${CROSSREF_MAILTO:-}
     volumes:
+      - press-socket:/run/press:ro
       - storage:/data/storage
       # Tectonic 宏包缓存（首次编译按需下载，之后复用）
       - latex-cache:/data/latex-cache
@@ -77,6 +84,23 @@ services:
       - dockerapi
     ports:
       - '127.0.0.1:${APP_PORT:-8787}:8787'
+
+  press-renderer:
+    build: deploy/press-renderer
+    image: srh-press-renderer:latest
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 900m
+    cpus: 1.5
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=300m,mode=1777
+    volumes:
+      - press-socket:/run/press
 
   # Notebook 内核的 pip 出网代理：只放行 pypi.org / files.pythonhosted.org（deploy/pypi-proxy/filter）。
   # app 起内核时把它接入该项目的 internal 内核网络（别名 pypi-proxy）；它自己只在 default 网络上出网。
@@ -147,6 +171,7 @@ services:
       - default
 
 volumes:
+  press-socket:
   pgdata:
   storage:
   latex-cache:

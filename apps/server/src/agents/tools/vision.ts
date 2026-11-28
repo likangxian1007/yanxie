@@ -3,7 +3,12 @@ import { z } from 'zod';
 import { isId } from '@srh/shared';
 import { readPaperPdf, findPaper } from '../../modules/library/service';
 import { readPlainNotebook } from '../../modules/notebooks/service';
-import { diskPath, getFile, getFileByPath, MAX_FILE_BYTES } from '../../modules/files/service';
+import {
+  conversationDiskPath,
+  getConversationFile,
+  getFileByPath,
+  MAX_FILE_BYTES,
+} from '../../modules/files/service';
 import { describeImage } from '../vision';
 import { encodePng } from '../vision/png';
 import {
@@ -38,7 +43,7 @@ function b64(v: unknown): string {
 
 async function loadFile(tc: ToolContext, ref: string): Promise<LoadedImage> {
   const row = isId('file', ref)
-    ? await getFile(tc.ctx, tc.project.id, ref)
+    ? await getConversationFile(tc.ctx, tc.project.id, ref, (await agentViewer(tc)).userId)
     : await getFileByPath(tc.ctx, tc.project.id, ref);
   if (!row) throw new ToolError(`找不到文件 ${ref}`);
   if (!row.mime.startsWith('image/')) {
@@ -50,7 +55,7 @@ async function loadFile(tc: ToolContext, ref: string): Promise<LoadedImage> {
   if (row.size > MAX_FILE_BYTES) throw new ToolError('图片太大');
   let bytes: Buffer;
   try {
-    bytes = await readFile(diskPath(tc.ctx, tc.project.id, row.path));
+    bytes = await readFile(conversationDiskPath(tc.ctx, row));
   } catch {
     throw new ToolError('文件内容已丢失');
   }

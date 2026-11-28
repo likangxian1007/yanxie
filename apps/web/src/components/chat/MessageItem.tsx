@@ -1,11 +1,25 @@
-import { useLocation } from 'react-router';
+import { copyText } from '@/lib/clipboard';
+import { absoluteUrl } from '@/lib/base-path';
+import { MaterialActions, FileMaterialMenu } from './MaterialActions';
+import { useMutation } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import { useNavigate, useLocation } from 'react-router';
+import { appendAgentDraft } from './conversation-drafts';
+import { goToRefPath } from '@/lib/message-link';
+import { useRoutePreload } from '@/app/route-preload';
 import { Composer } from './Composer';
-import { MessageMentions } from '@srh/shared';
-import { memo, useMemo, useState, type ReactNode } from 'react';
+import { DeliverySources, isId, MessageMentions, readScholarFunnel } from '@srh/shared';
+import { TidyCard } from './TidyCard';
+import { readTidy } from './tidy';
+import { CitedMarkdown } from '@/features/scholar/components/CitedMarkdown';
+import { ScholarFunnelCard } from '@/features/scholar/components/ScholarFunnelCard';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { claimFlight, hasPendingFlight, landFlight } from '@/lib/send-flight';
+import { useLongPress } from '@/lib/long-press';
+import { draftJustEnded } from '@/lib/realtime-store';
 import { Link } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  BadgeCheck,
   Copy,
   FileText,
   FlaskConical,
@@ -14,13 +28,14 @@ import {
   Link2,
   MoreHorizontal,
   Paperclip,
+  AppWindow,
   Pencil,
   Presentation,
   SmilePlus,
   Trash2,
   Quote,
 } from 'lucide-react';
-import type { AgentSession, Decision, Message, OutputRef, Review, Thread, User } from '@srh/shared';
+import type { AgentSession, Decision, Message, OutputRef, Thread, User } from '@srh/shared';
 import {
   Avatar,
   Badge,
@@ -36,10 +51,17 @@ import {
   toast,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { splitImageOutputs } from '@/lib/image-attachments';
-import { useDeleteMessage, useEditMessage, useToggleReaction } from '@/lib/messages';
+import { fileInlineUrl, splitImageOutputs } from '@/lib/image-attachments';
+import {
+  useDeleteMessage,
+  useEditMessage,
+  useSteerQueued,
+  useToggleReaction,
+  useWithdrawQueued,
+} from '@/lib/messages';
 import { useMotionPreset } from '@/lib/motion';
 import { outputHref } from '@/lib/outputs';
+import { PageOutputCard } from '@/features/pages/components/PageOutputCard';
 import { useCoordinator, useMembers } from '@/lib/project';
 import { DecisionCard } from './DecisionCard';
 import { ImageAttachments } from './ImageAttachments';
@@ -65,6 +87,7 @@ export interface MessageItemProps {
   readOnly?: boolean;
   /** 是否在这条消息上做入场动画（只给新到达的消息） */
   animateIn?: boolean;
+  onShare?: ((message: Message, text: string) => void) | undefined;
   onQuote?: ((message: Message) => void) | undefined;
 }
 
@@ -85,9 +108,36 @@ const OUTPUT_ICON: Record<OutputRef['kind'], typeof FileText> = {
   experiment: FlaskConical,
   report: Presentation,
   research: FlaskConical,
+  page: AppWindow,
 };
 
-export function OutputChips({ projectId, outputs }: { projectId: string; outputs: OutputRef[] }) {
+/** 站内产出卡片：悬停 / 按下就开始拉目标页的代码，点下去不用再干等分包。 */
+function PreloadLink({
+  to,
+  className,
+  children,
+}: {
+  to: string;
+  className: string;
+  children: ReactNode;
+}) {
+  const preload = useRoutePreload(to);
+  return (
+    <Link to={to} className={className} {...preload}>
+      {children}
+    </Link>
+  );
+}
+
+export function OutputChips({
+  projectId,
+  outputs,
+  actions,
+}: {
+  projectId: string;
+  outputs: OutputRef[];
+  actions?: { threadId: string | null } | undefined;
+}) {
   if (outputs.length === 0) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -120,32 +170,151 @@ export function OutputChips({ projectId, outputs }: { projectId: string; outputs
             </a>
           );
         }
+        if (actions && o.kind === 'file' && isId('file', o.ref)) {
+          return (
+            <div className="inline-flex min-w-0 max-w-full items-center" key={o.id}>
+              <a href={href} target="_blank" rel="noreferrer" className={cls}>
+                {inner}
+              </a>
+              <FileMaterialMenu
+                pid={projectId}
+                resourceId={o.ref}
+                title={o.title}
+                threadId={actions.threadId}
+              />
+            </div>
+          );
+        }
         return external ? (
           <a key={o.id} href={href} target="_blank" rel="noreferrer noopener" className={cls}>
             {inner}
           </a>
         ) : (
-          <Link key={o.id} to={href} className={cls}>
+          <PreloadLink key={o.id} to={href} className={cls}>
             {inner}
-          </Link>
+          </PreloadLink>
         );
       })}
     </div>
   );
 }
 
-/** 图片附件显示缩略图（加载失败退回小标签），其余产出保持小标签。 */
-function MessageOutputs({ projectId, outputs }: { projectId: string; outputs: OutputRef[] }) {
+function DeliverySourceLinks({ projectId, sources }: { projectId: string; sources: unknown }) {
+  const parsed = DeliverySources.safeParse(sources);
+  if (!parsed.success || (!parsed.data.requests.length && !parsed.data.files.length)) return null;
+  return (
+    <details className="mt-2 text-caption text-fg-muted">
+      <summary className="cursor-pointer py-1 text-accent-text">{tr('查看条件与来源')}</summary>
+      <ul className="space-y-1 ps-3">
+        {parsed.data.requests.map((r) => (
+          <li key={r.id}>
+            <Link className="break-words underline" to={goToRefPath(projectId, r.id)}>
+              {r.excerpt || tr('原消息')}
+            </Link>
+          </li>
+        ))}
+        {parsed.data.files.map((f) => (
+          <li key={f.id}>
+            <a
+              className="break-all underline"
+              href={fileInlineUrl(projectId, f.id)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {f.title}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function MessageOutputs({
+  projectId,
+  outputs,
+  shared,
+  threadId,
+}: {
+  projectId: string;
+  outputs: OutputRef[];
+  shared: boolean;
+  threadId: string | null;
+}) {
   const { images, others } = useMemo(() => splitImageOutputs(outputs), [outputs]);
+  const pages = others.filter((o) => o.kind === 'page');
+  const rest = pages.length ? others.filter((o) => o.kind !== 'page') : others;
   return (
     <>
+      {pages.length > 0 && (
+        <div className="mt-2 flex flex-col gap-1.5">
+          {pages.map((o) => (
+            <PageOutputCard key={o.id} output={o} />
+          ))}
+        </div>
+      )}
       <ImageAttachments
         projectId={projectId}
         images={images}
+        actions={
+          shared
+            ? (image, close) => (
+                <MaterialActions
+                  pid={projectId}
+                  title={image.title}
+                  resourceId={image.ref}
+                  revision={image.ref}
+                  href={`/api/v1/projects/${projectId}/files/${image.ref}`}
+                  threadId={threadId}
+                  reportSource="file"
+                  onDone={close}
+                />
+              )
+            : undefined
+        }
         renderFallback={(broken) => <OutputChips projectId={projectId} outputs={broken} />}
       />
-      <OutputChips projectId={projectId} outputs={others} />
+      <OutputChips
+        projectId={projectId}
+        outputs={rest}
+        actions={shared ? { threadId } : undefined}
+      />
     </>
+  );
+}
+
+function ThreadRunActions({
+  projectId,
+  thread,
+  agent,
+  href,
+}: {
+  projectId: string;
+  thread: Thread;
+  agent: AgentSession | null;
+  href: string;
+}) {
+  const stop = useMutation({
+    mutationFn: () => api.post(`/projects/${projectId}/agents/${agent!.id}/stop`),
+    onError: (e) => toast.error(tr('没能停止'), e.message),
+  });
+  return (
+    <div className="flex flex-wrap gap-3 text-small text-accent-text">
+      <Link to={href} className="inline-flex min-h-9 items-center">
+        {tr('补充条件')}
+      </Link>
+      {agent && (agent.status === 'running' || agent.status === 'queued') && (
+        <button disabled={stop.isPending} onClick={() => stop.mutate()}>
+          {tr('停止运行')}
+        </button>
+      )}
+      <Link
+        to={`/p/${projectId}/threads/${thread.id}?tab=steps`}
+        className="inline-flex min-h-9 items-center"
+      >
+        {tr('执行记录')}
+      </Link>
+    </div>
   );
 }
 
@@ -214,6 +383,7 @@ function ForwardCard({
   me: User | null;
 }) {
   const meta = message.meta as {
+    sourceMessageId?: string;
     threadTitle?: string;
     note?: string;
     summary?: string;
@@ -227,7 +397,7 @@ function ForwardCard({
       <div className="flex items-center gap-2 border-b border-line bg-agent-soft/40 px-3 py-2 text-small text-agent-text">
         <Forward size={14} strokeWidth={1.75} aria-hidden />
         <span className="min-w-0 truncate">
-          {tr('转给协调者的个人会话')}
+          {tr('来自个人会话的分享')}
           {meta.threadTitle && (
             <span className="font-medium">
               {tr('「{threadTitle}」', { threadTitle: meta.threadTitle })}
@@ -236,10 +406,10 @@ function ForwardCard({
         </span>
       </div>
       <div className="px-3 py-2.5">
-        {meta.note && (
+        {(message.body || meta.note) && (
           <p className="text-body text-pretty text-fg">
             <span className="text-fg-subtle">{tr('附言：')}</span>
-            {meta.note}
+            {message.body || meta.note}
           </p>
         )}
         {meta.summary && (
@@ -247,57 +417,16 @@ function ForwardCard({
             {meta.summary}
           </Markdown>
         )}
-        {!meta.note && !meta.summary && message.body && (
-          <Markdown size="compact">{message.body}</Markdown>
-        )}
       </div>
       {meta.threadId && canOpen && (
         <Link
-          to={`/p/${projectId}/workspace/${meta.threadId}`}
+          to={`/p/${projectId}/workspace/${meta.threadId}${meta.sourceMessageId ? `#${meta.sourceMessageId}` : ''}`}
           className="block border-t border-line px-3 py-2 text-small text-accent-text hover:bg-subtle"
         >
           {tr('打开原会话')}
         </Link>
       )}
     </div>
-  );
-}
-
-const REVIEW_STATUS: Record<
-  Review['status'],
-  { label: string; tone: 'agent' | 'success' | 'warning' | 'neutral' }
-> = {
-  open: { label: tr('审阅中'), tone: 'agent' },
-  approved: { label: tr('已 LGTM'), tone: 'success' },
-  changes_requested: { label: tr('要求修改'), tone: 'warning' },
-  closed: { label: tr('已关闭'), tone: 'neutral' },
-};
-
-function ReviewCard({ projectId, message }: { projectId: string; message: Message }) {
-  const review = message.meta.review as Review | undefined;
-  const reviewId = (message.meta.reviewId as string | undefined) ?? review?.id;
-  if (!reviewId) return <Markdown>{message.body}</Markdown>;
-  const status = review ? REVIEW_STATUS[review.status] : null;
-  return (
-    <Link
-      to={`/p/${projectId}/reviews/${reviewId}`}
-      className="mt-1 flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2.5 shadow-xs hover:border-line-strong"
-    >
-      <BadgeCheck size={16} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0 text-agent" />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="truncate text-body font-medium text-fg">
-            {review?.title ?? message.body}
-          </span>
-          {status && <Badge tone={status.tone}>{status.label}</Badge>}
-        </span>
-        {review?.summary && (
-          <span className="mt-0.5 line-clamp-2 block text-small text-fg-muted">
-            {review.summary}
-          </span>
-        )}
-      </span>
-    </Link>
   );
 }
 
@@ -362,8 +491,10 @@ function HoverActions({
   message,
   me,
   readOnly,
+  privateSession,
   onQuote,
 }: {
+  privateSession: boolean;
   projectId: string;
   message: Message;
   me: User | null;
@@ -374,13 +505,67 @@ function HoverActions({
   const del = useDeleteMessage(projectId);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const navigate = useNavigate();
   const mine = message.author.kind === 'user' && message.author.id === me?.id;
+  const cite = (channel: 'agent' | 'team') => {
+    const target = message.rootOfThreadId ?? message.threadId;
+    const source = goToRefPath(projectId, message.id);
+    const material = message.outputs.map((o) => `${o.title} (${o.ref})`).join('、');
+    const selected = window.getSelection();
+    const origin = document.getElementById(message.id);
+    const quote =
+      selected &&
+      origin?.contains(selected.anchorNode) &&
+      origin.contains(selected.focusNode) &&
+      selected.toString()
+        ? selected.toString()
+        : message.body;
+    const context = [
+      quote
+        .slice(0, 2000)
+        .split('\n')
+        .map((l) => '> ' + l)
+        .join('\n'),
+      material,
+      `[${tr('查看原消息')}](${source})`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    appendAgentDraft(projectId, target, me?.id, context, channel);
+    const path = target
+      ? `/p/${projectId}/${privateSession ? 'workspace' : 'threads'}/${target}`
+      : `/p/${projectId}`;
+    navigate(channel === 'team' ? `${path}?discussion=${target ?? 'project'}` : path);
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLTextAreaElement>(
+          channel === 'team' ? '[aria-label="发送到团队讨论"]' : '#app-scroll textarea',
+        )
+        ?.focus(),
+    );
+  };
   const btn =
     'press grid size-8 max-md:size-11 cursor-pointer place-items-center rounded-sm text-fg-subtle hover:bg-subtle hover:text-fg';
 
   return (
     <>
-      <div className="absolute top-0 right-2 z-[2] max-md:static max-md:ml-auto max-md:w-fit max-md:border-0 max-md:bg-transparent max-md:shadow-none flex items-center gap-0.5 rounded-md border border-line bg-elevated p-0.5 opacity-0 max-md:opacity-100 shadow-sm transition-opacity duration-(--dur-fast) group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+      {/*
+        操作条平时隐藏（也点不到），桌面悬停、触屏长按（MessageItem 设 data-actions）、
+        键盘 Tab 进来（:focus-visible）或菜单展开时出现：从右上角轻微放大 + 淡入。
+        手机上不再常驻一排按钮把每个气泡撑高；按钮仍在 DOM 里，读屏和键盘照常能到。
+      */}
+      <div
+        data-msg-actions=""
+        className={cn(
+          'absolute top-0 right-2 z-[2] flex items-center gap-0.5 rounded-md border border-line bg-elevated p-0.5 shadow-sm',
+          'pointer-events-none origin-top-right scale-96 opacity-0 motion-reduce:scale-100',
+          'transition-[opacity,scale] duration-(--dur-fast) ease-(--ease-standard)',
+          'group-hover/msg:pointer-events-auto group-hover/msg:scale-100 group-hover/msg:opacity-100',
+          'group-has-[:focus-visible]/msg:pointer-events-auto group-has-[:focus-visible]/msg:scale-100 group-has-[:focus-visible]/msg:opacity-100',
+          'group-data-[actions]/msg:pointer-events-auto group-data-[actions]/msg:scale-100 group-data-[actions]/msg:opacity-100',
+          'has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:scale-100 has-[[aria-expanded=true]]:opacity-100',
+        )}
+      >
         {onQuote && !readOnly && (
           <Tooltip content={tr('引用到智能体对话')}>
             <button
@@ -442,12 +627,56 @@ function HoverActions({
             </button>
           }
         >
+          {!readOnly && (
+            <>
+              <MenuItem onSelect={() => cite('agent')}>
+                {message.outputs.length ? tr('分析这份材料') : tr('引用选段问 AI')}
+              </MenuItem>
+              {!privateSession && (
+                <MenuItem onSelect={() => cite('team')}>{tr('和组员讨论')}</MenuItem>
+              )}
+              {!privateSession && (
+                <MenuItem
+                  onSelect={() =>
+                    navigate(`/p/${projectId}/reports`, {
+                      state: {
+                        meetingSource: {
+                          kind: 'message',
+                          id: message.id,
+                          href: goToRefPath(projectId, message.id),
+                          title: (message.body || message.outputs[0]?.title || tr('消息')).slice(
+                            0,
+                            64,
+                          ),
+                          revision: message.createdAt,
+                        },
+                      },
+                    })
+                  }
+                >
+                  {tr('用于组会草稿')}
+                </MenuItem>
+              )}
+            </>
+          )}
+          {!privateSession && (
+            <MenuItem
+              onSelect={() => {
+                void copyText(absoluteUrl(goToRefPath(projectId, message.id))).then((ok) =>
+                  ok
+                    ? toast({ title: tr('已复制'), description: tr('课题成员可以打开原文。') })
+                    : toast.error(tr('复制失败')),
+                );
+              }}
+            >
+              {tr('复制链接（课题成员可见）')}
+            </MenuItem>
+          )}
           <MenuItem
             icon={<Copy strokeWidth={1.75} />}
             onSelect={() => {
-              void navigator.clipboard?.writeText(message.body).then(
-                () => toast({ title: tr('已复制') }),
-                () => toast.error(tr('复制失败')),
+              void copyText(message.body).then((ok) =>
+                ok ? toast({ title: tr('已复制') }) : toast.error(tr('复制失败')),
               );
             }}
           >
@@ -508,8 +737,71 @@ function HoverActions({
 }
 
 /**
+ * 排队中的消息（成员在 agent 工作时选了「排队」）：等这一轮做完再处理。
+ * 发消息的本人可以改成插话（下一步就看到）或撤回（agent 永远看不到）。
+ */
+function QueuedActions({
+  projectId,
+  message,
+  mine,
+  pending,
+}: {
+  projectId: string;
+  message: Message;
+  mine: boolean;
+  pending: boolean;
+}) {
+  const steer = useSteerQueued(projectId);
+  const withdraw = useWithdrawQueued(projectId);
+  const busy = steer.isPending || withdraw.isPending;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      <Badge tone="warning" dot title={tr('agent 这一轮做完后再处理这条消息')}>
+        {tr('排队中')}
+      </Badge>
+      {mine && !pending && (
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            loading={steer.isPending}
+            className="max-md:min-h-11"
+            onClick={() =>
+              steer.mutate(message, {
+                onSuccess: () =>
+                  toast({ tone: 'success', title: tr('已改成插话，agent 下一步就会看到') }),
+                onError: (e) => toast.error(tr('没能改成插话'), e.message),
+              })
+            }
+          >
+            {tr('改成插话')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            loading={withdraw.isPending}
+            className="max-md:min-h-11"
+            onClick={() =>
+              withdraw.mutate(message, {
+                onSuccess: () =>
+                  toast({ tone: 'success', title: tr('已撤回，agent 不会看到这条消息') }),
+                onError: (e) => toast.error(tr('没能撤回'), e.message),
+              })
+            }
+          >
+            {tr('撤回')}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
  * 一条消息（STYLE §6 Message）：头像 + 名字 + 时间 + markdown 正文；旁聊带 warning 竖条；
- * decision / forward / review / activity 各有专门的卡片；悬停出现反应与更多操作。
+ * decision / forward / activity 各有专门的卡片；悬停出现反应与更多操作。
  */
 export const MessageItem = memo(function MessageItem({
   projectId,
@@ -523,6 +815,7 @@ export const MessageItem = memo(function MessageItem({
   readOnly,
   animateIn,
   onQuote,
+  onShare,
 }: MessageItemProps) {
   const { variants } = useMotionPreset();
   const coordinatorId = useCoordinator(projectId)?.id;
@@ -538,6 +831,46 @@ export const MessageItem = memo(function MessageItem({
   const isAgent = kind !== 'user';
   /** 外部 agent 用 API 令牌发的消息会在 meta.viaToken 里留痕（API.md §2.22） */
   const viaToken = message.meta.viaToken as { name?: string } | undefined;
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const articleRef = useRef<HTMLElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  // 触屏长按出操作条（桌面靠悬停）；点到这条消息以外的地方就收起
+  const [touchActions, setTouchActions] = useState(false);
+  const longPress = useLongPress<HTMLElement>(
+    () => setTouchActions(true),
+    (target) => target instanceof Element && target.closest('[data-msg-actions]') !== null,
+  );
+  useEffect(() => {
+    if (!touchActions) return;
+    const dismiss = (e: Event) => {
+      if (!articleRef.current?.contains(e.target as Node)) setTouchActions(false);
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    return () => document.removeEventListener('pointerdown', dismiss, true);
+  }, [touchActions]);
+  // 刚结束流式输出的 agent 回复：草稿原地换成正式消息，不再播一次入场
+  const [handoff] = useState(
+    () =>
+      animateIn === true &&
+      message.author.kind === 'agent' &&
+      message.author.id !== null &&
+      draftJustEnded(message.author.id),
+  );
+  const avatarRef = useRef<HTMLDivElement>(null);
+  // 自己刚发出的这条：输入框里的字正飞过来（lib/send-flight.ts），由飞行落地，不再播普通入场
+  const [flying] = useState(
+    () => own && pending && animateIn === true && hasPendingFlight(message.body),
+  );
+  useLayoutEffect(() => {
+    if (!flying) return;
+    const bubble = bubbleRef.current;
+    const launch = claimFlight(message.body);
+    if (!bubble || !launch) return;
+    bubble.style.visibility = 'hidden';
+    landFlight(launch, bubble, headRef.current, avatarRef.current);
+    // 只在挂载时认领一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (message.kind === 'activity') {
     return (
@@ -564,7 +897,26 @@ export const MessageItem = memo(function MessageItem({
     body = <DecisionBody projectId={projectId} message={message} readOnly={readOnly} />;
   else if (message.kind === 'forward')
     body = <ForwardCard projectId={projectId} message={message} me={me} />;
-  else if (message.kind === 'review') body = <ReviewCard projectId={projectId} message={message} />;
+  else if (message.kind === 'widget' && readTidy(message.meta))
+    body = (
+      <TidyCard
+        projectId={projectId}
+        messageId={message.id}
+        proposal={readTidy(message.meta)!}
+        readOnly={readOnly}
+      />
+    );
+  else if (message.kind === 'widget' && readScholarFunnel(message.meta))
+    body = (
+      <ScholarFunnelCard
+        projectId={projectId}
+        funnel={readScholarFunnel(message.meta)!}
+        createdAt={message.createdAt}
+      />
+    );
+  else if (message.author.kind === 'agent' && !message.meta?.agentStopped)
+    // agent 回复里的 [[简称]](目标) 与 [citekey, p.4 ¶2] 渲染成可点的编号引用
+    body = <CitedMarkdown projectId={projectId}>{message.body}</CitedMarkdown>;
   else
     body = (
       <Markdown>
@@ -577,8 +929,11 @@ export const MessageItem = memo(function MessageItem({
   return (
     <motion.article
       variants={variants.messageIn}
-      initial={animateIn ? 'hidden' : false}
+      initial={animateIn && !flying && !handoff ? 'hidden' : false}
       animate="visible"
+      ref={articleRef}
+      data-actions={touchActions && !pending ? '' : undefined}
+      {...longPress}
       id={message.id}
       aria-label={tr('{authorName} 的消息', { authorName })}
       className={cn(
@@ -588,22 +943,27 @@ export const MessageItem = memo(function MessageItem({
         'hover:bg-subtle/60',
         // 站内引用跳过来时短暂高亮（lib/message-link.ts flashElement 设置 data-flash）
         'data-flash:bg-accent-soft/70 data-flash:ring-1 data-flash:ring-accent/40',
-        pending && 'opacity-60',
+        // 飞过来的那条不再变灰：落地后从 60% 跳回 100% 会闪一下，「发送中…」字样已经说明状态
+        pending && !flying && 'opacity-60',
       )}
     >
-      <div className="w-8 shrink-0">
+      <div ref={avatarRef} className="w-8 shrink-0">
         {!compact && (
           <Avatar
             name={authorName}
             kind={kind}
             size={32}
             color={memberColor ?? (message.meta.avatarColor as number | undefined)}
+            userId={message.author.kind === 'user' ? message.author.id : undefined}
           />
         )}
       </div>
-      <div className={cn('min-w-0 flex-1 pb-1', own && 'rounded-xl bg-accent-soft/50 px-3 py-2')}>
+      <div
+        ref={bubbleRef}
+        className={cn('min-w-0 flex-1 pb-1', own && 'rounded-xl bg-accent-soft/50 px-3 py-2')}
+      >
         {!compact && (
-          <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
+          <div ref={headRef} className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
             <span
               className={cn('text-body font-semibold', isAgent ? 'text-agent-text' : 'text-fg')}
             >
@@ -633,15 +993,89 @@ export const MessageItem = memo(function MessageItem({
           </div>
         )}
         {body}
-        <MessageOutputs projectId={projectId} outputs={message.outputs} />
+        {message.meta.queued === true && message.author.kind === 'user' && (
+          <QueuedActions
+            projectId={projectId}
+            message={message}
+            mine={own && !readOnly}
+            pending={pending}
+          />
+        )}
+        <MessageOutputs
+          projectId={projectId}
+          outputs={message.outputs}
+          shared={!onShare && !readOnly}
+          threadId={message.rootOfThreadId ?? message.threadId}
+        />
+        {message.author.kind === 'agent' && (
+          <DeliverySourceLinks projectId={projectId} sources={message.meta.deliverySources} />
+        )}
+        {onShare && !pending && !readOnly && (
+          <button
+            type="button"
+            className="min-h-9 text-caption text-accent-text hover:underline max-md:min-h-11"
+            onClick={(e) => {
+              const sel = window.getSelection();
+              const article = e.currentTarget.closest('article');
+              const text =
+                sel && article?.contains(sel.anchorNode) && article.contains(sel.focusNode)
+                  ? sel.toString()
+                  : '';
+              onShare(message, text && message.body.includes(text) ? text : message.body);
+            }}
+          >
+            {tr('分享这条消息')}
+          </button>
+        )}
         <Reactions projectId={projectId} message={message} me={me} readOnly={readOnly} />
         {thread && threadHref && (
-          <ThreadInlineCard
-            thread={thread}
-            href={threadHref}
-            activity={threadActivity}
-            agent={threadAgent}
-          />
+          <div>
+            <ThreadInlineCard
+              thread={thread}
+              href={threadHref}
+              activity={threadActivity}
+              agent={threadAgent}
+            />
+            {thread.recentDeliveries?.length ? (
+              // 只有一次结果时占满整行；两次以上才在宽屏并排，避免右边空出半块
+              <div
+                className={cn(
+                  'mt-2 grid gap-2',
+                  thread.recentDeliveries.length > 1 && 'sm:grid-cols-2',
+                )}
+              >
+                {thread.recentDeliveries.map((d) => (
+                  <section key={d.messageId} className="min-w-0 rounded-md border border-line p-2">
+                    <Link
+                      className="text-caption text-accent-text"
+                      to={goToRefPath(projectId, d.messageId)}
+                    >
+                      {tr('查看这次结果')} · <RelativeTime iso={d.createdAt} />
+                    </Link>
+                    {/* 摘要是 agent 回复的 Markdown：[标题](#doc_…) 要渲染成可点的链接，不能露原文 */}
+                    <Markdown size="compact" className="my-1 break-words">
+                      {d.body}
+                    </Markdown>
+                    <DeliverySourceLinks projectId={projectId} sources={d.sources} />
+                    <MessageOutputs
+                      projectId={projectId}
+                      outputs={d.outputs}
+                      shared={!onShare && !readOnly}
+                      threadId={message.rootOfThreadId ?? message.threadId}
+                    />
+                  </section>
+                ))}
+              </div>
+            ) : null}
+            {!readOnly && (
+              <ThreadRunActions
+                projectId={projectId}
+                agent={threadAgent ?? null}
+                href={threadHref}
+                thread={thread}
+              />
+            )}
+          </div>
         )}
         {!pending && (
           <HoverActions
@@ -649,6 +1083,7 @@ export const MessageItem = memo(function MessageItem({
             message={message}
             me={me}
             readOnly={readOnly}
+            privateSession={Boolean(onShare)}
             onQuote={onQuote}
           />
         )}

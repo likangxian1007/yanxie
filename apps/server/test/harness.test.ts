@@ -268,6 +268,79 @@ describe('harness：模型、MCP、skill、指令', () => {
     const toolOut = second.messages.filter((m) => m.role === 'tool').map((m) => m.content ?? '');
     expect(toolOut.some((c) => c.includes('echo: 你好'))).toBe(true);
     expect(toolOut.some((c) => c.includes('<skill_instructions>'))).toBe(true);
+    // 内置库不逐条塞进系统提示，给 find_skill
+    expect(names).toContain('find_skill');
+    expect(first.messages[0]!.content).toContain('find_skill');
+  }, 60_000);
+
+  it('使用次数：成员点名与 load_skill 各记一次；存为组内方法后可编辑、改内容版本 +1', async () => {
+    // 上一条用例：成员 /paper-deep-read 点名 1 次 + agent 同一轮 load_skill 1 次
+    const list = (await member.req('GET', `/projects/${projectId}/skills`)).json<Skill[]>();
+    const builtin = list.find((s) => s.id === 'builtin:paper-deep-read')!;
+    expect(builtin.usageCount).toBe(2);
+    expect(builtin.bodyOmitted).toBe(true);
+    expect(builtin.body).toBe('');
+    expect(builtin.meta?.category).toBe('literature');
+
+    const detail = await member.req('GET', `/projects/${projectId}/skills/builtin:paper-deep-read`);
+    expect(detail.statusCode).toBe(200);
+    const full = detail.json<Skill>();
+    expect(full.body).toContain('## 步骤');
+    expect(full.body).not.toContain('## 使用案例');
+    expect(full.meta!.examples.length).toBeGreaterThan(0);
+    expect(full.usageCount).toBe(2);
+
+    // 成员不能存项目级组内方法；导师 / 负责人可以
+    expect(
+      (
+        await member.req('POST', `/projects/${projectId}/skills/builtin:paper-deep-read/fork`, {
+          scope: 'project',
+        })
+      ).statusCode,
+    ).toBe(403);
+    const forked = await owner.req(
+      'POST',
+      `/projects/${projectId}/skills/builtin:paper-deep-read/fork`,
+      {},
+    );
+    expect(forked.statusCode).toBe(201);
+    const method = forked.json<Skill>();
+    expect(method).toMatchObject({ scope: 'project', slug: 'paper-deep-read', version: 1 });
+    expect(method.origin).toMatchObject({ slug: 'paper-deep-read', scope: 'builtin' });
+    expect(method.body).toBe(full.body);
+    expect(method.meta?.examples.length).toBe(full.meta!.examples.length);
+    expect(
+      (await owner.req('POST', `/projects/${projectId}/skills/builtin:paper-deep-read/fork`, {}))
+        .statusCode,
+    ).toBe(409);
+
+    // 只切开关不加版本；改正文加一
+    const toggled = await owner.req('PATCH', `/projects/${projectId}/skills/${method.id}`, {
+      enabled: true,
+    });
+    expect(toggled.json<Skill>().version).toBe(1);
+    const edited = await owner.req('PATCH', `/projects/${projectId}/skills/${method.id}`, {
+      body: `${method.body}\n\n## 组内约定\n- 精读笔记统一存到课题文档。`,
+    });
+    expect(edited.json<Skill>().version).toBe(2);
+
+    // 组内方法覆盖内置：点名时用的是组内版，次数按 slug 合并
+    fake.calls.length = 0;
+    await member.req('POST', `/projects/${projectId}/threads/${personal.id}/messages`, {
+      body: '/paper-deep-read 读一下这篇',
+    });
+    await settle();
+    const wake =
+      [...fake.calls[0]!.messages].reverse().find((m) => m.role === 'user')!.content ?? '';
+    expect(wake).toContain('组内约定');
+    const after = (await member.req('GET', `/projects/${projectId}/skills`)).json<Skill[]>();
+    expect(after.find((s) => s.id === method.id)!.usageCount).toBe(3);
+    const sum = (await member.req('GET', `/projects/${projectId}/harness`)).json<HarnessSummary>();
+    expect(sum.skills.find((s) => s.slug === 'paper-deep-read')).toMatchObject({
+      id: method.id,
+      version: 2,
+      usageCount: 3,
+    });
   }, 60_000);
 
   it('/goal 写入会话目标并进 system prompt；/clear 清空上下文', async () => {

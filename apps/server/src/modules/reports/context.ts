@@ -16,14 +16,10 @@ import {
   messages,
   projectMembers,
   projects,
-  reviewComments,
-  reviewParticipants,
-  reviews,
   researchEntities,
   researchWorkspaceItems,
   researchRuns,
   threads,
-  todos,
   users,
 } from '../../db/schema';
 import { notFound } from '../collab-common';
@@ -33,7 +29,7 @@ import { shortTime, ymd } from './time';
  * 组会汇报的上下文收集（纯读库）。
  *
  * 输出给 LLM 的是分节 Markdown（每个对象带 id，方便模型按 report.md 的规则写 `[标题](#id)` 链接），
- * 总长控制在 CONTEXT_BUDGET 字符内；超了按优先级截断：实验 > 审阅 > 线程 > 消息 > 其他。
+ * 总长控制在 CONTEXT_BUDGET 字符内；超了按优先级截断：研究记录 > 线程 > 消息 > 其他。
  * 只收项目线程与时间线上 agentVisible 的消息：旁聊和个人工作区的内容永远不进汇报。
  */
 export const CONTEXT_BUDGET = 60_000;
@@ -41,7 +37,6 @@ export const MAX_MESSAGES = 200;
 const MESSAGE_CHARS = 400;
 const DOC_EXCERPT_CHARS = 300;
 const MEMORY_CHARS = 3000;
-const COMMENTS_PER_REVIEW = 3;
 
 export interface ReportContext {
   text: string;
@@ -53,23 +48,8 @@ const BUCKET_ZH: Record<string, string> = {
   idle: '空闲',
   working: '进行中',
   blocked: '等人处理',
-  review_ready: '待审阅',
   completed: '已完成',
   failed: '出错',
-};
-
-const REVIEW_STATUS_ZH: Record<string, string> = {
-  open: '审阅中',
-  approved: '已通过',
-  changes_requested: '要求修改',
-  closed: '已关闭',
-};
-
-const VERDICT_ZH: Record<string, string> = {
-  pending: '未表态',
-  lgtm: 'LGTM',
-  changes_requested: '要求修改',
-  commented: '已评论',
 };
 
 /** 截断到 n 个字符，超出时加省略号。 */
@@ -344,66 +324,6 @@ export async function collectReportContext(
       return `- ${shortTime(m.createdAt)} ${where} ${who}（#${m.id}）：${kind}${oneLine(m.body, MESSAGE_CHARS)}`;
     });
 
-  // ---------------------------------------------------------------- 审阅
-  const reviewRows = await db
-    .select()
-    .from(reviews)
-    .where(
-      and(
-        eq(reviews.projectId, projectId),
-        or(inPeriod(reviews.createdAt, start, end), inPeriod(reviews.updatedAt, start, end)),
-      ),
-    )
-    .orderBy(desc(reviews.updatedAt))
-    .limit(60);
-  const reviewIds = reviewRows.map((r) => r.id);
-  const participantRows =
-    reviewIds.length > 0
-      ? await db
-          .select({
-            reviewId: reviewParticipants.reviewId,
-            userId: reviewParticipants.userId,
-            verdict: reviewParticipants.verdict,
-            name: users.name,
-          })
-          .from(reviewParticipants)
-          .innerJoin(users, eq(users.id, reviewParticipants.userId))
-          .where(inArray(reviewParticipants.reviewId, reviewIds))
-      : [];
-  const commentRows =
-    reviewIds.length > 0
-      ? await db
-          .select()
-          .from(reviewComments)
-          .where(inArray(reviewComments.reviewId, reviewIds))
-          .orderBy(desc(reviewComments.createdAt), desc(reviewComments.id))
-          .limit(1000)
-      : [];
-  const reviewEntries = reviewRows.map((r) => {
-    const verdicts = participantRows
-      .filter((p) => p.reviewId === r.id)
-      .map((p) => `${p.name}：${VERDICT_ZH[p.verdict] ?? p.verdict}`);
-    const comments = commentRows
-      .filter((c) => c.reviewId === r.id)
-      .slice(0, COMMENTS_PER_REVIEW)
-      .reverse();
-    const lines = [
-      `### ${r.title}（#${r.id}）`,
-      `- 目标：${r.targetKind} #${r.targetId}；状态：${REVIEW_STATUS_ZH[r.status] ?? r.status}（${r.status}）；发起人：${r.requestedBy.name}`,
-      `- 审阅人结论：${verdicts.length > 0 ? verdicts.join('；') : '（无）'}`,
-    ];
-    if (r.summary.trim()) lines.push(`- 说明：${oneLine(r.summary, 400)}`);
-    if (comments.length > 0) {
-      lines.push('- 最近评论：');
-      for (const c of comments) {
-        const verdict = c.verdict ? `［${VERDICT_ZH[c.verdict] ?? c.verdict}］` : '';
-        const resolved = c.resolved ? '（已解决）' : '';
-        lines.push(`  - ${c.author.name}${verdict}${resolved}：${oneLine(c.body, 300)}`);
-      }
-    }
-    return lines.join('\n');
-  });
-
   // ---------------------------------------------------------------- 决策卡（未回答的 + 本期的）
   const decisionRows = await db
     .select({
@@ -437,25 +357,6 @@ export async function collectReportContext(
         : '';
     const where = d.threadId ? `线程「${d.threadTitle ?? d.threadId}」` : '时间线';
     return `- ${where}（#${d.id}）：${oneLine(d.question, 300)}（状态 ${d.state}；选项：${options}${chosen}）`;
-  });
-
-  // ---------------------------------------------------------------- 待办（项目共享）
-  const todoRows = await db
-    .select()
-    .from(todos)
-    .where(
-      and(
-        eq(todos.projectId, projectId),
-        isNull(todos.ownerUserId),
-        or(inPeriod(todos.createdAt, start, end), inPeriod(todos.completedAt, start, end)),
-      ),
-    )
-    .orderBy(asc(todos.done), desc(todos.createdAt))
-    .limit(100);
-  const todoEntries = todoRows.map((t) => {
-    const due = t.dueAt ? `；截止 ${ymd(t.dueAt)}` : '';
-    const done = t.done ? `已完成${t.completedAt ? `（${ymd(t.completedAt)}）` : ''}` : '未完成';
-    return `- [${t.done ? 'x' : ' '}] ${oneLine(t.title, 200)}（#${t.id}；负责人：${nameOf(t.assigneeId)}；${done}${due}）`;
   });
 
   // ---------------------------------------------------------------- 文档
@@ -527,21 +428,9 @@ export async function collectReportContext(
       keep: 'head',
       empty: '本期没有研究空间变化。',
     },
-    reviews: {
-      title: `审阅（${reviewEntries.length} 个）`,
-      entries: reviewEntries,
-      keep: 'head',
-      empty: '本期没有审阅。',
-    },
     decisions: {
       title: `决策卡（${decisionEntries.length} 个）`,
       entries: decisionEntries,
-      keep: 'head',
-      empty: '（无）',
-    },
-    todos: {
-      title: `项目待办（本期新建或完成的 ${todoEntries.length} 条）`,
-      entries: todoEntries,
       keep: 'head',
       empty: '（无）',
     },
@@ -554,26 +443,8 @@ export async function collectReportContext(
   };
 
   // 预算分配顺序（优先级），与展示顺序无关
-  const priority = [
-    'research',
-    'reviews',
-    'threads',
-    'messages',
-    'decisions',
-    'todos',
-    'documents',
-    'memory',
-  ];
-  const display = [
-    'memory',
-    'threads',
-    'research',
-    'reviews',
-    'decisions',
-    'todos',
-    'documents',
-    'messages',
-  ];
+  const priority = ['research', 'threads', 'messages', 'decisions', 'documents', 'memory'];
+  const display = ['memory', 'threads', 'research', 'decisions', 'documents', 'messages'];
   let remaining = CONTEXT_BUDGET - header.length;
   const rendered = new Map<string, string>();
   for (const key of priority) {
@@ -594,8 +465,8 @@ export async function collectReportContext(
       messages: messageEntries.length,
       experiments: 0,
       researchRecords: researchRecords.length,
-      reviews: reviewRows.length,
-      todos: todoRows.length,
+      reviews: 0,
+      todos: 0,
       documents: documentRows.length,
     },
     projectName: project.name,

@@ -226,7 +226,7 @@ export type ImportInput =
   | { kind: 'url'; value: string; tags?: string[] };
 
 /** 网页的新导入只进入当前账号个人库，包括项目页和参考文献中的导入。 */
-export function useImportPaper(pid: PersonalLibrary) {
+export function useImportPaper(pid: LibraryScope) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: ImportInput) => {

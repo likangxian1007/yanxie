@@ -4,6 +4,7 @@ import {
   ApiError,
   LoginInput,
   PasswordResetInput,
+  presetIdOf,
   PasswordResetRequestInput,
   RegisterInput,
   UpdateMeInput,
@@ -16,6 +17,7 @@ import { sendMail } from '../../mail';
 import { createPasswordReset, resetPassword } from './password-reset';
 import type { ModuleDef } from '../types';
 import { acceptInvite, checkInvite, listProjectsForUser } from '../projects/service';
+import { removeUploadedAvatar } from '../avatars/service';
 import { apiTokenFor, assertAllowedOrigin, requireUser } from './guard';
 import { createAuthRateLimiter, rateLimitOptionsFor, releaseRateLimiter } from './rate-limit';
 import {
@@ -145,15 +147,28 @@ export const authModule: ModuleDef = {
     app.patch('/auth/me', async (req) => {
       const user = await requireUser(req);
       const input = parse(UpdateMeInput, req.body);
-      if (input.name === undefined && input.avatarColor === undefined) return user;
+      // 头像只能改成预置头像或恢复首字母；传回当前值（比如已上传的图片）视为不变
+      let avatarUrl: string | null | undefined;
+      if (input.avatarUrl !== undefined && input.avatarUrl !== user.avatarUrl) {
+        const next = input.avatarUrl || null;
+        if (next !== null && !presetIdOf(next)) {
+          throw new ApiError('validation_failed', '头像无效，请从头像库里选择或上传图片');
+        }
+        avatarUrl = next;
+      }
+      if (input.name === undefined && input.avatarColor === undefined && avatarUrl === undefined) {
+        return user;
+      }
       const [row] = await ctx.db.db
         .update(users)
         .set({
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.avatarColor !== undefined ? { avatarColor: input.avatarColor } : {}),
+          ...(avatarUrl !== undefined ? { avatarUrl } : {}),
         })
         .where(eq(users.id, user.id))
         .returning();
+      if (avatarUrl !== undefined) await removeUploadedAvatar(ctx, user.avatarUrl);
       return toUser(row!);
     });
   },

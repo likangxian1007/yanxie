@@ -130,6 +130,7 @@ export function PaperCard({
           <Avatar
             name={trServer(paper.createdBy.name)}
             kind={paper.createdBy.kind === 'agent' ? 'agent' : 'user'}
+            userId={paper.createdBy.kind === 'user' ? paper.createdBy.id : undefined}
             size={20}
           />
           <span className="truncate">{trServer(paper.createdBy.name)}</span>

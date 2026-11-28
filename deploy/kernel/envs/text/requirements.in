@@ -1,0 +1,11 @@
+# 文本分析与社会网络：中文分词 / 情感 / 主题模型 / 词向量 / 网络分析 / 词云
+-c ../base.lock
+-r ../base.in
+jieba
+snownlp
+gensim
+nltk
+networkx
+igraph
+wordcloud
+scikit-learn

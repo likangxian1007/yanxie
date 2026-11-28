@@ -42,11 +42,10 @@ import { locale, tr } from '@/lib/i18n';
  * 地址里带密钥，所以列表只显示打码版（`urlHint`）；原文只在保存时用一次。
  */
 const EVENT_LABEL: Record<string, string> = {
-  'inbox.created': tr('有人 @ 我 / 请我审阅 / 决策卡 / 认领冲突'),
+  'inbox.created': tr('有人 @ 我 / 决策卡 / 认领冲突'),
   'message.created': tr('有新消息'),
   'thread.updated': tr('线程有新进展'),
   'decision.updated': tr('决策卡状态变化'),
-  'review.updated': tr('审阅状态变化'),
   'claim.conflict': tr('认领冲突'),
   'report.updated': tr('汇报更新'),
 };
@@ -304,9 +303,7 @@ function NotifyHelp() {
         <section className="flex flex-col gap-1.5">
           <h3 className="font-medium text-fg">{tr('⑥ 你需要知道的边界')}</h3>
           <ul className="flex list-disc flex-col gap-1 pl-5">
-            <li>
-              {tr('默认只推「收件箱」类事件（@ 我、请我审阅、决策卡、认领冲突），其它事件要手动勾')}
-            </li>
+            <li>{tr('默认只推「收件箱」类事件（@ 我、决策卡、认领冲突），其它事件要手动勾')}</li>
             <li>
               <span className="text-fg">{tr('通知发到群里，群里所有人都能看到')}</span>
               {tr('；所以只发事件说明和链接，不带正文片段')}
@@ -354,7 +351,10 @@ function SubscriptionRow({
         </div>
         <p className="truncate font-mono text-caption text-fg-subtle">{sub.urlHint}</p>
         <p className="truncate text-caption text-fg-subtle">
-          {sub.eventTypes.map((e) => EVENT_LABEL[e] ?? e).join(tr('、'))}
+          {sub.eventTypes
+            .filter((event) => event in EVENT_LABEL)
+            .map((e) => EVENT_LABEL[e] ?? e)
+            .join(tr('、'))}
           {sub.lastSuccessAt
             ? tr(' · 上次成功：{value}', {
                 value: new Date(sub.lastSuccessAt).toLocaleString(locale()),
@@ -489,7 +489,7 @@ function CreateSubscriptionDialog({
 
         <fieldset className="flex flex-col gap-2">
           <legend className="text-small font-medium text-fg">{tr('哪些事通知我')}</legend>
-          {NOTIFY_EVENTS.map((e) => (
+          {NOTIFY_EVENTS.filter((event) => event in EVENT_LABEL).map((e) => (
             <label key={e} className="flex min-h-9 items-center gap-2 text-small">
               <input
                 type="checkbox"

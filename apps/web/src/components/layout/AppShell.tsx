@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { FolderX, X } from 'lucide-react';
@@ -12,10 +12,11 @@ import { withBase } from '@/lib/base-path';
 import { useMotionPreset } from '@/lib/motion';
 import { useIsMobile } from '@/lib/use-media-query';
 import { useProjectRealtime } from '@/lib/realtime';
-import { isUnauthorized, rememberProject, useMe } from '@/lib/session';
+import { isUnauthorized, lastProject, rememberProject, useMe } from '@/lib/session';
 import { useGlobalShortcuts } from '@/lib/shortcuts';
 import { DeferredPanel } from './right-panel-loader';
 import { ConnectionBanner } from './ConnectionBanner';
+import { NavigationProgress } from './NavigationProgress';
 import { useFocusTrap } from './focus-trap';
 import { isProfessionalWorkspace, useLayoutStore } from './layout-store';
 import { MobileTabBar } from './MobileTabBar';
@@ -23,6 +24,7 @@ import { projectPath } from './nav-items';
 import { PageTransition } from './PageTransition';
 import { PageTitleProvider } from './Page';
 import { RightPanel } from './RightPanel';
+import { PageViewerPanel } from '@/features/pages/components/PageViewerPanel';
 import { useRouteTitle } from './route-title';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
@@ -88,28 +90,45 @@ function MobileNavDrawer({ projectId }: { projectId: string }) {
   );
 }
 
+/** 还没有任何课题时，账号级页面用的简易外壳。 */
+const PersonalLibraryShell = lazy(() =>
+  import('@/features/library/pages/PersonalLibraryShell').then((m) => ({
+    default: m.PersonalLibraryShell,
+  })),
+);
+
 /**
- * 项目外壳：先确认登录与成员身份，再渲染侧栏 + 顶栏 + 内容区 + 右侧动态面板。
- * - < 768px：侧栏变为左侧抽屉（顶栏出现菜单按钮）
- * - ≥ 768px：侧栏 224px，可收起到 60px（存 localStorage['srh-sidebar']）
- * - < 1280px：右侧面板变成覆盖式 Sheet
+ * 课题页（/p/:projectId）和账号级页面（/library、/compute、/feedback、/billing、/hybrid、/admin）
+ * 共用的外壳路由。两边都渲染同一个 ProjectShell（同类型、同 key），跨这两类页面切换时
+ * 侧栏和顶栏保持挂载，只换内容区，不再整页重建闪一下。
+ * 账号级页面借用最近打开的课题做侧栏上下文；还没有课题时退回只有个人入口的简易外壳。
  */
-export function AppShell() {
-  const { projectId = '' } = useParams();
+export function ShellLayout() {
+  const { projectId } = useParams();
   const location = useLocation();
   const me = useMe();
 
   if (me.isPending) return <FullPageLoading />;
   if (me.error) {
     if (isUnauthorized(me.error)) {
-      const next = encodeURIComponent(location.pathname + location.search);
+      const next = encodeURIComponent(location.pathname + location.search + location.hash);
       return <Navigate to={`/login?next=${next}`} replace />;
     }
     return <FullPageError error={me.error} onRetry={() => void me.refetch()} />;
   }
-  const isMember = me.data.projects.some((p) => p.id === projectId);
-  if (!isMember) return <NoAccess />;
-  return <ProjectShell projectId={projectId} meId={me.data.user.id} />;
+  const meId = me.data.user.id;
+  if (projectId) {
+    if (!me.data.projects.some((p) => p.id === projectId)) return <NoAccess />;
+    return <ProjectShell key={meId} projectId={projectId} meId={meId} />;
+  }
+  const projects = me.data.projects.filter((p) => !p.archivedAt);
+  const context = projects.find((p) => p.id === lastProject()) ?? projects[0];
+  if (context) return <ProjectShell key={meId} projectId={context.id} meId={meId} />;
+  return (
+    <Suspense fallback={<FullPageLoading />}>
+      <PersonalLibraryShell />
+    </Suspense>
+  );
 }
 
 function NoAccess() {
@@ -130,6 +149,12 @@ function NoAccess() {
   );
 }
 
+/**
+ * 项目外壳：侧栏 + 顶栏 + 内容区 + 右侧动态面板（登录与成员身份由 ShellLayout 先确认）。
+ * - < 768px：侧栏变为左侧抽屉（顶栏出现菜单按钮）
+ * - ≥ 768px：侧栏 224px，可收起到 60px（存 localStorage['srh-sidebar']）
+ * - < 1280px：右侧面板变成覆盖式 Sheet
+ */
 export function ProjectShell({ projectId, meId }: { projectId: string; meId: string }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -201,6 +226,7 @@ export function ProjectShell({ projectId, meId }: { projectId: string; meId: str
             </svg>
           )}
           <ConnectionBanner />
+          <NavigationProgress />
           <div
             id="app-scroll"
             className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain"
@@ -217,7 +243,8 @@ export function ProjectShell({ projectId, meId }: { projectId: string; meId: str
           {!settings && <MobileTabBar projectId={projectId} />}
         </div>
 
-        <RightPanel />
+        {projectId && !settings && <PageViewerPanel projectId={projectId} />}
+        <RightPanel userId={meId} />
         <DeferredPanel
           active={paletteOpen}
           load={loadPalette}

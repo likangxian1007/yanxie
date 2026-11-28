@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import * as Y from 'yjs';
-import { NOTEBOOK_METRICS_MIME, type NbOutput } from '@srh/shared';
+import { NOTEBOOK_METRICS_MIME, NotebookEnvId, type NbOutput } from '@srh/shared';
 import { withLiveDocument } from '../../realtime/collab';
 import { executeCells, kernelManager } from '../../modules/notebooks';
 import { cellsOf, findCell, makeCell } from '../../modules/notebooks/nbformat';
+import { envDef } from '../../modules/notebooks/envs/catalog';
+import { envPackages, envsWithPackage } from '../../modules/notebooks/envs/service';
 import { createNotebook, listNotebooks, readPlainNotebook } from '../../modules/notebooks/service';
 import { proposeNotebookEditIfNeeded } from '../../modules/versioning/proposals';
 import { ALL_ROLES, defineTool, ToolError, WORKER_ROLES, type ToolDef } from './types';
@@ -15,6 +17,59 @@ import { ALL_ROLES, defineTool, ToolError, WORKER_ROLES, type ToolDef } from './
  */
 
 const MAX_TEXT = 4000;
+
+/**
+ * 给 agent 的计算环境说明：环境名、语言、用法提示和预装的主要包（带版本）。
+ * 参考 tsingyuai/scientify（MIT）：预装领域软件并把清单交给 agent，避免它在受限网络里反复 pip install。
+ */
+export function envBrief(env: NotebookEnvId) {
+  const def = envDef(env);
+  const key = envPackages(def)
+    .filter((p) => p.key)
+    .map((p) => `${p.name} ${p.version}`);
+  return {
+    id: def.id,
+    name: def.name,
+    language: def.language,
+    hint: def.agentHint,
+    key_packages: key,
+    note:
+      '这些包已预装、版本已固定，直接 import / library 即可；内核网络只放行 PyPI（pip install 装到课题目录），' +
+      '不能访问 GitHub、Hugging Face、CRAN 或其他网站。需要别的环境时，请成员在 Notebook 顶部切换计算环境。',
+  };
+}
+
+/** ModuleNotFoundError: No module named 'xxx' → 哪些环境预装了 xxx */
+export function missingModuleHint(outputs: NbOutput[], env: NotebookEnvId): string | null {
+  for (const o of outputs) {
+    if (o.output_type !== 'error' || o.ename !== 'ModuleNotFoundError') continue;
+    const m = /No module named '([\w.]+)'/.exec(o.evalue);
+    const mod = m?.[1]?.split('.')[0];
+    if (!mod) continue;
+    const alias: Record<string, string> = {
+      sklearn: 'scikit-learn',
+      Bio: 'biopython',
+      MDAnalysis: 'mdanalysis',
+      factor_analyzer: 'factor-analyzer',
+    };
+    const all = envsWithPackage(alias[mod] ?? mod);
+    if (all.includes(env)) {
+      return (
+        `${mod} 是当前计算环境（${envDef(env).name}）预装的包，却导入失败：` +
+        '多半是 pip install 覆盖或卸载了它。重启内核后再试；还不行就 pip uninstall 掉自己装的版本。'
+      );
+    }
+    const where = all.filter((e) => e !== env);
+    if (where.length) {
+      return (
+        `${mod} 没装在当前计算环境（${envDef(env).name}），但「${where.map((e) => envDef(e).name).join('」「')}」环境里预装了。` +
+        '可以请成员把这个 Notebook 切换到那个环境，或者 pip install（只能装 PyPI 上的包）。'
+      );
+    }
+    return `${mod} 不在任何预装环境里，可以试 pip install（只能装 PyPI 上的包，装在课题目录里）。`;
+  }
+  return null;
+}
 const MAX_CELL_SOURCE = 100_000;
 
 function clip(s: string, n = MAX_TEXT): string {
@@ -137,6 +192,7 @@ export const notebookTools: ToolDef[] = [
         notebooks: list.map((n) => ({
           id: n.id,
           title: n.title,
+          env: n.env,
           cells: n.cellCount,
           updated_at: n.updatedAt,
         })),
@@ -160,6 +216,7 @@ export const notebookTools: ToolDef[] = [
         notebook_id: meta.id,
         title: meta.title,
         kernel: kernelManager(tc.ctx).kernelStatus(meta.id),
+        env: envBrief(meta.env),
         cells: nb.cells.map((c, i) => ({
           index: i,
           id: c.id,
@@ -182,6 +239,19 @@ export const notebookTools: ToolDef[] = [
     roles: WORKER_ROLES,
     schema: z.object({
       ...Target,
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .max(120)
+        .optional()
+        .describe(
+          '新建时的列表标题（如「模拟传感器实验 v2」）；不给就叫「研究 Notebook」，多份会重名',
+        ),
+      env: NotebookEnvId.optional().describe(
+        '只在新建时有效：计算环境 general（通用数据科学）/ social（社科定量：信效度、SEM、面板）/ text（中文文本与社会网络）/ ' +
+          'bio（单细胞、差异表达）/ chem（RDKit、PySCF）/ ml（PyTorch CPU）/ r（R 语言：lme4、plm、lavaan）。不给就用课题默认环境',
+      ),
       ops: z.array(EditOp).min(1).max(50),
       reason: z
         .string()
@@ -197,11 +267,14 @@ export const notebookTools: ToolDef[] = [
       } catch (err) {
         if (args.notebook_id) throw err;
         const nb = await createNotebook(tc.ctx, tc.actor, tc.project.id, {
-          title: '研究 Notebook',
+          title: args.title ?? '研究 Notebook',
+          ...(args.env ? { env: args.env } : {}),
         });
         id = nb.id;
         created = true;
       }
+      // 回复里要给入口时原样贴这个链接，别手抄 id（手抄错一位就打不开）
+      const link = `[${args.title ?? 'Notebook'}](#${id})`;
       // 确认 notebook 属于本项目
       await readPlainNotebook(tc.ctx, tc.project.id, id);
       const edit = (doc: Y.Doc) => {
@@ -269,6 +342,7 @@ export const notebookTools: ToolDef[] = [
         return {
           ok: true,
           notebook_id: id,
+          link,
           created,
           results: proposed.results,
           proposal_id: proposed.proposalId,
@@ -277,14 +351,15 @@ export const notebookTools: ToolDef[] = [
       }
       const results = await withLiveDocument(tc.ctx, id, tc.actor, edit);
       await tc.setActivity('在改 Notebook');
-      return { ok: true, notebook_id: id, created, results };
+      return { ok: true, notebook_id: id, link, created, results };
     },
   }),
 
   defineTool({
     name: 'run_notebook_cells',
     description:
-      '在项目的 Python 内核里运行 notebook 单元格（不给 cell_ids 就从头运行全部代码单元格），等跑完返回每个单元格的输出摘要。' +
+      '在 notebook 的计算环境里运行单元格（不给 cell_ids 就从头运行全部代码单元格），等跑完返回每个单元格的输出摘要。' +
+      '每个 notebook 有自己的计算环境（Python 或 R，预装包不同），read_notebook 返回的 env 里有预装包清单。' +
       '内核在隔离容器里，变量在单元格之间保留；srh.log_metric("acc", 0.9) 在单元格输出中显示指标。出错后排在后面的单元格会被取消。',
     roles: WORKER_ROLES,
     enabled: (ctx) => kernelManager(ctx).available,
@@ -298,7 +373,7 @@ export const notebookTools: ToolDef[] = [
       await tc.setActivity('在运行 notebook');
       const runs = await executeCells(tc.ctx, tc.actor, tc.project.id, id, args.cell_ids ?? []);
       const done = await kernelManager(tc.ctx).waitIdle(id, args.timeout_seconds * 1000);
-      const { nb } = await readPlainNotebook(tc.ctx, tc.project.id, id);
+      const { meta, nb } = await readPlainNotebook(tc.ctx, tc.project.id, id);
       const wanted = args.cell_ids?.length
         ? new Set(args.cell_ids)
         : new Set(nb.cells.filter((c) => c.type === 'code').map((c) => c.id));
@@ -310,6 +385,7 @@ export const notebookTools: ToolDef[] = [
           execution_count: c.executionCount,
           outputs: summarizeOutputs(c.outputs, { notebookId: id, cell: index }),
           failed: c.outputs.some((o) => o.output_type === 'error'),
+          ...((h) => (h ? { hint: h } : {}))(missingModuleHint(c.outputs, meta.env)),
           ...(plotsWithoutImage(c.source, c.outputs)
             ? {
                 warning:
@@ -321,6 +397,7 @@ export const notebookTools: ToolDef[] = [
         }));
       return {
         notebook_id: id,
+        env: { id: meta.env, name: envDef(meta.env).name, language: envDef(meta.env).language },
         queued: runs.length,
         finished: done,
         ...(done

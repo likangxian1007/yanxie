@@ -10,13 +10,13 @@ export interface TimelineEmptyProps {
 export function TimelineEmpty({ onPick }: TimelineEmptyProps) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 py-16 text-center">
-      <h2 className="text-h2 text-fg">{tr('开始一项研究工作')}</h2>
+      <h2 className="text-h2 text-fg">{tr('从一份材料或一个问题开始')}</h2>
       <Button
         variant="secondary"
         leftIcon={<ArrowUp size={16} strokeWidth={1.75} aria-hidden />}
-        onClick={() => onPick(tr('帮我拆解：下周组会前完成消融实验'))}
+        onClick={() => onPick(tr('请帮我分析这份材料：'))}
       >
-        {tr('拆解研究任务')}
+        {tr('分析一份材料')}
       </Button>
     </div>
   );

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { cn } from '@/lib/cn';
-import { diffLines, diffStats, toSegments, type DiffLine } from '@/features/reviews/lib/diff';
+import { diffLines, diffStats, toSegments, type DiffLine } from '@/features/versioning/diff';
 import { tr } from '@/lib/i18n';
 
 interface AiDiffProps {

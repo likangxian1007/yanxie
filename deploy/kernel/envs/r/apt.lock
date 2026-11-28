@@ -1,0 +1,29 @@
+# R 统计环境的系统包（Debian 13 trixie 官方二进制，免编译）。
+# 内核联网只放行 PyPI，install.packages() 连不上 CRAN，所以社科常用的 R 包在这里一次装好。
+# CRAN 上有但 Debian 没打包的（fixest、modelsummary、performance、mediation）没有收进来。
+r-base-core=4.5.0-3
+r-cran-irkernel=1.3.2+git20240429.124f234-2
+r-cran-jsonlite=1.9.1+dfsg-1
+r-cran-lme4=1.1-37-1
+r-cran-lmertest=3.1-3-2
+r-cran-nlme=3.1.168-1
+r-cran-mgcv=1.9-3-1
+r-cran-mass=7.3-65-1
+r-cran-plm=2.6-5-1
+r-cran-sandwich=3.1-1-1
+r-cran-lmtest=0.9.40-1
+r-cran-car=3.1-3-1
+r-cran-emmeans=1.10.7+dfsg-1
+r-cran-afex=1.4-1-3
+r-cran-lavaan=0.6.19-1
+r-cran-semtools=0.5.7-1
+r-cran-psych=2.4.12-1
+r-cran-gparotation=2024.3-1-1
+r-cran-survival=3.8-3-1
+r-cran-ggplot2=3.5.1+dfsg-1
+r-cran-dplyr=1.1.4-4
+r-cran-tidyr=1.3.1-1
+r-cran-readr=2.1.5-1
+r-cran-readxl=1.4.5-1
+r-cran-haven=2.5.4-1
+r-cran-broom=1.0.7+dfsg-1

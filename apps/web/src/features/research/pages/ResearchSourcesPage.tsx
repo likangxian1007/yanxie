@@ -18,6 +18,7 @@ import {
 } from '@/components/ui';
 import { canWrite, useMyRole, useProjectId } from '@/lib/project';
 import { useListQueryState, useListStateScope } from '@/lib/list-state';
+import { useImeSafeInput } from '@/lib/use-ime-safe-input';
 import { researchApi, researchKey, useResearchEvents, useResearchSources } from '../data';
 import { ResourcePicker } from '../components/ResourcePicker';
 import { tr } from '@/lib/i18n';
@@ -44,6 +45,7 @@ export function ResearchSourcesPage() {
   useResearchEvents(pid);
   useListStateScope('research-sources');
   const [search, setSearch] = useListQueryState('q', '');
+  const searchInput = useImeSafeInput(search, setSearch);
   const [kind, setKind] = useListQueryState('kind', 'all');
   const [archive, setArchive] = useListQueryState('archive', 'active');
   const [sort, setSort] = useListQueryState('sort', 'newest');
@@ -101,8 +103,7 @@ export function ResearchSourcesPage() {
               aria-label={tr('搜索研究资料')}
               placeholder={tr('搜索标题或书目')}
               leading={<Search size={16} />}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              {...searchInput.inputProps}
             />
           }
           filters={
@@ -253,6 +254,7 @@ export function NewSourceDialog({
   const [kind, setKind] = useState<ResearchSourceKind>('bibliography');
   const [resource, setResource] = useState<ResearchResourceRef | null>(null);
   const [title, setTitle] = useState('');
+  const [automaticTitle, setAutomaticTitle] = useState('');
   const [citation, setCitation] = useState('');
   const [url, setUrl] = useState('');
   const [originalId, setOriginalId] = useState(originalSourceId ?? '');
@@ -345,6 +347,10 @@ export function NewSourceDialog({
               fixedKind={kind as ResearchResourceRef['kind']}
               value={resource}
               onChange={setResource}
+              onUploadTitle={(name) => {
+                setTitle((value) => (!value || value === automaticTitle ? name : value));
+                setAutomaticTitle(name);
+              }}
               label={tr('项目资源')}
             />
           </div>

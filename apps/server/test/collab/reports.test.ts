@@ -1,23 +1,13 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { DocumentMeta, Report, Todo } from '@srh/shared';
+import type { DocumentMeta, Report } from '@srh/shared';
 import type { LlmClient } from '../../src/agents/llm/client';
 import { collab } from '../../src/agents/tools/collab-port';
-import {
-  documents,
-  memoryFiles,
-  messages,
-  reviewComments,
-  reviewParticipants,
-  reviews,
-  threads,
-  todos,
-} from '../../src/db/schema';
+import { documents, memoryFiles, messages, threads } from '../../src/db/schema';
 import { setLlmClientForTest } from '../../src/modules/collab-common/llm';
 import {
   collectReportContext,
-  extractPlanItems,
   resolvePromptPath,
   waitForReportJobs,
 } from '../../src/modules/reports';
@@ -144,44 +134,6 @@ async function seed() {
     msg('msg_old', '十月初的旧消息', { createdAt: OUT }),
     msg('msg_deleted', '已删除的消息', { deletedAt: IN_LATER }),
   ]);
-  await db.insert(reviews).values({
-    id: 'rev_in',
-    projectId: P,
-    targetKind: 'document',
-    targetId: 'doc_in',
-    title: '方法章节审阅',
-    requestedBy: actor('张三'),
-    createdAt: IN,
-    updatedAt: IN,
-  });
-  await db
-    .insert(reviewParticipants)
-    .values({ reviewId: 'rev_in', userId: MEMBER, verdict: 'lgtm' });
-  await db.insert(reviewComments).values({
-    id: 'rvc_in',
-    reviewId: 'rev_in',
-    author: { kind: 'user', id: MEMBER, name: '李四' },
-    body: '公式 3 的符号需要统一',
-    createdAt: IN,
-  });
-  await db.insert(todos).values([
-    {
-      id: 'tdo_in',
-      projectId: P,
-      title: '整理消融实验表',
-      position: 'a0',
-      createdBy: actor('张三'),
-      createdAt: IN,
-    },
-    {
-      id: 'tdo_old',
-      projectId: P,
-      title: '很久以前的待办',
-      position: 'a1',
-      createdBy: actor('张三'),
-      createdAt: OUT,
-    },
-  ]);
   await db.insert(documents).values([
     {
       id: 'doc_in',
@@ -273,10 +225,6 @@ describe('collectReportContext', () => {
       '基线 top-1 达到 76.5%',
       '已完成数据预处理',
       '线程 agent（agent）',
-      '方法章节审阅',
-      '李四：LGTM',
-      '公式 3 的符号需要统一',
-      '整理消融实验表',
       '文献综述',
       '对比学习方法分三类',
       'CIFAR-100',
@@ -296,7 +244,6 @@ describe('collectReportContext', () => {
       'seed=1 跑完',
       '去年的实验',
       '旧日志不该出现',
-      '很久以前的待办',
       '已归档文档',
     ]) {
       expect(ctx.text, s).not.toContain(s);
@@ -306,8 +253,8 @@ describe('collectReportContext', () => {
       messages: 2,
       experiments: 0,
       researchRecords: 0,
-      reviews: 1,
-      todos: 1,
+      reviews: 0,
+      todos: 0,
       documents: 1,
     });
     expect(ctx.text.length).toBeLessThan(60_000);
@@ -329,7 +276,7 @@ describe('生成汇报', () => {
     expect(done.status).toBe('draft');
     expect(done.content).toBe(REPORT_MD);
     expect(done.error).toBeNull();
-    expect(done.stats).toMatchObject({ threads: 1, experiments: 0, reviews: 1 });
+    expect(done.stats).toMatchObject({ threads: 1, experiments: 0, reviews: 0 });
 
     expect(calls).toHaveLength(1);
     const call = calls[0]!;
@@ -343,7 +290,7 @@ describe('生成汇报', () => {
     expect(system).not.toContain('<!--');
     expect(user).not.toContain('学习率扫描 exp-07');
     expect(user).toContain('对比学习基线复现');
-    expect(user).toContain('方法章节审阅');
+    expect(user).not.toContain('审阅（');
     expect(user).not.toContain('去年的实验');
     expect(user).not.toContain('旁聊秘密内容');
 
@@ -567,7 +514,6 @@ describe('增删改查', () => {
       ['DELETE', `${BASE}/${r.id}`],
       ['POST', `${BASE}/${r.id}/regenerate`],
       ['POST', `${BASE}/${r.id}/document`],
-      ['POST', `${BASE}/${r.id}/todos`],
     ] as const) {
       const res = await t.app.inject({ method, url, headers: t.as(GUEST), payload: {} });
       expect(res.statusCode, `${method} ${url}`).toBe(403);
@@ -588,98 +534,6 @@ describe('增删改查', () => {
   });
 });
 
-describe('下期计划', () => {
-  it('extractPlanItems 抽出列表项，去掉标记、@某人 与来源注记', () => {
-    const md = [
-      '# 汇报',
-      '## 本期进展',
-      '- 不该被抽出',
-      '## 下期计划',
-      '',
-      '- @张三：完成 [exp-08 消融](#exp_x)（来源：[线程](#thr_in)）',
-      '- **李四** 整理 `related work` 综述',
-      '  - 子项：补 3 篇 *2025* 年的论文',
-      '1. @王五 @李四 复现 baseline',
-      '- [ ] 写实验表',
-      '- @张三：完成 [exp-08 消融](#exp_x)',
-      '```',
-      '- 代码块里的不算',
-      '```',
-      '### 小节内的子标题',
-      '- 子标题下的也算',
-      '## 附录',
-      '- 不该被抽出',
-    ].join('\n');
-    expect(extractPlanItems(md)).toEqual([
-      '完成 exp-08 消融',
-      '李四 整理 related work 综述',
-      '子项：补 3 篇 2025 年的论文',
-      '复现 baseline',
-      '写实验表',
-      '子标题下的也算',
-    ]);
-  });
-
-  it('去掉「负责人X」「由X负责」与「来源为…」注记（真实汇报的写法）', () => {
-    const md = [
-      '## 下周计划',
-      '- ProtoNet 基线换 ResNet-12：负责人小模，来源为实验记录结论。[实验记录](#exp_01M5W3X)',
-      '- 补 5-shot 结果（负责人：王导）',
-      '- 由李四负责，复核消融结果',
-    ].join('\n');
-    expect(extractPlanItems(md)).toEqual([
-      'ProtoNet 基线换 ResNet-12',
-      '补 5-shot 结果',
-      '复核消融结果',
-    ]);
-  });
-
-  it('认 下周计划 / Next steps / 带编号的标题；没有计划小节返回空', () => {
-    expect(extractPlanItems('## 下周计划\n- A\n- B')).toEqual(['A', 'B']);
-    expect(extractPlanItems('## Next Steps\n* run ablation\n## Risks\n- x')).toEqual([
-      'run ablation',
-    ]);
-    expect(extractPlanItems('## 五、下期计划\n- 甲')).toEqual(['甲']);
-    expect(extractPlanItems('## 本期进展\n- A')).toEqual([]);
-  });
-
-  it('GET plan-items 与 POST todos（source = report）', async () => {
-    const created = (await create()).json<Report>();
-    await waitForReportJobs();
-    const plan = await t.app.inject({
-      method: 'GET',
-      url: `${BASE}/${created.id}/plan-items`,
-      headers: t.as(GUEST),
-    });
-    expect(plan.json()).toEqual({ items: ['完成 exp-08 消融', '李四 整理综述'] });
-
-    const res = await t.app.inject({
-      method: 'POST',
-      url: `${BASE}/${created.id}/todos`,
-      headers: t.as(OWNER),
-      payload: {
-        items: [{ title: '完成 exp-08 消融', assigneeId: MEMBER }, { title: '李四 整理综述' }],
-      },
-    });
-    expect(res.statusCode).toBe(201);
-    const list = res.json<Todo[]>();
-    expect(list.map((x) => x.title)).toEqual(['完成 exp-08 消融', '李四 整理综述']);
-    expect(list[0]).toMatchObject({
-      assigneeId: MEMBER,
-      ownerUserId: null,
-      source: { kind: 'report', id: created.id },
-    });
-
-    const empty = await t.app.inject({
-      method: 'POST',
-      url: `${BASE}/${created.id}/todos`,
-      headers: t.as(OWNER),
-      payload: { items: [] },
-    });
-    expect(empty.statusCode).toBe(422);
-  });
-});
-
 describe('存为文档', () => {
   it('没有正文时 400', async () => {
     const r = (await create({ generate: false })).json<Report>();
@@ -694,7 +548,7 @@ describe('存为文档', () => {
   const documentsReady = existsSync(
     fileURLToPath(new URL('../../src/modules/documents/service.ts', import.meta.url)),
   );
-  it.skipIf(!documentsReady)('另存为协同文档；再存一次 409 并带 documentId', async () => {
+  it.skipIf(!documentsReady)('重复打开同一份协作稿', async () => {
     const created = (await create()).json<Report>();
     await waitForReportJobs();
     const res = await t.app.inject({
@@ -712,13 +566,48 @@ describe('存为文档', () => {
       url: `${BASE}/${created.id}/document`,
       headers: t.as(OWNER),
     });
-    expect(again.statusCode).toBe(409);
-    expect(again.json()).toMatchObject({ error: { details: { documentId: body.document.id } } });
+    expect(again.statusCode).toBe(201);
+    expect(again.json()).toMatchObject({
+      report: { documentId: body.document.id },
+      document: { id: body.document.id },
+    });
   });
 });
 
 describe('提示词', () => {
   it('能找到 prompts/report.md', () => {
     expect(resolvePromptPath()).toMatch(/prompts[\\/]report\.md$/u);
+  });
+});
+
+describe('组会从所选材料取材', () => {
+  it('只汇入指定讨论和文档，自动建立共编稿并保留版本出处', async () => {
+    const res = await create({
+      generate: false,
+      materials: [
+        { kind: 'message', id: 'msg_in' },
+        { kind: 'document', id: 'doc_in' },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    const report = res.json<Report>();
+    expect(report.documentId).toBeTruthy();
+    expect(report.content).toContain('基线 top-1');
+    expect(report.stats?.materials?.[1]?.href).toMatch(/\/docs\/doc_in\?version=/u);
+    expect(report.content).not.toContain('个人工作区私话');
+    const again = await t.app.inject({
+      method: 'POST',
+      url: `${BASE}/${report.id}/document`,
+      headers: t.as(OWNER),
+      payload: {},
+    });
+    expect(again.json().document.id).toBe(report.documentId);
+  });
+  it('已知消息 id 也无法把个人会话选入组会', async () => {
+    const res = await create({
+      generate: false,
+      materials: [{ kind: 'message', id: 'msg_personal' }],
+    });
+    expect(res.statusCode).toBe(404);
   });
 });

@@ -204,8 +204,9 @@ export function HeroFrame() {
                   >
                     {d.frame.coordReply}
                   </div>
-                  {/* 小屏：线程直接内嵌在消息中 */}
-                  <div className="mt-2 grid gap-2 md:hidden">
+                  {/* 小屏：线程直接内嵌在消息中。minmax(0,1fr)：英文线程名较长，
+                      不限住的话卡片按全名撑宽、右侧进度数字被窗口裁掉；限住后标题按 truncate 省略 */}
+                  <div className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-2 md:hidden">
                     {THREADS.slice(0, 2).map((t, i) => (
                       <ThreadCard key={i} t={t} index={i} live={live} compact />
                     ))}

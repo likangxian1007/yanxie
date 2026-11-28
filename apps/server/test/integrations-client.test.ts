@@ -5,7 +5,7 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/pro
 import WebSocket from 'ws';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import type { ApiTokenCreated, DocumentMeta, Message, Project, Todo } from '@srh/shared';
+import type { ApiTokenCreated, DocumentMeta, Message, Project } from '@srh/shared';
 import { makeApp, setupProject, type Session, type TestApp } from './helpers';
 
 let t: TestApp;
@@ -34,7 +34,7 @@ async function mint() {
   return res.json<ApiTokenCreated>();
 }
 
-it('官方 MCP HTTP 客户端完成读取个人上下文、回写结果、创建任务，再由 REST 完成任务', async () => {
+it('官方 MCP HTTP 客户端完成读取个人上下文、回写结果', async () => {
   const token = await mint();
   const created = await owner.req('POST', `/projects/${project.id}/docs`, {
     title: '个人输入',
@@ -64,7 +64,9 @@ it('官方 MCP HTTP 客户端完成读取个人上下文、回写结果、创建
     return JSON.parse(content[0]!.text) as T;
   };
   try {
-    expect((await client.listTools()).tools.map((x) => x.name)).toContain('read_document');
+    const names = (await client.listTools()).tools.map((x) => x.name);
+    expect(names).toContain('read_document');
+    expect(names).not.toContain('create_todo');
     expect((await call<Project[]>('list_projects', {})).map((x) => x.id)).toEqual([project.id]);
     const context = await call<{ documents: { id: string }[] }>('get_project', {
       projectId: project.id,
@@ -82,14 +84,6 @@ it('官方 MCP HTTP 客户端完成读取个人上下文、回写结果、创建
     });
     expect(message.agentVisible).toBe(false);
     expect(message.meta).toMatchObject({ viaToken: { id: token.apiToken.id } });
-    const todo = await call<Todo>('create_todo', { projectId: project.id, title: '复核分析结果' });
-    const done = await fetch(`${base}/api/v1/projects/${project.id}/todos/${todo.id}`, {
-      method: 'PATCH',
-      headers: { authorization: `Bearer ${token.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ done: true }),
-    });
-    expect(done.status).toBe(200);
-    expect(((await done.json()) as Todo).done).toBe(true);
     await owner.req('DELETE', `/auth/me/tokens/${token.apiToken.id}`);
     await expect(client.listTools()).rejects.toThrow();
   } finally {

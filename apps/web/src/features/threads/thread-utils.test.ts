@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentStep, Message, OutputRef, Review, Thread } from '@srh/shared';
+import type { AgentStep, Message, OutputRef, Thread } from '@srh/shared';
 import {
   changeTarget,
   collectChanges,
@@ -9,7 +9,6 @@ import {
   formatTokens,
   groupStepsByTurn,
   isChangeStep,
-  reviewsForThread,
   sortThreads,
   threadsInBucket,
 } from './thread-utils';
@@ -188,37 +187,6 @@ describe('collectOutputs', () => {
       ['o2', 'm2'],
       ['o3', 'm2'],
     ]);
-  });
-});
-
-describe('reviewsForThread', () => {
-  const r = (id: string, targetId: string, createdAt: string): Review => ({
-    id,
-    projectId: 'prj_1',
-    targetKind: 'thread',
-    targetId,
-    title: id,
-    summary: '',
-    requestedBy: { kind: 'user', id: 'u1', name: 'kk' },
-    status: 'open',
-    reviewers: [],
-    threadId: null,
-    snapshot: null,
-    commentCount: 0,
-    createdAt,
-    updatedAt: createdAt,
-    closedAt: null,
-  });
-
-  it('兼容数组和 Page，只留指向本线程的，新→旧', () => {
-    const list = [
-      r('a', 'thr_1', '2026-10-01T00:00:00Z'),
-      r('b', 'thr_2', '2026-10-02T00:00:00Z'),
-      r('c', 'thr_1', '2026-10-03T00:00:00Z'),
-    ];
-    expect(reviewsForThread(list, 'thr_1').map((x) => x.id)).toEqual(['c', 'a']);
-    expect(reviewsForThread({ items: list, nextCursor: null }, 'thr_1')).toHaveLength(2);
-    expect(reviewsForThread(undefined, 'thr_1')).toEqual([]);
   });
 });
 

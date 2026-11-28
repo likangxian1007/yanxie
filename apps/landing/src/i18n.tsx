@@ -25,10 +25,11 @@ const zh = {
   },
   brand: '研协',
   openApp: '打开研协',
+  docs: '使用说明',
   nav: {
     aria: '主导航',
     homeAria: '研协 首页',
-    links: ['工作方式', '功能', '混合 AI', '外部 Agent', '手机端'],
+    links: ['工作方式', '功能', '混合 AI', '外部 Agent', '手机端', '定价'],
     themeAria: '切换亮暗主题',
     toLight: '切换到亮色',
     toDark: '切换到暗色',
@@ -98,6 +99,7 @@ const zh = {
       '文献库页码出处',
       'PDF 保版式翻译',
       'Notebook',
+      '子 agent 并行',
     ],
     rowB: [
       '斜杠指令',
@@ -112,6 +114,79 @@ const zh = {
       '外部 Agent 接入',
       '手机端 LGTM',
       '自托管',
+      '期刊与会议',
+    ],
+  },
+  compare: {
+    eyebrow: '传统科研 vs 研协',
+    titleA: '以前一个人扛，',
+    titleB: '现在整组一起推进',
+    desc: '研协不是把几个现成工具拼在一起。它的核心是协调者：每个课题一个，负责拆解需求、派发给多个线程并行推进，再把结果汇总回来。导师和同学面对的是同一个协调者、同一份上下文，可以同时参与决策。',
+    before: {
+      tag: '传统科研',
+      title: '一个人，一步一步串行',
+      aria: '传统科研示意：一个人依次切换 Zotero、Word、AI 对话、Excel、邮件和微信，工具之间靠复制粘贴，导师要等到组会才看到结果。',
+      you: '你',
+      tools: ['Zotero', 'Word', 'AI 对话', 'Excel', '邮件', '微信'],
+      copy: '复制粘贴',
+      version: 'final_v3_改.docx',
+      wait: '等组会',
+      advisor: '导师',
+      late: '组会上才看到',
+      statusIdle: '一次只做一件事',
+      status: '串行 · 第 {n} / 6 步',
+      statusLate: '一周后才收到反馈',
+      caption: '工具之间没有共享上下文，几个 AI 对话窗口互不相通，只能来回复制粘贴。',
+    },
+    after: {
+      tag: '研协',
+      title: '一个协调者，多个线程并行',
+      aria: '研协示意：协调者把课题拆成文献调研、实验与消融、数据与图表、报告初稿四个线程同时推进，再汇总回来；导师、同学 A、同学 B 连接同一个协调者，导师审阅后 LGTM。',
+      coordinator: '协调者',
+      shared: '同一份方案与记忆',
+      people: ['导师', '同学 A', '同学 B'],
+      threads: ['文献调研', '实验与消融', '数据与图表', '报告初稿'],
+      phases: [
+        '协调者读取课题背景',
+        '拆解需求，派发 4 个线程',
+        '4 个线程同时推进',
+        '4 个线程同时推进',
+        '4 个线程同时推进',
+        '结果汇总回协调者',
+        '导师审阅 · LGTM',
+        '已汇总 · 已通过审阅',
+      ],
+      caption:
+        '导师和同学实时看到协调者的思路与每个线程的进度；个人会话里的想法，也能转发给协调者。',
+      chips: ['协调者编排', '线程并行', '多人共控', '审阅 LGTM', '导师实时可见'],
+    },
+    head: ['', '传统科研', '研协'],
+    rows: [
+      {
+        k: '分工',
+        before: '一个人从头写到尾，一次只能做一件事',
+        after: '协调者拆解课题，派给多个线程并行推进，再汇总结果',
+      },
+      {
+        k: '上下文',
+        before: '在 AI 对话、Word、Zotero、微信之间来回复制粘贴',
+        after: '协调者、线程和全组共享同一份方案、依据与团队记忆',
+      },
+      {
+        k: '导师',
+        before: '组会上才看到结果，反馈来得太晚',
+        after: '随时看到协调者的思路和每个线程做到哪一步',
+      },
+      {
+        k: '决策',
+        before: '拍板散落在聊天记录里，过几天就找不到',
+        after: '决策卡与审阅留痕，多人一起看改动，满意了一键 LGTM',
+      },
+      {
+        k: '版本',
+        before: 'final_v3_改.docx 散落在各人电脑和邮件里',
+        after: '文档多人实时协同，Agent 的改动先进审阅，有迹可循',
+      },
     ],
   },
   story: {
@@ -274,7 +349,7 @@ const zh = {
     },
     profile: {
       title: '科研 profile · 联网与学术检索',
-      desc: '文献调研与综述、实验设计与消融、投稿前模拟审稿；检索 OpenAlex、Semantic Scholar、Crossref、arXiv，还能读图、跑定时任务。',
+      desc: '文献调研与综述、实验设计与消融、投稿前模拟审稿；检索 OpenAlex、Crossref、arXiv、Europe PMC，还能读图、跑定时任务。',
       profiles: ['文献调研与综述', '实验设计与消融', '投稿前模拟审稿'],
       scheduled: '定时任务',
       models: '多家模型 · 推理强度',
@@ -291,6 +366,122 @@ const zh = {
       items: ['v12 · 写作 Agent 改动提案', 'v11 · 周同学', 'v10 · 林老师', 'v9 · 导入 docx'],
       restore: '回滚',
     },
+  },
+  caps: {
+    eyebrow: '围绕协调者的配套能力',
+    titleA: '主线不变，',
+    titleB: '手边的工具更全了',
+    desc: '协调者编排多个线程、全组一起把关拍板，这条主线不变。围绕它，研协最近补齐了下面这些：查文献更有据，执行更并行，上手更快。',
+    docs: '说明',
+    collab: {
+      tag: '协作台',
+      title: '多人一起盯进度、一起拍板',
+      desc: '线程跑起来以后，组里每个人都看得到目标、上下文和谁在等谁；想插话、定规矩、拍板，都在原地完成。',
+      items: [
+        {
+          title: 'Goal 常驻可见',
+          desc: '目标挂在输入框上方，可暂停、恢复；课题统一设默认模型，也能对单个线程禁言协调者。',
+        },
+        {
+          title: '等你拍板 · 审阅 · 回复',
+          desc: '线程按状态分组，顶部写明几个在等你拍板、几个等你审阅；久无进展会提醒。',
+        },
+        {
+          title: '常驻规则',
+          desc: '成员定下的禁令每轮都写进上下文，压缩也不丢；违规的工具调用直接拦下。',
+        },
+        {
+          title: '插话、排队与 /btw',
+          desc: 'agent 忙时，消息可以插进这一轮，也可以排到下一轮；/btw 旁支提问不打断它。',
+        },
+        {
+          title: '项目待办',
+          desc: '跨线程的待办台账，人和 agent 都能记；完成要写依据，压缩上下文也不丢。',
+        },
+        {
+          title: '分支出新线程',
+          desc: '带着原线程的摘要、模型和强度另开一条，原线程不动；/export 导出整段对话。',
+        },
+        {
+          title: '上下文占用环',
+          desc: '输入框旁一眼看到上下文用了多少、离自动压缩还有多远，需要时立即压缩。',
+        },
+        {
+          title: '课题用量',
+          desc: '按线程、模型、成员统计 tokens、缓存命中和积分；成员明细只有负责人和导师能看。',
+        },
+      ],
+    },
+    groups: [
+      {
+        name: '研究',
+        line: '有出处，能沉淀',
+        items: [
+          {
+            title: '学术检索与引用',
+            meta: 'OpenAlex · Crossref · arXiv · Europe PMC',
+            desc: '直连四个可商用学术源，检索漏斗卡列出检索到、去重后、纳入和文献库已有的篇数；agent 回复里的引用按 [n] 编号，点开看来源摘要并跳到原处。',
+          },
+          {
+            title: '期刊与会议',
+            meta: '课题内嵌页',
+            desc: '研协内置的模拟刊会（四本期刊、一个会议、一个论坛），直接在课题里打开：挑刊会、按刊规投稿、读审稿意见、修回到发表。这是模拟，不算正式发表。',
+          },
+          {
+            title: '成果卡',
+            meta: '文件按 SHA-256 固定',
+            desc: '把课题里真实跑出来的结果发成成果卡：原始指令、主图、图注、运行信息和附件放在一起，文件按发布时的内容固定；「已核对」由成员手动勾选。',
+          },
+        ],
+      },
+      {
+        name: '执行',
+        line: '分头做，并行跑',
+        items: [
+          {
+            title: '子 agent',
+            meta: '每个会话最多 4 个并行',
+            desc: '协调者、线程和个人会话里的 agent，能把互不相干的小任务派给后台子 agent 并行做，只收回结论；卡片和关系图里看进度，可以单独停下。',
+          },
+          {
+            title: '220 个科研 Skill',
+            meta: '10 类 · 每个有专属图标',
+            desc: '从选题到答辩的做事流程，每个带能套进你课题的使用案例。侧栏「技能库」浏览，用 / 点名；常用的存为组内方法，版本和使用次数都看得到。',
+          },
+          {
+            title: '预装计算环境',
+            meta: '7 个 · 版本锁定 · 构建后自检',
+            desc: 'Notebook 按学科选环境：通用数据科学、社科定量、文本与社会网络、生命医学、化学与材料、机器学习、R 统计，常用软件包已经装好。',
+          },
+          {
+            title: '树状动态',
+            meta: '按对象归并 · 重复折叠为 ×N',
+            desc: '右栏「动态」按线程、文档、成员归成树：开线程、认领等关键节点在前，重复的跟进折叠起来，按天分组，更早的历史分页加载。',
+          },
+        ],
+      },
+      {
+        name: '上手',
+        line: '少走弯路',
+        items: [
+          {
+            title: '新手指导',
+            meta: '四步 · 随时重开',
+            desc: '第一次打开「期刊与会议」，四步讲清模拟投稿是什么、怎么挑刊会、怎么按刊规投稿、怎么读意见修回；标题旁「使用指南」随时再看。',
+          },
+          {
+            title: '使用说明站',
+            meta: 'co.thinkloft.io/docs',
+            desc: '功能帮助、配动画示意图的工程细节、常见问题和实时更新日志，中英双语，Ctrl K 全文搜索。',
+          },
+          {
+            title: '问答、对比与教程',
+            meta: '4 篇对比 · 8 篇教程',
+            desc: '研协和 ChatGPT / DeepSeek、Codex / Claude Code、NotebookLM / Elicit、飞书 / Notion 逐项对比；八篇实操教程，从文献综述到组会汇报一步步跟着做。',
+          },
+        ],
+      },
+    ],
   },
   agents: {
     eyebrow: '外部 Agent',
@@ -386,6 +577,12 @@ const zh = {
       alt: '研协翻译 PDF：Attention Is All You Need 的双语对照，由本地模型完成',
       caption: '基于 PDFMathTranslate-next（pdf2zh-next），同一份 PDF 不重复翻译。',
     },
+    transcribe: {
+      title: '组会录音 · 本机 NPU 转写',
+      tag: '仅本机',
+      desc: '在英特尔酷睿 Ultra 电脑上，组会录音由浏览器直接交给本机网关，用 NPU 上的 Whisper 转成文字，录音不经过研协服务器；本机服务没开时不会改走云端。转写稿还能用本机模型整理成纪要，追加进组会汇报。',
+      meta: 'whisper-large-v3-turbo · OpenVINO · Intel NPU · 实测 66.6 秒录音 2.9 秒转完',
+    },
     note: '线上体验 co.thinkloft.io 为纯云端；本地联动需在装有本地模型的英特尔酷睿 Ultra 电脑上部署，其他电脑会自动全部走云端。',
   },
   mobile: {
@@ -455,6 +652,105 @@ const zh = {
     realTitle: '真实界面',
     realDesc: '以下都是研协的实际截图，不是概念稿。',
   },
+  results: {
+    eyebrow: '真实成果',
+    titleA: '一句指令，',
+    titleB: '跑出来的真实结果',
+    desc: '下面是课题组在研协里发布的成果卡：原始指令、主图、图注和运行信息都来自课题本身，文件按发布时的内容固定并记下校验值。',
+    figure: '图 {n}｜',
+    open: '查看成果',
+    checked: '成员已核对',
+    from: '课题 · {name}',
+    alt: '{title} 的主图',
+  },
+  pricing: {
+    eyebrow: '定价',
+    titleA: '免费起步，',
+    titleB: '再按需选择',
+    desc: '在线注册即送积分，不用付费就能试；想完全自己掌控，就自部署开源版；积分不够时按量充值，没有订阅。',
+    free: {
+      name: '免费',
+      tag: '在线版',
+      amount: '14000',
+      unit: '积分',
+      note: '新用户注册即送，约 ¥100（1 积分 = US$0.001），不用付费就能试。',
+      points: [
+        '默认模型：DeepSeek 直连',
+        '另有 6 个 OpenRouter 模型可选',
+        '按调用计费，从积分扣除',
+      ],
+      modelsLabel: 'OpenRouter 模型',
+      cta: '免费注册',
+    },
+    selfhost: {
+      name: '自部署',
+      tag: '开源',
+      amount: '免费',
+      note: '开源，Apache-2.0 协议，部署在你自己的服务器上。',
+      points: [
+        '自带模型 API Key，不扣积分',
+        '课题自己配置的模型服务商，同样不扣',
+        '数据留在你自己的服务器',
+      ],
+      cta: '在 GitHub 查看',
+    },
+    credits: {
+      name: '积分充值',
+      tag: '无订阅',
+      amount: '按量付费',
+      note: '用多少充多少，没有订阅。',
+      packsLabel: '充值档位',
+      packs: [
+        ['$5', '5000'],
+        ['$10', '10500'],
+        ['$30', '33000'],
+      ],
+      unitShort: '积分',
+      points: [
+        '每个课题有团队钱包，成员都能充值',
+        '负责人、导师可给每位成员设月度上限',
+        '调用先扣团队钱包，再扣个人积分',
+      ],
+      cta: '打开研协',
+    },
+  },
+  faq: {
+    eyebrow: '常见问题',
+    titleA: '先回答',
+    titleB: '你最想问的',
+    desc: '研协和你已经在用的 AI 工具有什么不同，适合谁，数据放在哪，怎么收费。',
+    more: '完整问答与逐项对比',
+    items: [
+      {
+        q: '和 ChatGPT、DeepSeek 网页版有什么区别？',
+        a: '它们是一个人和一个助手对话；研协是一个课题组共用的工作台。你提一句需求，协调者拆成几个线程，多个 agent 并行做；产出直接写进全组共用的文档、表格、LaTeX 和文献库，不用再复制粘贴。agent 改正文先交改动提案，组员逐条接受后才合入，每次改动都能回滚。',
+      },
+      {
+        q: '和 Codex、Claude Code 有什么区别？',
+        a: '编程 agent 擅长改代码仓库，一个开发者用一个会话。研协面向科研全流程：检索论文、带页码出处地读、在 Notebook 里跑分析、写论文和组会汇报，全组在同一个课题里看进展。两者可以一起用：用 API 令牌或 MCP，把你自己的 Claude Code、Codex 接进课题。',
+      },
+      {
+        q: '和 NotebookLM、Elicit 这类文献工具有什么区别？',
+        a: '文献工具停在「读懂论文」。研协的文献库全组共用，问答引用精确到页码和段落，整篇 PDF 可以保版式翻译；读完一键插入引用到组里的 LaTeX 论文，再让 agent 接着做对比、设计实验、写综述。',
+      },
+      {
+        q: '和飞书、Notion AI 有什么区别？',
+        a: '它们是通用的团队文档套件，AI 是编辑器里的写作助手。研协为科研而做：agent 像组员一样分工推进课题，有 LaTeX 编译、带出处的文献库、Notebook 和组会汇报。已经用飞书的组可以继续用，研协能把课题动态推送到飞书、企业微信、钉钉群。',
+      },
+      {
+        q: '适合哪些学科？',
+        a: '需要读文献、做分析、写论文的方向都能用。技能库有 220 个科研 Skill、分 10 类，其中 7 个按研究方法分的总流程覆盖计算、实验、调查、质性、文献史料和理论推导；Notebook 有 7 个按学科预装的计算环境。几条边界先说清：额外的包只能从 PyPI 装、没有 GPU；线上 agent 看图只做文字识别。',
+      },
+      {
+        q: '数据存在哪？能部署在自己的服务器上吗？',
+        a: '在线版的数据存在研协的服务器上。想完全自己掌控，就用 Docker Compose 把开源版（Apache-2.0）部署到课题组或学校的服务器，数据库在你们手里，接任何 OpenAI 兼容的模型。个人会话只有自己能看，团队讨论不进任何 agent 的上下文。',
+      },
+      {
+        q: '怎么收费？',
+        a: '按用量扣积分，没有订阅。注册送 14000 积分（约 ¥100），充值 $5 / $10 / $30 三档。每个课题有团队钱包，负责人和导师可以给成员设月上限，先扣团队积分再扣个人积分。Notebook 里运行代码不扣积分；自部署不经过研协计费。',
+      },
+    ],
+  },
   cta: {
     aria: '开始使用',
     secondary: '先看看它怎么工作',
@@ -466,7 +762,17 @@ const zh = {
   footer: {
     topAria: '回到顶部',
     navAria: '页脚导航',
-    links: ['工作方式', '功能', '混合 AI', '外部 Agent', '手机端', '自托管'],
+    links: [
+      '工作方式',
+      '功能',
+      '更多能力',
+      '混合 AI',
+      '外部 Agent',
+      '手机端',
+      '自托管',
+      '定价',
+      '常见问题',
+    ],
     copyright: '© {y} 研协 · thinkloft',
   },
 };
@@ -482,10 +788,11 @@ const en: Dict = {
   },
   brand: 'Thinkloft',
   openApp: 'Open Thinkloft',
+  docs: 'Docs',
   nav: {
     aria: 'Main navigation',
     homeAria: 'Thinkloft home',
-    links: ['How it works', 'Features', 'Hybrid AI', 'Agents', 'Mobile'],
+    links: ['How it works', 'Features', 'Hybrid AI', 'Agents', 'Mobile', 'Pricing'],
     themeAria: 'Toggle light and dark theme',
     toLight: 'Switch to light',
     toDark: 'Switch to dark',
@@ -556,6 +863,7 @@ const en: Dict = {
       'Page-level Library citations',
       'Layout-preserving PDF translation',
       'Notebook',
+      'Parallel subagents',
     ],
     rowB: [
       'Slash commands',
@@ -570,6 +878,87 @@ const en: Dict = {
       'External agents',
       'LGTM on mobile',
       'Self-hosted',
+      'Journals & conferences',
+    ],
+  },
+  compare: {
+    eyebrow: 'Before vs. Thinkloft',
+    titleA: 'One person used to carry it. ',
+    titleB: 'Now the whole lab moves it.',
+    desc: 'Thinkloft isn’t a bundle of existing tools stitched together. At its core is the Coordinator — one per project — that splits the request, dispatches it to parallel Threads, and gathers the results back. Advisors and students work with the same Coordinator and the same context, and make decisions together.',
+    before: {
+      tag: 'The old way',
+      title: 'One person, one step at a time',
+      aria: 'The old way: one person switches between Zotero, Word, AI chat, Excel, email and WeChat in turn, copy-pasting between tools, and the advisor only sees results at the group meeting.',
+      you: 'You',
+      tools: ['Zotero', 'Word', 'AI chat', 'Excel', 'Email', 'WeChat'],
+      copy: 'copy-paste',
+      version: 'final_v3_edit.docx',
+      wait: 'wait for meeting',
+      advisor: 'Advisor',
+      late: 'sees it at meeting',
+      statusIdle: 'One thing at a time',
+      status: 'Serial · step {n} / 6',
+      statusLate: 'Feedback a week later',
+      caption:
+        'No shared context between tools. AI chat windows can’t see each other, so everything is copy-pasted back and forth.',
+    },
+    after: {
+      tag: 'Thinkloft',
+      title: 'One Coordinator, parallel Threads',
+      aria: 'Thinkloft: the Coordinator splits the project into four Threads — literature, ablation, figures and report draft — that run at the same time and merge back; the advisor and two students connect to the same Coordinator, and the advisor reviews and gives an LGTM.',
+      coordinator: 'Coordinator',
+      shared: 'shared plan & memory',
+      people: ['Advisor', 'Student A', 'Student B'],
+      threads: ['Literature', 'Ablation', 'Figures', 'Report draft'],
+      phases: [
+        'Coordinator reads the project',
+        'Splits the request into 4 Threads',
+        '4 Threads running at once',
+        '4 Threads running at once',
+        '4 Threads running at once',
+        'Results merge back',
+        'Advisor reviews · LGTM',
+        'Merged · review passed',
+      ],
+      caption:
+        'Advisors and students see the Coordinator’s reasoning and every Thread’s progress live; ideas from a personal session can be forwarded to the Coordinator.',
+      chips: [
+        'Coordinator orchestration',
+        'Parallel Threads',
+        'Shared control',
+        'Review & LGTM',
+        'Live advisor view',
+      ],
+    },
+    head: ['', 'The old way', 'Thinkloft'],
+    rows: [
+      {
+        k: 'Work',
+        before: 'One person writes it all, one thing at a time',
+        after: 'The Coordinator splits the project into parallel Threads, then merges the results',
+      },
+      {
+        k: 'Context',
+        before: 'Copy-pasting between AI chat, Word, Zotero and WeChat',
+        after: 'Coordinator, Threads and the whole lab share one plan, evidence and team memory',
+      },
+      {
+        k: 'Advisor',
+        before: 'Sees results at the group meeting — feedback comes too late',
+        after: 'Sees the Coordinator’s reasoning and every Thread’s progress anytime',
+      },
+      {
+        k: 'Decisions',
+        before: 'Buried in chat logs, gone in a few days',
+        after:
+          'Decision cards and Reviews leave a trail; review changes together, LGTM in one click',
+      },
+      {
+        k: 'Versions',
+        before: 'final_v3_edit.docx scattered across laptops and inboxes',
+        after: 'Docs edited live together; agent changes go through Review first',
+      },
     ],
   },
   story: {
@@ -739,7 +1128,7 @@ const en: Dict = {
     },
     profile: {
       title: 'Research profiles · Web & scholarly search',
-      desc: 'Literature reviews, experiment design and ablation, pre-submission mock review. Search OpenAlex, Semantic Scholar, Crossref, and arXiv — plus image understanding and scheduled tasks.',
+      desc: 'Literature reviews, experiment design and ablation, pre-submission mock review. Search OpenAlex, Crossref, arXiv, and Europe PMC — plus image understanding and scheduled tasks.',
       profiles: ['Literature review', 'Experiments & ablation', 'Mock peer review'],
       scheduled: 'Scheduled tasks',
       models: 'Multi-model · effort',
@@ -761,6 +1150,122 @@ const en: Dict = {
       ],
       restore: 'Restore',
     },
+  },
+  caps: {
+    eyebrow: 'Built around the Coordinator',
+    titleA: 'Same core loop, ',
+    titleB: 'more tools at hand',
+    desc: 'The Coordinator orchestrates parallel Threads while the whole lab steers and makes the calls — that stays the core. Around it, Thinkloft recently added these: better-sourced research, more parallel execution, and a faster start.',
+    docs: 'Docs',
+    collab: {
+      tag: 'Hub',
+      title: 'Steer together, decide together',
+      desc: 'Once Threads are running, everyone in the lab sees the goal, the context, and who is waiting on whom — and can chime in, set ground rules, or make the call right where the work is.',
+      items: [
+        {
+          title: 'Goals stay visible',
+          desc: 'Pinned above the input, pausable and resumable. Set project-wide default models, or mute the Coordinator on a single Thread.',
+        },
+        {
+          title: 'Waiting on you, by kind',
+          desc: 'Threads grouped by status, with counts of calls, Reviews and replies waiting on you — plus a nudge when one stalls.',
+        },
+        {
+          title: 'Standing rules',
+          desc: 'Rules members set go into every turn and survive compaction; tool calls that break them are blocked.',
+        },
+        {
+          title: 'Steer, queue, /btw',
+          desc: 'While an agent works, slip a message into the current turn or queue it for the next; /btw asks a side question without interrupting.',
+        },
+        {
+          title: 'Project to-dos',
+          desc: 'A cross-Thread ledger that people and agents both add to; closing one needs evidence, and it survives compaction.',
+        },
+        {
+          title: 'Fork a Thread',
+          desc: 'Branch off with the summary, model and effort carried over, leaving the original untouched; /export saves the chat.',
+        },
+        {
+          title: 'Context meter',
+          desc: 'See how full the context is and how far it is from auto-compaction, right by the input — compact now when needed.',
+        },
+        {
+          title: 'Project usage',
+          desc: 'Tokens, cache hits and credits by Thread, model and member; per-member detail is visible to Owners and Advisors only.',
+        },
+      ],
+    },
+    groups: [
+      {
+        name: 'Research',
+        line: 'Sourced and kept',
+        items: [
+          {
+            title: 'Scholarly search & citations',
+            meta: 'OpenAlex · Crossref · arXiv · Europe PMC',
+            desc: 'Searches four commercially usable scholarly sources directly. A funnel card shows how many papers were found, kept after dedup, shortlisted and already in your Library; citations in agent replies are numbered [n] — open one to see the source and jump to it.',
+          },
+          {
+            title: 'Journals & conferences',
+            meta: 'Inside the project',
+            desc: 'Built-in mock venues (four journals, one conference, one forum), opened right inside the project: pick a venue, submit by its rules, read the reviews, and revise until accepted. Practice only — not real publication.',
+          },
+          {
+            title: 'Result cards',
+            meta: 'Files pinned with SHA-256',
+            desc: 'Publish real results from the project as a card: the original instruction, main figure, caption, run details and attachments together, with files pinned at publish time. “Checked” is ticked by members by hand.',
+          },
+        ],
+      },
+      {
+        name: 'Execution',
+        line: 'Split up, run in parallel',
+        items: [
+          {
+            title: 'Subagents',
+            meta: 'Up to 4 in parallel per session',
+            desc: 'Agents in the Hub, Threads and personal sessions can hand independent sub-tasks to background subagents that run in parallel and return only their conclusions. Follow them on a card and a relationship graph, and stop any one.',
+          },
+          {
+            title: '220 research Skills',
+            meta: '10 categories · an icon for each',
+            desc: 'Research workflows from choosing a topic to the final defense, each with an example you can adapt to your project. Browse the Skills library in the sidebar or call one with /; save favorites as lab methods, with versions and usage counts.',
+          },
+          {
+            title: 'Preinstalled compute environments',
+            meta: '7 · pinned versions · self-tested',
+            desc: 'Pick a Notebook environment by field: general data science, quantitative social science, text & networks, life sciences, chemistry & materials, machine learning, or R statistics — common packages already installed.',
+          },
+          {
+            title: 'Activity tree',
+            meta: 'Grouped by object · repeats fold into ×N',
+            desc: 'The Activity panel groups events into a tree by Thread, doc and member: key moments like new Threads and claims come first, repeated follow-ups fold away, days are grouped, and older history loads in pages.',
+          },
+        ],
+      },
+      {
+        name: 'Getting started',
+        line: 'Less guesswork',
+        items: [
+          {
+            title: 'First-run guide',
+            meta: 'Four steps · reopen anytime',
+            desc: 'The first time you open Journals & conferences, a four-step guide explains mock submission, choosing a venue, submitting by its rules, and revising from reviews. Reopen it from the Guide button by the title.',
+          },
+          {
+            title: 'Docs site',
+            meta: 'co.thinkloft.io/docs',
+            desc: 'Feature guides, engineering deep-dives with animated diagrams, FAQs and a live changelog — in Chinese and English, with full-text search (Ctrl K).',
+          },
+          {
+            title: 'FAQ, comparisons & tutorials',
+            meta: '4 comparisons · 8 tutorials',
+            desc: 'Side-by-side comparisons with ChatGPT / DeepSeek, Codex / Claude Code, NotebookLM / Elicit and Lark / Notion, plus eight hands-on tutorials from literature reviews to group meeting reports.',
+          },
+        ],
+      },
+    ],
   },
   agents: {
     eyebrow: 'External agents',
@@ -870,6 +1375,12 @@ const en: Dict = {
       caption:
         'Built on PDFMathTranslate-next (pdf2zh-next). The same PDF is never translated twice.',
     },
+    transcribe: {
+      title: 'Meeting recordings · on-device NPU transcription',
+      tag: 'Local only',
+      desc: 'On an Intel Core Ultra PC, the browser hands group meeting recordings straight to the local gateway, and Whisper on the NPU turns them into text. The audio never touches Thinkloft’s servers, and there is no cloud fallback. The local model can then tidy the transcript into minutes and append it to the meeting report.',
+      meta: 'whisper-large-v3-turbo · OpenVINO · Intel NPU · 66.6 s of audio in 2.9 s (measured)',
+    },
     note: 'The online demo at co.thinkloft.io is cloud-only. Local + cloud hybrid runs on an Intel Core Ultra PC with the local model installed; other machines automatically use the cloud for everything.',
   },
   mobile: {
@@ -939,6 +1450,105 @@ const en: Dict = {
     realTitle: 'The real product',
     realDesc: 'Every screenshot below is the shipping product — no concept art.',
   },
+  results: {
+    eyebrow: 'Real results',
+    titleA: 'One instruction, ',
+    titleB: 'a real result',
+    desc: 'Result cards research groups published in Thinkloft. The instruction, figure, caption and run details all come from the project itself, with files pinned at publish time and checksummed.',
+    figure: 'Fig. {n} | ',
+    open: 'View result',
+    checked: 'Checked by members',
+    from: 'Project · {name}',
+    alt: 'Main figure for {title}',
+  },
+  pricing: {
+    eyebrow: 'Pricing',
+    titleA: 'Start free, ',
+    titleB: 'then choose your way',
+    desc: 'Sign up online and get free credits to try it. Want full control? Self-host the open-source version. Need more credits? Top up as you go — no subscription.',
+    free: {
+      name: 'Free',
+      tag: 'Online',
+      amount: '14,000',
+      unit: 'credits',
+      note: 'For every new user on sign-up — about ¥100 (1 credit = US$0.001). Try it without paying.',
+      points: [
+        'Default model: DeepSeek, direct',
+        'Plus 6 models via OpenRouter',
+        'Billed per call, in credits',
+      ],
+      modelsLabel: 'OpenRouter models',
+      cta: 'Sign up free',
+    },
+    selfhost: {
+      name: 'Self-host',
+      tag: 'Open source',
+      amount: 'Free',
+      note: 'Open source under Apache-2.0, running on your own server.',
+      points: [
+        'Bring your own model API key — no credits deducted',
+        'A project’s own configured provider isn’t charged either',
+        'Your data stays on your own server',
+      ],
+      cta: 'View on GitHub',
+    },
+    credits: {
+      name: 'Credits',
+      tag: 'No subscription',
+      amount: 'Pay as you go',
+      note: 'Top up only what you need. No subscription.',
+      packsLabel: 'Packs',
+      packs: [
+        ['$5', '5,000'],
+        ['$10', '10,500'],
+        ['$30', '33,000'],
+      ],
+      unitShort: 'credits',
+      points: [
+        'Each project has a team wallet any member can top up',
+        'Owners and Advisors can set monthly limits per member',
+        'Calls charge the team wallet first, then personal credits',
+      ],
+      cta: 'Open Thinkloft',
+    },
+  },
+  faq: {
+    eyebrow: 'FAQ',
+    titleA: 'What people ',
+    titleB: 'ask first',
+    desc: 'How Thinkloft differs from the AI tools you already use, who it suits, where data lives, and how pricing works.',
+    more: 'Full answers and comparisons',
+    items: [
+      {
+        q: 'How is it different from ChatGPT or the DeepSeek web app?',
+        a: "Those are one person talking to one assistant; Thinkloft is a workbench shared by a lab. Post one request and the Coordinator splits it into threads that several agents run in parallel. Results land in the lab's shared docs, sheets, LaTeX and library, no copy-paste. Agent edits arrive as change proposals that teammates accept one by one, and every change can be rolled back.",
+      },
+      {
+        q: 'How is it different from Codex or Claude Code?',
+        a: 'Coding agents change code repositories, one developer per session. Thinkloft covers the research workflow: search papers, read them with page citations, analyze in a Notebook, write papers and meeting reports, with the whole lab following progress in one project. Use both: plug your own Claude Code or Codex into a project with an API token or MCP.',
+      },
+      {
+        q: 'How is it different from NotebookLM or Elicit?',
+        a: "Literature tools stop at understanding papers. Thinkloft's library is shared by the lab, answers cite the exact page and paragraph, and whole PDFs translate with the layout kept. Insert citations straight into the lab's LaTeX paper, then let agents compare work, design experiments and draft the review.",
+      },
+      {
+        q: 'How is it different from Lark (Feishu) or Notion AI?',
+        a: 'Those are general team suites with AI as a writing assistant in the editor. Thinkloft is built for research: agents push the project forward like teammates, with LaTeX compilation, a cited paper library, Notebooks and group meeting reports. Keep Lark if you use it; Thinkloft can post project activity to Lark, WeCom and DingTalk groups.',
+      },
+      {
+        q: 'Which fields does it suit?',
+        a: 'Any field that reads papers, analyzes data and writes. The Skills library holds 220 research Skills in 10 categories, including seven research-method workflows covering computation, experiments, surveys, qualitative work, archival research and theory; Notebooks come with seven field-specific compute environments. Limits up front: extra packages install from PyPI only and there is no GPU, and hosted agents only OCR images.',
+      },
+      {
+        q: 'Where is data stored? Can we run it on our own server?',
+        a: "The hosted version stores data on Thinkloft's servers. For full control, deploy the open-source edition (Apache-2.0) to your lab's or university's server with Docker Compose: the database is yours and any OpenAI-compatible model works. Personal sessions are visible only to you, and team discussion never enters an agent's context.",
+      },
+      {
+        q: 'How does pricing work?',
+        a: 'Credits by usage, no subscription. 14000 credits on sign-up, top-ups of $5 / $10 / $30. Each project has a team wallet; owners and advisors can set monthly caps per member, and team credits are used before personal ones. Running code in a Notebook is free; self-hosting bypasses Thinkloft billing entirely.',
+      },
+    ],
+  },
   cta: {
     aria: 'Get started',
     secondary: 'See how it works first',
@@ -950,7 +1560,17 @@ const en: Dict = {
   footer: {
     topAria: 'Back to top',
     navAria: 'Footer navigation',
-    links: ['How it works', 'Features', 'Hybrid AI', 'Agents', 'Mobile', 'Self-hosting'],
+    links: [
+      'How it works',
+      'Features',
+      'More capabilities',
+      'Hybrid AI',
+      'Agents',
+      'Mobile',
+      'Self-hosting',
+      'Pricing',
+      'FAQ',
+    ],
     copyright: '© {y} Thinkloft',
   },
 };

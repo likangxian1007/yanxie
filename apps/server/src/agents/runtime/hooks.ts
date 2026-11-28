@@ -1,5 +1,6 @@
-import type { Routine } from '@srh/shared';
+import type { BtwResult, Routine } from '@srh/shared';
 import type { AppContext } from '../../context';
+import type { SubagentRunner } from './subagents';
 
 /**
  * REST 模块调用 agent 运行时的钩子。运行时启动时（agents/runtime/index.ts 的 startAgentRuntime）填入；
@@ -18,6 +19,10 @@ export interface RuntimeHooks {
   routinesChanged?: (projectId: string) => void;
   /** 立即压缩某会话的上下文（/compact）；返回是否真的压缩了 */
   compactSession?: (sessionId: string) => Promise<boolean>;
+  /** /btw 旁支提问：只读地拿会话当前上下文问一句，不进对话历史、不打断正在跑的一轮 */
+  sideQuestion?: (sessionId: string, question: string, userId: string) => Promise<BtwResult>;
+  /** 子 agent 运行器（spawn_subagent 等工具、停止接口用） */
+  subagents?: SubagentRunner;
 }
 
 export const runtimeHooks: RuntimeHooks = {};

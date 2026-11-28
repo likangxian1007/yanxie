@@ -11,7 +11,6 @@ import {
   MenuSeparator,
   RelativeTime,
   StatusDot,
-  Tooltip,
   toast,
 } from '@/components/ui';
 import { PageTitle, PageActions } from '@/components/layout/Page';
@@ -195,25 +194,13 @@ export function SessionHeader({
 
         <PageActions>
           {writable && (
-            <Tooltip
-              content={
-                forwarded
-                  ? tr('这段会话已经转给协调者了')
-                  : tr('把这段会话交给协调者，团队就能接手')
-              }
+            <Button
+              variant="secondary"
+              leftIcon={<Forward strokeWidth={1.75} aria-hidden />}
+              onClick={onForward}
             >
-              <Button
-                variant={forwarded ? 'secondary' : 'primary'}
-                leftIcon={<Forward strokeWidth={1.75} aria-hidden />}
-                aria-disabled={forwarded || undefined}
-                className={cn(forwarded && 'cursor-not-allowed opacity-50 hover:bg-surface')}
-                onClick={() => {
-                  if (!forwarded) onForward();
-                }}
-              >
-                {tr('转给协调者')}
-              </Button>
-            </Tooltip>
+              {tr('分享到协作台')}
+            </Button>
           )}
           <Menu
             align="end"
@@ -261,7 +248,11 @@ export function SessionHeader({
           </span>
           <span aria-hidden>·</span>
           <Link
-            to={projectPath(projectId, '')}
+            to={
+              thread.lastForwardMessageId
+                ? `${projectPath(projectId, '')}#${thread.lastForwardMessageId}`
+                : projectPath(projectId, '')
+            }
             className="font-medium underline-offset-2 hover:underline"
           >
             {tr('去协作台查看')}

@@ -127,9 +127,15 @@ export function SkillDialog({
       }}
       size="lg"
       title={skill ? tr('编辑 Skill「{name}」', { name: trServer(skill.name) }) : tr('新建 Skill')}
-      description={tr(
-        'Skill 是一份可复用的做事说明。agent 平时只看到名字和描述，需要时才读正文；成员也可以用 /名字 直接点名。',
-      )}
+      description={
+        skill
+          ? tr('当前 v{version}。改了名称、描述或正文，保存后版本号加一。', {
+              version: skill.version ?? 1,
+            })
+          : tr(
+              'Skill 是一份可复用的做事说明。agent 平时只看到名字和描述，需要时才读正文；成员也可以用 /名字 直接点名。',
+            )
+      }
       footer={
         <>
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={save.isPending}>

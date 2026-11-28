@@ -346,7 +346,28 @@ export type ReviewComment = z.infer<typeof ReviewComment>;
 
 // ---------------------------------------------------------------- 组会汇报
 
+export const ReportMaterialRef = z.object({
+  kind: z.enum(['file', 'document', 'message']),
+  id: Id,
+});
+export type ReportMaterialRef = z.infer<typeof ReportMaterialRef>;
+export const ReportMaterial = ReportMaterialRef.extend({
+  title: z.string(),
+  href: z.string(),
+  revision: z.string(),
+});
+export type ReportMaterial = z.infer<typeof ReportMaterial>;
 export const ReportStats = z.object({
+  materials: z
+    .array(
+      ReportMaterial.extend({
+        excerpt: z.string(),
+        deliveryHref: z.string().optional(),
+        fileId: Id.optional(),
+        mime: z.string().optional(),
+      }),
+    )
+    .optional(),
   threads: z.number().int(),
   messages: z.number().int(),
   experiments: z.number().int(),

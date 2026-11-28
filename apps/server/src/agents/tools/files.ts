@@ -1,3 +1,4 @@
+import { agentViewer } from './viewer';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { findConflicts } from '../../modules/claims/service';
@@ -5,6 +6,8 @@ import {
   diskPath,
   getFileByPath,
   isTextMime,
+  guessMime,
+  storeConversationFile,
   listFiles,
   MAX_FILE_BYTES,
   normalizePath,
@@ -24,6 +27,12 @@ const LIST_LIMIT = 300;
 const DEFAULT_CHARS = 20_000;
 const MAX_CHARS = 100_000;
 
+/** 项目文件的引用写法：[[文件名]](#fil_…)，前端渲染成可点的引用标记 */
+export function fileCite(id: string, path: string): string {
+  const name = (path.split('/').pop() || path).replace(/\[/gu, '［').replace(/\]/gu, '］');
+  return `[[${name}]](#${id})`;
+}
+
 export const fileTools: ToolDef[] = [
   defineTool({
     name: 'list_files',
@@ -36,6 +45,7 @@ export const fileTools: ToolDef[] = [
         files: list.slice(0, LIST_LIMIT).map((f) => ({
           id: f.id,
           path: f.path,
+          cite: fileCite(f.id, f.path),
           size: f.size,
           mime: f.mime,
           updated_at: f.createdAt,
@@ -64,11 +74,13 @@ export const fileTools: ToolDef[] = [
     }),
     async run(tc, args) {
       const maxChars = args.max_chars ?? DEFAULT_CHARS;
+      const viewer = await agentViewer(tc);
       const { file, text, truncated } = await readProjectFileText(
         tc.ctx,
         tc.project.id,
         args.path_or_id,
         maxChars * 4,
+        viewer.userId,
       );
       if (file.mime === 'application/pdf' || /\.pdf$/iu.test(file.path)) {
         if (file.size > MAX_FILE_BYTES) {
@@ -76,7 +88,13 @@ export const fileTools: ToolDef[] = [
         }
         let ex;
         try {
-          const bytes = await readFile(diskPath(tc.ctx, tc.project.id, file.path));
+          const bytes = await readFile(
+            diskPath(
+              tc.ctx,
+              file.visibility === 'personal' ? `personal/${viewer.userId}` : tc.project.id,
+              file.path,
+            ),
+          );
           ex = await extractPdf(new Uint8Array(bytes));
         } catch (err) {
           if (err instanceof ToolError) throw err;
@@ -95,6 +113,7 @@ export const fileTools: ToolDef[] = [
         return {
           path: file.path,
           file_id: file.id,
+          cite: fileCite(file.id, file.path),
           mime: file.mime,
           title: ex.title || undefined,
           pages: ex.pages,
@@ -125,6 +144,7 @@ export const fileTools: ToolDef[] = [
       return {
         path: file.path,
         file_id: file.id,
+        cite: fileCite(file.id, file.path),
         text: cut ? text.slice(0, maxChars) : text,
         truncated: truncated || cut,
       };
@@ -134,7 +154,7 @@ export const fileTools: ToolDef[] = [
   defineTool({
     name: 'write_file',
     description:
-      '把文本写进项目共享文件夹（脚本、表格、导出）。新文件放在 outputs/<线程短名>/（个人会话放 drafts/<主人短名>/）下，不需要认领；' +
+      '把文本写进项目共享文件夹（脚本、表格、导出）。新文件放在 outputs/<线程短名>/下；个人会话写入本人可读的独立版本，请使用返回的 file_id 引用；' +
       '覆盖已有文件前必须先认领该路径（claim resource_kind=file），否则被拒。',
     roles: WORKER_ROLES,
     schema: z.object({
@@ -147,6 +167,27 @@ export const fileTools: ToolDef[] = [
     }),
     async run(tc, args) {
       const path = normalizePath(args.path);
+      if (tc.session.role === 'personal') {
+        const viewer = await agentViewer(tc);
+        if (!viewer.userId) throw new ToolError('个人会话已无法访问此课题');
+        const file = await storeConversationFile(
+          tc.ctx,
+          tc.project.id,
+          viewer.userId,
+          tc.actor,
+          path.split('/').at(-1)!,
+          Buffer.from(args.content),
+          guessMime(path),
+        );
+        return {
+          ok: true,
+          file_id: file.id,
+          path: file.path,
+          created: true,
+          size: file.size,
+          link: `[${file.name}](#${file.id})`,
+        };
+      }
       const existing = await getFileByPath(tc.ctx, tc.project.id, path);
       if (existing) {
         await requireCoveringClaim(

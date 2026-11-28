@@ -145,11 +145,6 @@ export function useMergeProposal(pid: string, id: string) {
     onSuccess: (p) => {
       qc.setQueryData(vk.proposal(pid, id), p);
       void qc.invalidateQueries({ queryKey: vk.proposals(pid) });
-      // 合入 / 关闭提案会顺带关闭它的审阅（事件也会到，这里不等）
-      if (p.reviewId) {
-        void qc.invalidateQueries({ queryKey: ['p', pid, 'review', p.reviewId] });
-        void qc.invalidateQueries({ queryKey: ['p', pid, 'reviews'] });
-      }
     },
   });
 }
@@ -161,11 +156,6 @@ export function useCloseProposal(pid: string, id: string) {
     onSuccess: (p) => {
       qc.setQueryData(vk.proposal(pid, id), p);
       void qc.invalidateQueries({ queryKey: vk.proposals(pid) });
-      // 合入 / 关闭提案会顺带关闭它的审阅（事件也会到，这里不等）
-      if (p.reviewId) {
-        void qc.invalidateQueries({ queryKey: ['p', pid, 'review', p.reviewId] });
-        void qc.invalidateQueries({ queryKey: ['p', pid, 'reviews'] });
-      }
     },
   });
 }

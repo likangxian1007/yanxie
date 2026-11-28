@@ -341,7 +341,7 @@ function ProfileVisual() {
   const t = useTicker(3, 1800, 0);
   const s = useLang().t.bento.profile;
   const profiles = s.profiles;
-  const sources = ['OpenAlex', 'Semantic Scholar', 'Crossref', 'arXiv'];
+  const sources = ['OpenAlex', 'Crossref', 'arXiv', 'Europe PMC'];
   return (
     <div className="flex h-full flex-col justify-center gap-4 p-5 sm:p-6">
       <div className="flex flex-wrap gap-2">

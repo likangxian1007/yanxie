@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { useEffect } from 'react';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, LinkIcon, Lock } from 'lucide-react';
 import { ACCESS_LEVEL_TEXT, type DocumentContent, type ShareResolveResult } from '@srh/shared';
@@ -20,46 +20,43 @@ import { tr } from '@/lib/i18n';
 export function ShareLinkPage() {
   const { token = '' } = useParams();
   const me = useMe();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [result, setResult] = useState<ShareResolveResult | null>(null);
-  const [error, setError] = useState<ApiRequestError | null>(null);
-  const started = useRef(false);
+
   const loggedIn = Boolean(me.data);
 
+  const resolved = useQuery({
+    queryKey: ['resolve-share-link', me.data?.user.id, token],
+    queryFn: () => resolveShareLink(token),
+    enabled: loggedIn,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const result = resolved.data;
+  const error = resolved.error;
   useEffect(() => {
-    if (!loggedIn || started.current) return;
-    started.current = true;
-    resolveShareLink(token)
-      .then((r) => {
-        if (r.member) {
-          const path =
-            r.resourceKind === 'document'
-              ? `/p/${r.projectId}/docs/${r.resourceId}`
-              : `/p/${r.projectId}/library/${r.resourceId}`;
-          navigate(path, { replace: true });
-        } else setResult(r);
-      })
-      .catch((err: unknown) =>
-        setError(
-          err instanceof ApiRequestError
-            ? err
-            : new ApiRequestError({
-                status: 0,
-                code: 'network_error',
-                message: tr('打不开这个链接'),
-              }),
-        ),
-      );
-  }, [loggedIn, token, navigate]);
+    if (!result?.member) return;
+    const path =
+      result.resourceKind === 'document'
+        ? `/p/${result.projectId}/docs/${result.resourceId}`
+        : `/p/${result.projectId}/library/${result.resourceId}`;
+    void navigate(path + location.search + location.hash, { replace: true });
+  }, [result, navigate, location.search, location.hash]);
 
   if (me.isPending) return <FullPageLoading />;
   if (me.error) {
     if (isUnauthorized(me.error))
-      return <Navigate to={`/login?next=${encodeURIComponent(`/s/${token}`)}`} replace />;
+      return (
+        <Navigate
+          to={`/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`}
+          replace
+        />
+      );
     return <FullPageError error={me.error} onRetry={() => void me.refetch()} />;
   }
   if (error) {
-    const gone = error.status === 404;
+    const gone = error instanceof ApiRequestError && error.status === 404;
     return (
       <div className="grid min-h-dvh place-items-center bg-canvas px-4">
         <EmptyState
@@ -75,7 +72,7 @@ export function ShareLinkPage() {
       </div>
     );
   }
-  if (!result) return <FullPageLoading />;
+  if (!result || result.member) return <FullPageLoading />;
   return <ExternalView r={result} />;
 }
 

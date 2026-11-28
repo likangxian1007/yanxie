@@ -1,5 +1,14 @@
 ﻿import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Cpu, Search, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   EFFORT_LABEL,
   type AgentProfile,
@@ -7,13 +16,15 @@ import {
   type ModelInfo,
   type ReasoningEffort,
 } from '@srh/shared';
-import { Input, Popover, Tooltip } from '@/components/ui';
+import { Badge, Input, Popover, Tooltip } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import {
   groupModels,
   hasEffortChoice,
   modelLabel,
   shortModelLabel,
+  SCOPE_HINT,
+  type SessionControlScope,
   type SessionModelView,
 } from '../model-utils';
 import { ProfileGlyph } from './ProfileGlyph';
@@ -21,6 +32,7 @@ import './effort-slider.css';
 import { tr } from '@/lib/i18n';
 
 export type SessionControlFocus = 'model' | 'effort' | 'profile';
+export type { SessionControlScope };
 
 export interface SessionControlsProps {
   catalog: ModelCatalog | undefined;
@@ -37,6 +49,14 @@ export interface SessionControlsProps {
   onSelectModel: (model: ModelInfo) => void;
   onSelectEffort: (effort: ReasoningEffort) => void;
   onSelectProfile: (profile: AgentProfile | null) => void;
+  /** 改动影响的范围（面板顶部的说明） */
+  scope?: SessionControlScope;
+  /** 课题默认的模型名；有它才显示「课题默认」标记与「回到课题默认」 */
+  defaultModelName?: string | null;
+  /** true = 这个会话单独选过模型；false = 跟随课题默认 */
+  pinned?: boolean;
+  /** 回到课题默认（PATCH settings model:null） */
+  onResetModel?: () => void;
 }
 
 const TRIGGER =
@@ -231,6 +251,10 @@ export function SessionControls({
   onSelectModel,
   onSelectEffort,
   onSelectProfile,
+  scope,
+  defaultModelName,
+  pinned,
+  onResetModel,
 }: SessionControlsProps) {
   const [navigation, setNavigation] = useState<{
     open: boolean;
@@ -285,7 +309,7 @@ export function SessionControls({
     <>
       <Cpu size={15} strokeWidth={1.75} aria-hidden className="shrink-0" />
       {view.profile && (
-        <span className="inline-flex max-w-16 shrink-0 items-center gap-1 truncate sm:max-w-28">
+        <span className="inline-flex max-w-16 shrink-0 items-center gap-1 truncate @lg/composer:max-w-28">
           <ProfileGlyph icon={view.profile.icon} size={13} className="shrink-0 text-agent" />
           <span className="truncate">{view.profile.name}</span>
           <span aria-hidden className="text-fg-subtle">
@@ -293,9 +317,9 @@ export function SessionControls({
           </span>
         </span>
       )}
-      {/* 手机上显示短名（去掉厂商词），完整名在 title 与 aria-label 里 */}
-      <span className="min-w-0 truncate sm:hidden">{shortLabel}</span>
-      <span className="hidden min-w-0 truncate sm:inline">{label}</span>
+      {/* Composer 窄（手机、辅助面板）时显示短名（去掉厂商词），完整名在 title 与 aria-label 里 */}
+      <span className="min-w-0 truncate @lg/composer:hidden">{shortLabel}</span>
+      <span className="hidden min-w-0 truncate @lg/composer:inline">{label}</span>
     </>
   );
   if (disabled)
@@ -303,7 +327,7 @@ export function SessionControls({
       <Tooltip content={disabledReason ?? label} disabled={!disabledReason}>
         <span
           tabIndex={disabledReason ? 0 : undefined}
-          className={cn(TRIGGER, 'max-w-44 cursor-default opacity-70 sm:max-w-72')}
+          className={cn(TRIGGER, 'max-w-44 cursor-default opacity-70 @lg/composer:max-w-72')}
           aria-label={tr('当前模型：{label}', { label })}
         >
           {content}
@@ -312,6 +336,7 @@ export function SessionControls({
     );
   const groups = groupModels(catalog);
   const model = view.model;
+  const following = Boolean(defaultModelName) && pinned === false;
   const roleOptions = [null, ...profiles].filter((p) =>
     `${p?.name ?? tr('通用')} ${p?.description ?? tr('不附加角色设定')}`
       .toLocaleLowerCase()
@@ -341,7 +366,7 @@ export function SessionControls({
           })}
           className={cn(
             TRIGGER,
-            'max-w-44 cursor-pointer hover:bg-subtle hover:text-fg aria-expanded:bg-subtle aria-expanded:text-fg sm:max-w-72',
+            'max-w-44 cursor-pointer hover:bg-subtle hover:text-fg aria-expanded:bg-subtle aria-expanded:text-fg @lg/composer:max-w-72',
           )}
         >
           {content}
@@ -376,6 +401,9 @@ export function SessionControls({
           <X size={16} />
         </button>
       </div>
+      {scope && SCOPE_HINT[scope] && page === 'settings' && (
+        <p className="shrink-0 px-2 pb-1 text-caption text-fg-subtle">{SCOPE_HINT[scope]}</p>
+      )}
       {error && (
         <div
           role="alert"
@@ -408,12 +436,34 @@ export function SessionControls({
                   selected={m.id === model?.id}
                   autoFocus={focus === 'model' && m.id === model?.id}
                   onSelect={() => onSelectModel(m)}
-                  title={m.name}
+                  title={
+                    following && m.id === model?.id ? (
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        {m.name}
+                        <Badge tone="accent">{tr('课题默认')}</Badge>
+                      </span>
+                    ) : (
+                      m.name
+                    )
+                  }
                   detail={m.description}
                 />
               ))}
             </div>
           ))}
+          {pinned && defaultModelName && onResetModel && (
+            <button
+              type="button"
+              data-option
+              onClick={onResetModel}
+              className="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-left text-small text-fg-muted outline-none hover:bg-subtle hover:text-fg focus-visible:bg-subtle max-md:min-h-11"
+            >
+              <RotateCcw size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1 break-words">
+                {tr('回到课题默认（{name}）', { name: defaultModelName })}
+              </span>
+            </button>
+          )}
           {model && hasEffortChoice(model) && (
             <>
               <div role="separator" className="-mx-1 my-1 h-px bg-line" />

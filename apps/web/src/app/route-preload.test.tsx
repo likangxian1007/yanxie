@@ -9,7 +9,7 @@ import {
   useRoutePreload,
 } from './route-preload';
 
-const { loadRoute, group, board, desktop } = vi.hoisted(() => ({
+const { loadRoute, group, inbox, desktop } = vi.hoisted(() => ({
   loadRoute: vi.fn(async (..._args: unknown[]) => ({})),
   group: {
     name: 'docs',
@@ -18,9 +18,9 @@ const { loadRoute, group, board, desktop } = vi.hoisted(() => ({
       { path: 'docs/:docId', title: '文档' },
     ],
   },
-  board: {
-    name: 'board',
-    specs: [{ path: 'board', title: '看板' }],
+  inbox: {
+    name: 'inbox',
+    specs: [{ path: 'inbox', title: '待我处理' }],
     prefetch: vi.fn(async (..._args: unknown[]) => undefined),
   },
   desktop: {
@@ -30,12 +30,12 @@ const { loadRoute, group, board, desktop } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('./lazy-routes', () => ({ PROJECT_LAZY: [group, board, desktop], loadRoute }));
+vi.mock('./lazy-routes', () => ({ PROJECT_LAZY: [group, inbox, desktop], loadRoute }));
 
 beforeEach(() => {
   vi.useFakeTimers();
   loadRoute.mockClear();
-  board.prefetch.mockClear();
+  inbox.prefetch.mockClear();
   Object.defineProperty(navigator, 'connection', { configurable: true, value: undefined });
 });
 afterEach(() => vi.useRealTimers());
@@ -66,22 +66,22 @@ describe('preloadRoute', () => {
 describe('prefetchRouteData', () => {
   it('列表页按目标项目预取首屏数据；没有预取的页面、外部地址和省流量都不请求', async () => {
     const qc = new QueryClient();
-    await prefetchRouteData('/p/project-a/board?card=c1', qc);
-    expect(board.prefetch).toHaveBeenCalledExactlyOnceWith(qc, 'project-a');
+    await prefetchRouteData('/p/project-a/inbox?card=c1', qc);
+    expect(inbox.prefetch).toHaveBeenCalledExactlyOnceWith(qc, 'project-a');
     await prefetchRouteData('/p/project-a/docs', qc);
-    await prefetchRouteData('https://example.com/p/project-a/board', qc);
+    await prefetchRouteData('https://example.com/p/project-a/inbox', qc);
     Object.defineProperty(navigator, 'connection', {
       configurable: true,
       value: { saveData: true },
     });
-    await prefetchRouteData('/p/project-a/board', qc);
-    expect(board.prefetch).toHaveBeenCalledTimes(1);
+    await prefetchRouteData('/p/project-a/inbox', qc);
+    expect(inbox.prefetch).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('idlePreloadQueue', () => {
   it('有首屏数据的列表页排前面，只含列表路由，跳过 idle:false 的页面', () => {
-    expect(idlePreloadQueue().map((item) => item.spec.path)).toEqual(['board', 'docs']);
+    expect(idlePreloadQueue().map((item) => item.spec.path)).toEqual(['inbox', 'docs']);
   });
 });
 
@@ -104,10 +104,10 @@ describe('useRoutePreload', () => {
   });
 
   it('悬停在列表页上时连同首屏数据一起预取', async () => {
-    const { result } = renderHook(() => useRoutePreload('/p/project/board'));
+    const { result } = renderHook(() => useRoutePreload('/p/project/inbox'));
     await act(async () => result.current.onFocus());
-    expect(loadRoute).toHaveBeenCalledExactlyOnceWith(board, board.specs[0]);
-    expect(board.prefetch).toHaveBeenCalledWith(expect.any(QueryClient), 'project');
+    expect(loadRoute).toHaveBeenCalledExactlyOnceWith(inbox, inbox.specs[0]);
+    expect(inbox.prefetch).toHaveBeenCalledWith(expect.any(QueryClient), 'project');
   });
 
   it('卸载或目标改变取消悬停任务，预加载失败不阻断导航', async () => {
@@ -134,8 +134,8 @@ describe('useIdlePreload', () => {
     expect(loadRoute).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     const paths = loadRoute.mock.calls.map(([, spec]) => (spec as { path: string }).path);
-    expect(paths.sort()).toEqual(['board', 'docs']);
-    expect(board.prefetch).toHaveBeenCalledWith(expect.any(QueryClient), 'project');
+    expect(paths.sort()).toEqual(['docs', 'inbox']);
+    expect(inbox.prefetch).toHaveBeenCalledWith(expect.any(QueryClient), 'project');
   });
 
   it('默认只在生产构建开启；省流量时不预加载；开始前卸载就不再开始', async () => {
@@ -153,6 +153,6 @@ describe('useIdlePreload', () => {
     unmount();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(loadRoute).not.toHaveBeenCalled();
-    expect(board.prefetch).not.toHaveBeenCalled();
+    expect(inbox.prefetch).not.toHaveBeenCalled();
   });
 });

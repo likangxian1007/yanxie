@@ -3,6 +3,8 @@ import { z } from 'zod';
 import {
   ApiError,
   NotebookCreateInput,
+  NotebookEnvDefaultInput,
+  NotebookEnvId,
   NotebookExecuteInput,
   NotebookExportFormat,
   NotebookImportInput,
@@ -13,10 +15,11 @@ import {
 import type { AppContext } from '../../context';
 import { notebooks } from '../../db/schema';
 import { parse } from '../../lib/http';
-import { setCollabStorage } from '../../realtime/collab';
+import { setCollabStorage, withLiveDocument } from '../../realtime/collab';
 import { memberRole, requireProject, type Params } from '../collab-common';
 import { onProjectArchived } from '../projects/archive-hooks';
 import type { ModuleDef } from '../types';
+import { getEnvDetail, listEnvs, setProjectDefaultEnv } from './envs/service';
 import { exportNotebook, findChromium } from './export';
 import { KernelCapacityError, KernelManager } from './kernel/manager';
 import {
@@ -25,6 +28,7 @@ import {
   findNotebookRow,
   getNotebook,
   importIpynb,
+  kernelMetadata,
   listNotebooks,
   persistNotebook,
   readPlainNotebook,
@@ -49,8 +53,14 @@ import {
  *   GET    /projects/:projectId/notebooks/:notebookId/variables
  *   POST   /projects/:projectId/notebooks/:notebookId/complete  { code, cursorPos }
  *   POST   /projects/:projectId/notebooks/:notebookId/inspect   { code, cursorPos }
+ *
+ * 计算环境（§2.13.1）：
+ *   GET    /projects/:projectId/notebook-envs                    环境列表 + 本课题默认环境
+ *   GET    /projects/:projectId/notebook-envs/:envId             完整包清单、自检项目和自检图
+ *   PUT    /projects/:projectId/notebook-envs/default            { env } 改本课题默认环境（负责人 / 导师）
  */
 type P = Params<'projectId'>;
+type PE = Params<'projectId' | 'envId'>;
 type PN = Params<'projectId' | 'notebookId'>;
 
 const managers = new WeakMap<AppContext, KernelManager>();
@@ -157,6 +167,29 @@ export const notebooksModule: ModuleDef = {
       kernelManager(ctx).startSweeper();
     });
 
+    // ---- 计算环境
+    app.get<{ Params: P }>('/projects/:projectId/notebook-envs', async (req) => {
+      const { projectId } = req.params;
+      await requireProject(req, projectId, 'view');
+      return listEnvs(ctx, kernelManager(ctx).host, projectId);
+    });
+
+    app.put<{ Params: P }>('/projects/:projectId/notebook-envs/default', async (req) => {
+      const { projectId } = req.params;
+      const access = await requireProject(req, projectId, 'manage');
+      const { env } = parse(NotebookEnvDefaultInput, req.body ?? {});
+      await setProjectDefaultEnv(ctx, projectId, env, access.actor);
+      return listEnvs(ctx, kernelManager(ctx).host, projectId);
+    });
+
+    app.get<{ Params: PE }>('/projects/:projectId/notebook-envs/:envId', async (req) => {
+      const { projectId, envId } = req.params;
+      await requireProject(req, projectId, 'view');
+      const env = NotebookEnvId.safeParse(envId);
+      if (!env.success) throw new ApiError('not_found', `没有这个计算环境：${envId}`);
+      return getEnvDetail(ctx, kernelManager(ctx).host, env.data);
+    });
+
     app.get<{ Params: P }>('/projects/:projectId/notebooks', async (req) => {
       const { projectId } = req.params;
       await requireProject(req, projectId, 'view');
@@ -186,13 +219,23 @@ export const notebooksModule: ModuleDef = {
     app.patch<{ Params: PN }>('/projects/:projectId/notebooks/:notebookId', async (req) => {
       const { projectId, notebookId } = req.params;
       const access = await requireProject(req, projectId, 'write');
-      return updateNotebook(
-        ctx,
-        access.actor,
-        projectId,
-        notebookId,
-        parse(NotebookUpdateInput, req.body ?? {}),
-      );
+      const input = parse(NotebookUpdateInput, req.body ?? {});
+      const before = await findNotebookRow(ctx, projectId, notebookId);
+      const nb = await updateNotebook(ctx, access.actor, projectId, notebookId, input);
+      if (input.env !== undefined && input.env !== before.env) {
+        // 换环境：关掉旧内核（变量清空），下次运行在新环境的容器里启动；导出的 kernelspec 跟着换
+        await kernelManager(ctx)
+          .shutdown(notebookId)
+          .catch(() => undefined);
+        await withLiveDocument(ctx, notebookId, access.actor, (doc) => {
+          const meta = doc.getMap('meta');
+          const old = (meta.get('metadata') as Record<string, unknown> | undefined) ?? {};
+          meta.set('metadata', { ...old, ...kernelMetadata(nb.env) });
+          meta.set('language', nb.language);
+          doc.getMap('kernel').set('error', null);
+        }).catch(() => undefined);
+      }
+      return nb;
     });
 
     app.delete<{ Params: PN }>('/projects/:projectId/notebooks/:notebookId', async (req, reply) => {

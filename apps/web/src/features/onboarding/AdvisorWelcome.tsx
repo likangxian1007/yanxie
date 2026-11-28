@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { motion } from 'motion/react';
-import { BadgeCheck, ChevronRight, Inbox, ListTree, type LucideIcon } from 'lucide-react';
+import { FileText, ChevronRight, Inbox, ListTree, type LucideIcon } from 'lucide-react';
 import { Button, Dialog } from '@/components/ui';
 import { projectPath } from '@/components/layout/nav-items';
 import { useMotionPreset } from '@/lib/motion';
@@ -36,15 +36,15 @@ const ENTRIES: Entry[] = [
     to: 'inbox',
     icon: Inbox,
     title: tr('待我处理'),
-    where: tr('需要你拍板或审阅的'),
-    body: tr('请你审阅的内容、等你做决定的问题都汇总在这里，不用翻聊天记录。'),
+    where: tr('决策和提及'),
+    body: tr('打开决策和提及，直接回到对应讨论。'),
   },
   {
-    to: 'reviews',
-    icon: BadgeCheck,
-    title: tr('给 LGTM'),
-    where: tr('审阅页'),
-    body: tr('打开一条审阅，在「你的结论」里点 LGTM，或点「要求修改」写一句原因。'),
+    to: 'docs',
+    icon: FileText,
+    title: tr('评论文档'),
+    where: tr('文档'),
+    body: tr('在富文本文档里选中文字，添加评论。'),
   },
 ];
 

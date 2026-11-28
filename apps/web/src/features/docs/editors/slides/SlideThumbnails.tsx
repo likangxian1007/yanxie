@@ -232,6 +232,7 @@ function Thumb({
                 key={p.clientId}
                 name={p.user.name}
                 color={p.user.colorIndex}
+                userId={p.user.kind === 'agent' ? undefined : p.user.id}
                 kind={p.user.kind}
                 size={20}
                 ring
