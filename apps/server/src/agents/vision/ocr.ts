@@ -7,6 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { EnvHttpProxyAgent, fetch as undiciFetch } from 'undici';
 import type * as Tesseract from 'tesseract.js';
 import type { AppConfig } from '../../config';
+import { parseOcrTsv, type OcrWord } from './table-evidence';
 
 type TesseractModule = typeof Tesseract;
 
@@ -28,9 +29,10 @@ export interface OcrResult {
   /** 0–100，tesseract 给的平均置信度；系统可执行文件路径拿不到时为 null */
   confidence: number | null;
   engine: 'tesseract-cli' | 'tesseract.js';
+  words?: OcrWord[];
 }
 
-export type OcrEngine = (bytes: Buffer, config: AppConfig) => Promise<OcrResult>;
+export type OcrEngine = (bytes: Buffer, config: AppConfig, layout?: boolean) => Promise<OcrResult>;
 
 export class OcrUnavailableError extends Error {}
 
@@ -44,16 +46,16 @@ export function ocrLangDir(config: Pick<AppConfig, 'OCR_LANG_DIR' | 'STORAGE_DIR
   return resolve(config.OCR_LANG_DIR || join(dirname(resolve(config.STORAGE_DIR)), 'ocr-lang'));
 }
 
-export async function runOcr(bytes: Buffer, config: AppConfig): Promise<OcrResult> {
-  if (override) return override(bytes, config);
+export async function runOcr(bytes: Buffer, config: AppConfig, layout = false): Promise<OcrResult> {
+  if (override) return override(bytes, config, layout);
   if (await hasTesseractCli()) {
     try {
-      return await cliOcr(bytes);
+      return await cliOcr(bytes, layout);
     } catch (err) {
       console.warn('[vision] 系统 tesseract 识别失败，改用 tesseract.js：', (err as Error).message);
     }
   }
-  return wasmOcr(bytes, config);
+  return wasmOcr(bytes, config, layout);
 }
 
 // ---------------------------------------------------------------- 系统可执行文件
@@ -74,19 +76,23 @@ function hasTesseractCli(): Promise<boolean> {
   return cliProbe;
 }
 
-async function cliOcr(bytes: Buffer): Promise<OcrResult> {
+async function cliOcr(bytes: Buffer, layout: boolean): Promise<OcrResult> {
   const tmp = join(tmpdir(), `srh-ocr-${randomUUID()}`);
   await writeFile(tmp, bytes);
   try {
     const text = await new Promise<string>((res, rej) =>
       execFile(
         'tesseract',
-        [tmp, 'stdout', '-l', OCR_LANGS.join('+')],
+        [tmp, 'stdout', '-l', OCR_LANGS.join('+'), ...(layout ? ['--psm', '11', 'tsv'] : [])],
         { timeout: OCR_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 },
         (err, stdout) => (err ? rej(err) : res(String(stdout))),
       ),
     );
-    return { text: text.trim(), confidence: null, engine: 'tesseract-cli' };
+    return {
+      ...(layout ? parseOcrTsv(text) : { text: text.trim() }),
+      confidence: null,
+      engine: 'tesseract-cli',
+    };
   } finally {
     await rm(tmp, { force: true });
   }
@@ -135,7 +141,11 @@ export async function ensureLangData(config: AppConfig): Promise<string> {
 }
 
 interface TessWorker {
-  recognize(image: Buffer): Promise<{ data: { text: string; confidence: number } }>;
+  recognize(
+    image: Buffer,
+    options?: Partial<Tesseract.RecognizeOptions> & { tessedit_pageseg_mode?: string },
+    output?: Partial<Tesseract.OutputFormats>,
+  ): Promise<{ data: { text: string; confidence: number; tsv?: string | null } }>;
   terminate(): Promise<unknown>;
 }
 
@@ -182,19 +192,25 @@ export async function shutdownOcr(): Promise<void> {
   if (w) await (await w.catch(() => null))?.terminate().catch(() => undefined);
 }
 
-async function wasmOcr(bytes: Buffer, config: AppConfig): Promise<OcrResult> {
+async function wasmOcr(bytes: Buffer, config: AppConfig, layout: boolean): Promise<OcrResult> {
   // 同一个 worker 串行识别，避免多张图同时占满内存
   const job = queue.then(async () => {
     const w = await getWorker(config);
     const timeout = new Promise<never>((_, rej) =>
       setTimeout(() => rej(new Error('OCR 超时')), OCR_TIMEOUT_MS).unref(),
     );
-    const { data } = await Promise.race([w.recognize(bytes), timeout]);
+    // Sparse text keeps isolated cells. Tesseract.js restores the segmentation mode after each job.
+    const options = layout ? { tessedit_pageseg_mode: '11' } : {};
+    const { data } = await Promise.race([
+      w.recognize(bytes, options, layout ? { tsv: true } : {}),
+      timeout,
+    ]);
     scheduleIdle();
     return {
       text: data.text.trim(),
       confidence: Math.round(data.confidence),
       engine: 'tesseract.js' as const,
+      ...(layout && data.tsv ? { words: parseOcrTsv(data.tsv).words } : {}),
     };
   });
   queue = job.catch(() => undefined);

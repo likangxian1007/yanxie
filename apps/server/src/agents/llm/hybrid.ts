@@ -1,3 +1,4 @@
+import { lastProcessorRoute } from './protected';
 import OpenAI from 'openai';
 import {
   ApiError,
@@ -65,7 +66,10 @@ export function hybridEnabled(config: AppConfig): boolean {
 
 /** 有任何本地算力：.env 本机模型，或（开启算力网络时）在线的大模型节点 */
 export function localAvailable(config: AppConfig): boolean {
-  return hybridEnabled(config) || Boolean(computeFor(config)?.anyLlmNode());
+  return (
+    hybridEnabled(config) ||
+    (config.YANXIE_SECURITY !== 'protected' && Boolean(computeFor(config)?.anyLlmNode()))
+  );
 }
 
 let routesCache: { raw: string; routes: Record<HybridTask, HybridRoute> } | null = null;
@@ -95,13 +99,14 @@ export function hybridRoutes(config: AppConfig): Record<HybridTask, HybridRoute>
 let local: { key: string; client: OpenAI } | null = null;
 
 export function localClient(config: AppConfig): OpenAI {
-  const key = `${config.LOCAL_LLM_BASE_URL}|${config.LOCAL_LLM_API_KEY}`;
+  const key = `${config.YANXIE_SECURITY}|${config.LOCAL_LLM_BASE_URL}|${config.LOCAL_LLM_API_KEY}`;
   if (local?.key !== key) {
     local = {
       key,
       client: new OpenAI({
         apiKey: config.LOCAL_LLM_API_KEY || 'local',
         baseURL: config.LOCAL_LLM_BASE_URL,
+        fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
         maxRetries: 0,
         timeout: 120_000,
       }),
@@ -131,6 +136,7 @@ export async function localHealth(config: AppConfig, force = false): Promise<Hea
     const t0 = Date.now();
     try {
       const res = await fetch(`${config.LOCAL_LLM_BASE_URL.replace(/\/+$/u, '')}/models`, {
+        redirect: 'error',
         signal: AbortSignal.timeout(3000),
         headers: config.LOCAL_LLM_API_KEY
           ? { authorization: `Bearer ${config.LOCAL_LLM_API_KEY}` }
@@ -364,7 +370,8 @@ export async function decide(
   const budget = policy.maxCloudSpendPerDay;
   const overBudget = Boolean(hub && userId && budget !== null && hub.spentToday(userId) >= budget);
   const cloudAllowed = route !== 'local' && policy.allowCloudFallback && !overBudget;
-  const nodes = hub && !opts.envOnly ? hub.eligible(opts.owner) : [];
+  const nodes =
+    config.YANXIE_SECURITY !== 'protected' && hub && !opts.envOnly ? hub.eligible(opts.owner) : [];
   const envOn = hybridEnabled(config) && service === 'llm';
   const withService = nodes.filter((n) => n.info!.services.some((s) => s.kind === service));
 
@@ -534,7 +541,7 @@ export async function embedLocal(
   opts: { owner?: Owner; privacy?: HybridPrivacy; signal?: AbortSignal } = {},
 ): Promise<{ vectors: number[][]; model: string; nodeId: string } | null> {
   const hub = computeFor(config);
-  if (!hub || !input.length) return null;
+  if (config.YANXIE_SECURITY === 'protected' || !hub || !input.length) return null;
   const cprivacy: ComputePrivacy = opts.privacy === 'local_only' ? 'local-only' : 'cloud-ok';
   const log = new DecisionLog(hub, opts.owner?.userId ?? null, 'embedding', cprivacy);
   const policy = opts.owner?.userId ? await hub.policy(opts.owner.userId) : DEFAULT_POLICY;
@@ -636,6 +643,14 @@ export async function hybridStatus(config: AppConfig): Promise<HybridStatus> {
   const localIn = localCalls.reduce((a, c) => a + c.inputTokens, 0);
   const localOut = localCalls.reduce((a, c) => a + c.outputTokens, 0);
   return {
+    ...(config.YANXIE_SECURITY === 'protected'
+      ? {
+          protection: {
+            trustedCloudFallback: !!config.TRUSTED_PROCESSOR_BASE_URL,
+            lastRoute: lastProcessorRoute(config),
+          },
+        }
+      : {}),
     enabled: localAvailable(config),
     local: {
       baseUrl: config.LOCAL_LLM_BASE_URL,
@@ -646,7 +661,11 @@ export async function hybridStatus(config: AppConfig): Promise<HybridStatus> {
       latencyMs: h.latencyMs,
       error: h.error,
     },
-    cloud: { model: config.LLM_MODEL, configured: config.llmConfigured },
+    cloud: {
+      model: config.LLM_MODEL,
+      configured:
+        config.YANXIE_SECURITY === 'protected' ? Boolean(config.LLM_API_KEY) : config.llmConfigured,
+    },
     redact: config.HYBRID_REDACT,
     routes: HybridTask.options.map((task) => ({
       task,
@@ -997,6 +1016,12 @@ export async function redactPreview(
   text: string,
   owner?: Owner,
 ): Promise<HybridRedactPreview> {
+  if (config.YANXIE_SECURITY === 'protected')
+    return {
+      redacted: '保护档只在已识别的课题内按需咨询公开方法，预览不会发送原文或咨询顾问。',
+      items: [],
+      usedLocalModel: false,
+    };
   const r = await redact(config, [text], owner ? { owner } : {});
   return { redacted: r.texts[0]!, items: r.items, usedLocalModel: r.usedLocalModel };
 }

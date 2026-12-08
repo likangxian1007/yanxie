@@ -7,6 +7,7 @@ import { libraryScope, type LibraryScopeInput } from './scope';
 
 /** 个人资料不改变归属；只借用当前账号有调用权限的模型，每次请求重新检查成员身份。 */
 export async function libraryProviders(ctx: AppContext, input: LibraryScopeInput) {
+  if (ctx.config.YANXIE_SECURITY === 'protected') return envProviders(ctx.config);
   const scope = libraryScope(input);
   if (scope.kind === 'project')
     return (await projectProviders(ctx, scope.projectId)).filter(
@@ -29,7 +30,7 @@ export async function libraryProviders(ctx: AppContext, input: LibraryScopeInput
   return [
     ...envProviders(ctx.config),
     ...rows.map(({ provider, projectName }) => ({
-      ...rowToProvider(provider),
+      ...rowToProvider(ctx.config, provider),
       name: `${projectName} · ${provider.name}`,
     })),
   ].filter((p) => p.enabled && p.models.length);

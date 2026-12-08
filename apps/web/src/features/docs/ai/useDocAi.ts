@@ -19,6 +19,8 @@ export interface DocAiRoute {
   redacted: number;
   /** 浏览器经本机网关直连本机模型 */
   direct?: boolean;
+  processor?: string | null;
+  assisted?: boolean;
 }
 
 export interface DocAiState {
@@ -51,6 +53,8 @@ function routeOf(res: Response): DocAiRoute | null {
   if (target !== 'local' && target !== 'cloud') return null;
   return {
     target,
+    processor: res.headers.get('x-srh-processor'),
+    assisted: res.headers.get('x-srh-advisor') === 'true',
     fallback: res.headers.get('x-srh-ai-fallback') === '1',
     redacted: Number(res.headers.get('x-srh-ai-redacted') ?? 0) || 0,
   };
@@ -182,6 +186,9 @@ export function useDocAi(projectId: string, docId: string) {
 /** 本次调用走了哪边的短标签（状态行用） */
 export function routeLabel(route: DocAiRoute | null): string | null {
   if (!route) return null;
+  if (route.processor === 'trusted-cloud') return tr('受托云模型处理原文');
+  if (route.processor === 'local')
+    return route.assisted ? tr('组内处理原文，云端提供通用方法') : tr('组内模型');
   if (route.target === 'local') return route.direct ? tr('本地模型（本机直连）') : tr('本地模型');
   if (route.fallback) return tr('云端（本地不可用，已回退）');
   return route.redacted > 0 ? tr('云端 · 已脱敏 {n} 处', { n: route.redacted }) : tr('云端');

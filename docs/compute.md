@@ -6,6 +6,7 @@
 
 - 服务端开关：`COMPUTE_NODES_ENABLED=true`（默认关）。关闭时 `/api/v1/compute/*` 全部 404，混合 AI 与以前完全一样只用 `LOCAL_LLM_BASE_URL`。
 - 代码：`apps/server/src/modules/compute/`（注册表、调度器、推理中继、任务、REST、节点 WebSocket），`apps/server/src/agents/llm/hybrid.ts`（混合 AI 经调度器选本地算力），`packages/shared/src/compute.ts`（类型与协议），`tools/compute-node/`（节点程序）。
+- 成员自己的电脑推荐装「研协本机助手」（节点程序的桌面模式：一次性配对码绑定、能力开关只在本机改、电脑控制），见 [desktop-client.md](desktop-client.md)。
 
 ## 1. REST API（`/api/v1/compute`，需登录）
 
@@ -179,6 +180,16 @@ POST /compute/science-jobs  // ScienceJobCreateInput
 
 - 估时：`cpuHours × 3600 ÷ (单核分 × min(核数, 组数))`；单核分来自基准测试，没测过时本机按 1、云端按 0.8；本机按 `1 − CPU 负载` 折算可用核。决策记录 `reason`、`estimateSec`、`estimateCostUsd`、`placements`（每个节点分几组）。
 
+**多目标规划（`objective: 'fast' | 'balanced' | 'cheap'`，`multiobj.ts`）**：上面 3–5 是按顺序命中的规则（`objective: 'rules'`，默认值由 `COMPUTE_SCIENCE_OBJECTIVE` 决定，缺省 `rules`）。多目标规划先列出所有可行方案（本机、已有云/私域节点 1…k 台切片、本机 + 节点、临时开机、本机 + 临时开机，最后一种找两边同时结束的切分点），对每个方案预测墙钟 T 与费用 C，选
+
+`J = w_T · T / T_最快方案 + w_C · C / 一台云主机一小时的价格`
+
+最小的方案（偏快 0.8/0.2、均衡 0.5/0.5、省钱 0.2/0.8），超预算的方案直接剔除；已在跑 2 个任务的节点不参与（节点程序会拒第 3 个）。决策理由里写出所选方案和次优方案的 T、C、J。指定节点 / 仅本机时只有一种选择，仍走规则。
+
+**节点性能画像（`ScienceProfiles`）**：每片真实跑完后记录 ① 同一脚本（按脚本 sha1）每组参数的参考机 CPU 秒（= CPU 秒 × 单核分 ÷ 组数，EWMA）；② 每台节点 / 每种临时开机套餐（`plan:<名字>`）的实测单核分与并行效率（CPU 秒 ÷ (核数 × 墙钟)）。多目标规划优先用画像估规模和速度，其次才用声明的 `cpuHours` 或每组 18 秒粗估。画像只在内存里，主站重启清零。不做能耗与结果质量两个目标：没有功耗测量，同一脚本在不同节点上结果相同。
+
+**回放仿真**：`apps/server/scripts/compute-sim.ts` 用真实节点实测参数（本机 Ultra 9 386H、Vultr vc2-4c-8gb 的基准分、开机 123 秒、11-28 复测 32 组伊辛的单组耗时、价格）在同一串任务上比较本地优先、云端优先、轮询、现有规则与多目标；运行 `pnpm --filter @srh/server exec tsx scripts/compute-sim.ts` 可复现。
+
 ### 5.3 基准测试
 
 `POST /compute/nodes/:id/benchmark` → 201 `{ job }`。固定负载：2048² 矩阵乘 ×3、2²² 点复数 FFT ×5、2000² 线性方程组 ×3（全部线程），单线程蒙特卡洛 2×10⁷ 点估 π。分数 = 参考秒数 ÷ 实测（参考机 = 1）：`score` 为前三项的几何平均（多线程吞吐），`singleScore` 为蒙特卡洛（单核）。结果存进节点信息（`ComputeNode.benchmark`，跨重连保留），调度器用它估速，「算力」页用它做本机 vs 云端对比。节点 hello 还上报 `python: { version, numpy, scipy, blas, mkl }`，`mkl` 取自 numpy 的构建配置（`np.show_config(mode="dicts")` 里的 BLAS 名含 mkl）。
@@ -260,6 +271,7 @@ Every machine that can compute (a student's Intel AI PC, a university cluster lo
 - Node protocol v1: `hello` / `heartbeat` (5 s) / `infer.chunk` / `infer.done` / `infer.error` / `job.log` / `job.status` from the node; `welcome` / `infer` / `infer.cancel` / `job.start` / `job.cancel` from the server. Bearer node token; only the sha256 is stored; revocable.
 - Scheduler: hard constraints (online, has the service, privacy tier, cooldown, queue) then score = measured tok/s (or a device estimate) ÷ (1 + queue) × (1 − load/200), ×1.2 for `pc` tier when `preferLocal`. Tries up to 3 candidates in order, then the cloud model unless privacy is local-only, the route is `local`, `allowCloudFallback` is false, or today's cloud spend reached `maxCloudSpendPerDay`.
 - Node program: `node tools/compute-node/index.mjs --server <url> --token <token>` or `--config config.json` (see `config.example.json`). Zero dependencies, Node ≥ 22. Jobs run only templates declared in the node's local config, with typed, whitelisted parameters and no shell.
+- Desktop client: on members' own computers, the node's desktop mode (“研协本机助手”, Thinkloft Desktop Assistant) pairs with a one-time code, keeps capability switches local-only and adds owner-only computer control; see [desktop-client.md](desktop-client.md).
 
 ## Science computing (CPU), on-demand cloud, local gateway
 

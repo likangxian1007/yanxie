@@ -1,3 +1,4 @@
+import { registerProtectedPdfEngine } from './protected-engine';
 import { createReadStream } from 'node:fs';
 import { access } from 'node:fs/promises';
 import type { FastifyRequest } from 'fastify';
@@ -32,6 +33,7 @@ export const pdfTranslateModule: ModuleDef = {
   owner: 'backend',
   register(app) {
     const ctx = app.ctx;
+    registerProtectedPdfEngine(app);
     for (const personal of [true, false]) {
       const base = `${personal ? '/library' : '/projects/:projectId/library'}/papers/:paperId/pdf-translate`;
       const authorize = async (req: FastifyRequest<{ Params: Params }>, write: boolean) => {
@@ -64,7 +66,13 @@ export const pdfTranslateModule: ModuleDef = {
         } catch {
           throw new ApiError('not_found', 'PDF 文件已丢失');
         }
-        return startPdfTranslate(ctx.config, paperKey(req), abs, input);
+        return startPdfTranslate(
+          ctx.config,
+          paperKey(req),
+          abs,
+          input,
+          typeof scope === 'string' ? scope : null,
+        );
       });
 
       app.get<{ Params: Params }>(base, async (req, reply): Promise<PdfTranslateJob> => {

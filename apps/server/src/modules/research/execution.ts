@@ -69,6 +69,20 @@ const invalid = (message: string): never => {
   throw new ApiError('validation_failed', message);
 };
 
+function assertAgentRunAllowed(
+  ctx: AppContext,
+  actor: ActorRef | undefined,
+  definitions: ResearchExecutionDefinition[],
+) {
+  if (
+    ctx.config.YANXIE_SECURITY === 'protected' &&
+    actor?.kind === 'agent' &&
+    definitions.some((definition) => definition.action.kind === 'notebook')
+  ) {
+    throw new ApiError('forbidden', '保护档的 Notebook 运行须由成员本人发起');
+  }
+}
+
 async function prepareRun(
   ctx: AppContext,
   actor: ActorRef,
@@ -84,6 +98,7 @@ async function prepareRun(
   recipe: { id: string; version: number } | null,
   profileUserId: string | null,
 ): Promise<ResearchRun> {
+  assertAgentRunAllowed(ctx, actor, definitions);
   validateGraph(definitions.map((d) => ({ itemId: d.itemId, dependsOn: d.dependsOn })));
   const runners = executionRunners(ctx);
   const selections = await Promise.all(
@@ -1489,6 +1504,11 @@ export async function retryRun(
   const original = await getRun(ctx, projectId, recordId, runId);
   if (!['failed', 'interrupted'].includes(original.status))
     throw new ApiError('conflict', '只有失败或中断的运行可以重试');
+  assertAgentRunAllowed(
+    ctx,
+    actor,
+    original.steps.map((step) => step.definition),
+  );
   const runners = executionRunners(ctx);
   for (const step of original.steps) {
     if (!['failed', 'interrupted'].includes(step.status)) continue;

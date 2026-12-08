@@ -13,6 +13,7 @@ import type {
   TableElement,
   TextElement,
 } from './model/types';
+import { injectMotion } from './pptxMotion';
 import { isKnownShape } from './render/shapes';
 import { tr } from '@/lib/i18n';
 
@@ -188,9 +189,14 @@ function addLine(pptx: Pptx, s: Slide, el: LineElement) {
   });
 }
 
-async function addImage(s: Slide, el: ImageElement, load: (src: string) => Promise<string | null>) {
+/** 返回是否真的加进了这一页（图片加载失败时跳过） */
+async function addImage(
+  s: Slide,
+  el: ImageElement,
+  load: (src: string) => Promise<string | null>,
+): Promise<boolean> {
   let data = el.src ? await load(el.src) : null;
-  if (!data) return;
+  if (!data) return false;
   if (el.crop) data = (await cropDataUrl(data, el.crop)) ?? data;
   s.addImage({
     data: data.replace(/^data:/u, ''),
@@ -201,6 +207,7 @@ async function addImage(s: Slide, el: ImageElement, load: (src: string) => Promi
       : {}),
     altText: el.name || undefined,
   });
+  return true;
 }
 
 function addTable(s: Slide, el: TableElement, deck: DeckInfo) {
@@ -305,25 +312,57 @@ export async function buildPptx(
   pptx.title = opts.title ?? tr('幻灯片');
   pptx.theme = { headFontFace: deck.theme.titleFont, bodyFontFace: deck.theme.bodyFont };
   const load = opts.loadImage ?? loadAsDataUrl;
+  const exported: string[][] = [];
+  exportedIds.set(pptx, exported);
   for (const slide of slides) {
     const s = pptx.addSlide();
+    const ids: string[] = [];
+    exported.push(ids);
     const bg = slide.bg;
     if (bg?.type === 'image') {
       const data = await load(bg.src);
       s.background = data ? { data: data.replace(/^data:/u, '') } : { color: hex(deck.theme.bg) };
     } else if (bg?.type === 'gradient') s.background = { color: hex(bg.stops[0]?.color) };
     else s.background = { color: hex(bg?.type === 'color' ? bg.color : deck.theme.bg) };
+    // 每个元素一次 add 调用 = spTree 里一个顶层对象，按顺序记下 id 给 pptxMotion 对应形状
     for (const el of slide.elements) {
       if (el.type === 'text' || el.type === 'shape') addTextLike(pptx, s, el);
       else if (el.type === 'line') addLine(pptx, s, el);
-      else if (el.type === 'image') await addImage(s, el, load);
-      else if (el.type === 'table') addTable(s, el, deck);
+      else if (el.type === 'image') {
+        if (!(await addImage(s, el, load))) continue;
+      } else if (el.type === 'table') addTable(s, el, deck);
+      else continue;
+      ids.push(el.id);
     }
     if (slide.notes.trim()) s.addNotes(slide.notes);
   }
   return pptx;
 }
 
+/** buildPptx 每页实际写进 PPTX 的元素 id（按 spTree 顺序；加载失败的图片不在其中） */
+const exportedIds = new WeakMap<object, string[][]>();
+
+export function exportedElementIds(pptx: Pptx): string[][] | undefined {
+  return exportedIds.get(pptx);
+}
+
+const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // 立刻回收有的浏览器会取消下载，稍后再回收
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** 导出并下载：pptxgenjs 生成后再补上切换、动画和渐变（pptxMotion）；补的过程出错时退回 pptxgenjs 的原始输出 */
 export async function exportPptx(
   slides: SlideModel[],
   deck: DeckInfo,
@@ -331,5 +370,16 @@ export async function exportPptx(
   fileName: string,
 ): Promise<void> {
   const pptx = await buildPptx(slides, deck, { title });
-  await pptx.writeFile({ fileName: `${fileName}.pptx` });
+  const name = `${fileName}.pptx`;
+  let raw: ArrayBuffer | null = null;
+  try {
+    const out = await pptx.write({ outputType: 'arraybuffer' });
+    if (!(out instanceof ArrayBuffer)) throw new Error('pptxgenjs 没有返回 ArrayBuffer');
+    raw = out;
+    downloadBlob(await injectMotion(raw, slides, exportedElementIds(pptx)), name);
+  } catch (e) {
+    console.warn('[slides] 导出动画 / 渐变失败，改用基础 PPTX', e);
+    if (raw) downloadBlob(new Blob([raw], { type: PPTX_MIME }), name);
+    else await pptx.writeFile({ fileName: name });
+  }
 }

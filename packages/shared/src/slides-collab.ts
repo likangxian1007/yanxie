@@ -1,4 +1,14 @@
 import { tr } from './i18n';
+import {
+  applyMotionDirective,
+  isEmptyMotion,
+  mergeMotion,
+  planMotionAnims,
+  type PlannedAnim,
+  type SlideBgSpec,
+  type SlideMotionSpec,
+  type SlideTransition,
+} from './slides-motion';
 /**
  * 幻灯片 Markdown → 页草稿 → 页面元素规划。服务端（create_document / agent 写入 / REST）与前端
  * （AI 生成幻灯片、草稿预览）共用这一份，两边生成的页完全一致。纯函数：不依赖 Yjs / DOM / Node 内置模块。
@@ -49,6 +59,10 @@ export interface SlideDraft {
   body: string;
   notes: string;
   layout: SlideDraftLayout;
+  /** 动画 / 切换 / 背景指令（slides-motion.ts）；没有时不带 */
+  motion?: SlideMotionSpec;
+  /** 只在第一页：文档开头 front-matter 的 `theme:`（主题 id） */
+  theme?: string;
 }
 
 /** Tiptap / ProseMirror JSON 子集（与前后端 richtext 的 PmNode 结构相同） */
@@ -130,8 +144,12 @@ export interface PlannedSlide {
   layout: PlannedLayout;
   title: string;
   notes: string;
-  bg: { type: 'image'; src: string } | null;
+  bg: SlideBgSpec | null;
   elements: PlannedElement[];
+  /** 进入这一页的切换效果（null / 不带 = 无） */
+  transition?: SlideTransition | null;
+  /** 元素动画（key 指向 elements[].key） */
+  anims?: PlannedAnim[];
 }
 
 export interface SlidePageSize {
@@ -189,6 +207,8 @@ const MARP_DIRECTIVES = new Set([
   'inlinesvg',
   'layout',
   'fit',
+  // 服务端读回时对放不进 build / enter 的元素动画写的摘要（`<!-- anims: 3 -->`），不是备注
+  'anims',
 ]);
 
 function slidevLayout(v: string): SlideDraftLayout | null {
@@ -251,16 +271,33 @@ interface RawPage {
   layout: SlideDraftLayout | null;
   hint: SlideDraftLayout | null;
   inNotes: boolean;
+  motion: SlideMotionSpec;
 }
 
-const newPage = (hint: SlideDraftLayout | null = null): RawPage => ({
+const newPage = (hint: SlideDraftLayout | null = null, motion: SlideMotionSpec = {}): RawPage => ({
   title: null,
   body: [],
   notes: [],
   layout: null,
   hint,
   inNotes: false,
+  motion,
 });
+
+/** front-matter 行里的动画指令（transition / build / enter / bg）与 theme */
+function yamlMotion(lines: string[]): { motion: SlideMotionSpec; theme: string | null } {
+  const motion: SlideMotionSpec = {};
+  let theme: string | null = null;
+  for (const l of lines) {
+    const m = /^([A-Za-z_][\w-]*)[ \t]*:[ \t]*(.*)$/u.exec(l);
+    if (!m) continue;
+    const k = m[1]!.toLowerCase();
+    const v = m[2]!.trim().replace(/^["']|["']$/gu, '');
+    if (k === 'theme') theme = v || null;
+    else applyMotionDirective(motion, k, v);
+  }
+  return { motion, theme };
+}
 
 const hasContent = (p: RawPage) => p.body.some((l) => l.trim() !== '');
 
@@ -277,12 +314,23 @@ export function parseSlideDrafts(markdown: string): SlideDraft[] {
   const lines = stripOuterFence(markdown).replace(/\r\n?/gu, '\n').split('\n');
   let i = 0;
   let firstHint: SlideDraftLayout | null = null;
+  // 整份文档的默认动画（文档开头 front-matter 里的 transition / build / enter）与主题；
+  // bg 只给第一页（Slidev 惯例）
+  let deckMotion: SlideMotionSpec = {};
+  let firstMotion: SlideMotionSpec = {};
+  let deckTheme: string | null = null;
   // 文档开头的 front-matter
   while (i < lines.length && (lines[i] ?? '').trim() === '') i += 1;
   if (DASHES.test(lines[i] ?? '')) {
     const end = yamlBlockEnd(lines, i + 1);
     if (end > 0) {
-      firstHint = yamlLayout(lines.slice(i + 1, end));
+      const block = lines.slice(i + 1, end);
+      firstHint = yamlLayout(block);
+      const ym = yamlMotion(block);
+      const { bg, ...rest } = ym.motion;
+      deckMotion = rest;
+      if (bg !== undefined) firstMotion = { bg };
+      deckTheme = ym.theme;
       i = end + 1;
     }
   }
@@ -324,7 +372,7 @@ export function parseSlideDrafts(markdown: string): SlideDraft[] {
     if (hrMode && firstLevels.length) splitLevel = Math.max(...firstLevels);
   }
 
-  const pages: RawPage[] = [newPage(firstHint)];
+  const pages: RawPage[] = [newPage(firstHint, firstMotion)];
   let cur = pages[0]!;
   let fence: string | null = null;
   const pushLine = (l: string) => (cur.inNotes ? cur.notes : cur.body).push(l);
@@ -347,14 +395,16 @@ export function parseSlideDrafts(markdown: string): SlideDraft[] {
     // 分页符（以及紧跟它的 Slidev 每页 front-matter）
     if (isHr(line)) {
       let hint: SlideDraftLayout | null = null;
+      let pm: SlideMotionSpec = {};
       if (DASHES.test(line)) {
         const end = yamlBlockEnd(lines, i + 1);
         if (end > 0) {
           hint = yamlLayout(lines.slice(i + 1, end));
+          pm = yamlMotion(lines.slice(i + 1, end)).motion;
           i = end;
         }
       }
-      cur = newPage(hint);
+      cur = newPage(hint, pm);
       pages.push(cur);
       continue;
     }
@@ -372,11 +422,15 @@ export function parseSlideDrafts(markdown: string): SlideDraft[] {
       const lm = LAYOUT_MARK.exec(inner);
       const key = /^_?([A-Za-z][\w-]*)\s*:\s*(.*)$/su.exec(inner);
       if (lm) cur.layout = lm[1] as SlideDraftLayout;
-      else if (key && MARP_DIRECTIVES.has(key[1]!.toLowerCase())) {
+      else if (key && applyMotionDirective(cur.motion, key[1]!, key[2]!.trim())) {
+        // 动画 / 切换 / 背景指令（slides-motion.ts）
+      } else if (key && MARP_DIRECTIVES.has(key[1]!.toLowerCase())) {
         const k = key[1]!.toLowerCase();
         const v = key[2]!.trim();
         if (inner.startsWith('_') && k === 'class' && /\blead\b/u.test(v)) cur.hint = 'title';
         else if (k === 'layout') cur.hint = slidevLayout(v) ?? cur.hint;
+        // Marp 的 `<!-- theme: x -->` 是全局指令：当整份文档的主题
+        else if (k === 'theme' && v) deckTheme = v.replace(/^["']|["']$/gu, '');
       } else if (inner === 'fit') {
         // Marp 的 `<!-- fit -->`：忽略
       } else if (inner) cur.notes.push(...inner.split('\n').map((l) => l.trim()));
@@ -427,12 +481,16 @@ export function parseSlideDrafts(markdown: string): SlideDraft[] {
   return kept.map((p, index) => {
     const body = trimBlank(p.body).join('\n');
     const inferred = inferSlideLayout(index, body, p.hint);
-    return {
+    const motion = mergeMotion(deckMotion, p.motion);
+    const d: SlideDraft = {
       title: p.title ?? '',
       body,
       notes: trimBlank(p.notes).join('\n'),
       layout: p.layout ? normalizeSlideLayout(p.layout, body) : inferred,
     };
+    if (!isEmptyMotion(motion)) d.motion = motion;
+    if (index === 0 && deckTheme) d.theme = deckTheme;
+    return d;
   });
 }
 
@@ -1359,6 +1417,47 @@ export function planSlide(
   draft: SlideDraft,
   size: SlidePageSize = SLIDE_PAGE_SIZE,
   opts: SlidePlanOptions = {},
+): PlannedSlide[] {
+  const pages = planSlideLayout(draft, size, opts);
+  const m = draft.motion;
+  if (!m || isEmptyMotion(m)) return pages;
+  return pages.map((p, idx) => {
+    const out: PlannedSlide = { ...p };
+    if (m.bg !== undefined) out.bg = m.bg;
+    // 续页：同一主题的延续，切换用轻量淡入
+    if (m.transition !== undefined)
+      out.transition = idx === 0 || !m.transition ? m.transition : { type: 'fade', dur: 0.4 };
+    if (m.build || m.enter) {
+      const anims = planMotionAnims(
+        m,
+        p.elements.map((e) => ({
+          key: e.key,
+          ph: e.type === 'text' || e.type === 'shape' ? e.ph : null,
+          type: e.type,
+          paras: e.type === 'text' || e.type === 'shape' ? slideTopBlocks(e.doc) : 0,
+        })),
+      );
+      if (anims.length) out.anims = anims;
+    }
+    return out;
+  });
+}
+
+/** 文字的顶层段落数（列表按列表项算，与放映时「按段落」一致；空段落不算） */
+export function slideTopBlocks(doc: SlidePmNode): number {
+  let n = 0;
+  for (const b of doc.content ?? []) {
+    if (b.type === 'bulletList' || b.type === 'orderedList') n += (b.content ?? []).length;
+    else if (b.type === 'paragraph' && !(b.content ?? []).length) continue;
+    else n += 1;
+  }
+  return n;
+}
+
+function planSlideLayout(
+  draft: SlideDraft,
+  size: SlidePageSize,
+  opts: SlidePlanOptions,
 ): PlannedSlide[] {
   const title = slidePlainText(draft.title);
   const { segs, bg: bgSrc } = segmentBody(draft.body);

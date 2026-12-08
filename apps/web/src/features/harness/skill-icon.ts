@@ -34,6 +34,8 @@ import {
   ChartArea,
   ChartCandlestick,
   ChartColumn,
+  ChartColumnIncreasing,
+  Clapperboard,
   ChartLine,
   ChartNetwork,
   ChartNoAxesGantt,
@@ -77,6 +79,7 @@ import {
   Funnel,
   Gauge,
   Gavel,
+  Gem,
   GitBranch,
   GitCompare,
   Glasses,
@@ -220,6 +223,7 @@ import {
   Workflow,
   Wrench,
   type LucideIcon,
+  FolderKanban,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { Skill, SkillCategory } from '@srh/shared';
@@ -470,6 +474,13 @@ export const SKILL_ICON: Record<string, LucideIcon> = {
   'figure-for-slides': Images,
   'slide-design': LayoutTemplate,
   'talk-script': NotebookText,
+  // 汇报与答辩 · 动效幻灯片
+  'motion-deck': Clapperboard,
+  'project-showcase-deck': FolderKanban,
+  'morph-storytelling': Blend,
+  'keynote-launch-deck': Rocket,
+  'data-reveal-deck': ChartColumnIncreasing,
+  'premium-motion': Gem,
   // 汇报与答辩 · 答辩
   'grant-defense': Medal,
   'midterm-review': CalendarRange,

@@ -11,6 +11,8 @@ import type {
   ComputePolicyInput,
   ComputePolicyResponse,
   ComputePolicyView,
+  DesktopNodesResponse,
+  DesktopPairCode,
   ScienceJob,
   ScienceJobsResponse,
 } from './types';
@@ -27,6 +29,7 @@ export const computeKeys = {
   job: (id: string) => ['compute', 'jobs', id] as const,
   scienceJobs: ['compute', 'science-jobs'] as const,
   cloud: ['compute', 'cloud'] as const,
+  desktop: ['compute', 'desktop'] as const,
 };
 
 /** 功能没开时所有 /compute 接口都 404 */
@@ -105,7 +108,66 @@ export function useRevokeNode() {
       qc.setQueryData<ComputeNodesResponse>(computeKeys.nodes, (old) =>
         old ? { ...old, nodes: old.nodes.filter((n) => n.id !== id) } : old,
       );
+      qc.setQueryData<DesktopNodesResponse>(computeKeys.desktop, (old) =>
+        old ? { ...old, nodes: old.nodes.filter((n) => n.nodeId !== id) } : old,
+      );
       void qc.invalidateQueries({ queryKey: computeKeys.nodes });
+      void qc.invalidateQueries({ queryKey: computeKeys.desktop });
+    },
+  });
+}
+
+/** 本机助手面板的刷新节奏：显示配对码时 3 秒；有电脑在线时 5 秒；否则 30 秒 */
+export const DESKTOP_POLL_MS = { pairing: COMPUTE_POLL_MS, online: 5000, idle: 30_000 } as const;
+
+/** 研协本机助手（docs/desktop-client.md）：我的电脑、能力开关（只读）、授权与操作记录、安装包 */
+export function useDesktopNodes(pairing: boolean) {
+  return useQuery({
+    queryKey: computeKeys.desktop,
+    queryFn: ({ signal }) => api.get<DesktopNodesResponse>('/compute/desktop', { signal }),
+    refetchInterval: (q) => {
+      if (isComputeDisabled(q.state.error)) return false;
+      if (pairing) return DESKTOP_POLL_MS.pairing;
+      return q.state.data?.nodes.some((n) => n.status === 'online')
+        ? DESKTOP_POLL_MS.online
+        : DESKTOP_POLL_MS.idle;
+    },
+    staleTime: 0,
+  });
+}
+
+export function useCreatePairCode() {
+  return useMutation({
+    mutationFn: () => api.post<DesktopPairCode>('/compute/desktop/pair-codes'),
+  });
+}
+
+/** 网页上「立即收回」电脑控制授权：传 sessionId 收回一个，不传收回全部 */
+export function useRevokeDesktopGrant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ nodeId, sessionId }: { nodeId: string; sessionId?: string }) =>
+      api.post<{ ok: boolean }>(
+        `/compute/desktop/${encodeURIComponent(nodeId)}/revoke`,
+        sessionId ? { sessionId } : {},
+      ),
+    onSuccess: (_r, { nodeId, sessionId }) => {
+      qc.setQueryData<DesktopNodesResponse>(computeKeys.desktop, (old) =>
+        old
+          ? {
+              ...old,
+              nodes: old.nodes.map((n) =>
+                n.nodeId === nodeId
+                  ? {
+                      ...n,
+                      grants: sessionId ? n.grants.filter((g) => g.sessionId !== sessionId) : [],
+                    }
+                  : n,
+              ),
+            }
+          : old,
+      );
+      void qc.invalidateQueries({ queryKey: computeKeys.desktop });
     },
   });
 }

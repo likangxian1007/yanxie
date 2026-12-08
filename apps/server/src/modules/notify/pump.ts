@@ -17,7 +17,9 @@ import {
   threads,
 } from '../../db/schema';
 import { createInboxItem } from '../collab-common/inbox';
+import { CredentialReadError } from '../../lib/credentials';
 import { buildMessage, postWebhook } from './deliver';
+import { readWebhookUrl } from './service';
 
 /**
  * 通知的"邮差"（`modules/notify/pump.ts`）。
@@ -300,8 +302,23 @@ export async function flushPending(ctx: AppContext, limit = 20): Promise<number>
       continue;
     }
 
+    let url: string;
+    try {
+      url = readWebhookUrl(ctx, s);
+    } catch (err) {
+      if (!(err instanceof CredentialReadError)) throw err;
+      await ctx.db.db
+        .update(notifyDeliveries)
+        .set({
+          status: 'failed',
+          error: err.message,
+          nextAttemptAt: new Date(Date.now() + 60_000),
+        })
+        .where(eq(notifyDeliveries.id, d.id));
+      continue;
+    }
     const result = await postWebhook(
-      s.url,
+      url,
       buildMessage(s.provider as NotifyProvider, d.text),
       s.provider as NotifyProvider,
     );

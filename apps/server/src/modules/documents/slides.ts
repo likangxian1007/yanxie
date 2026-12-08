@@ -2,14 +2,23 @@ import * as Y from 'yjs';
 import { generateNKeysBetween } from 'fractional-indexing';
 import {
   ApiError,
+  SLIDE_THEMES,
   YDOC_FIELD,
   markdownToSlideDoc,
+  mergeMotion,
+  motionFromFields,
+  normalizeAnims,
+  normalizeTransition,
   parseSlideDrafts,
   planSlide,
+  slideThemeById,
   type DocumentEdit,
   type PlannedElement,
   type PlannedSlide,
+  type SlideAnim,
+  type SlideDraft,
   type SlideInput,
+  type SlideMotionSpec,
   type SlidePmNode,
 } from '@srh/shared';
 
@@ -38,10 +47,15 @@ export const SLIDES_META_FIELD = 'slidesMeta';
  * slides 的 markdown 表示（创建初始内容、agent 读写），规则见 @srh/shared slides-collab.ts：
  * `---` 或 `#` / `##` 分页（Marp / Slidev / 普通写法都行），`>` 行、非指令 HTML 注释、`备注：` 段落是演讲者备注，
  * `<!-- layout: x -->` 显式指定版式，否则按内容推断；Markdown 表格变成表格元素。
+ * 动画指令（front-matter / `<!-- transition: morph -->` / `<!-- build: rise -->` …）在 draft.motion，
+ * front-matter 的 `theme:` 在第一页的 draft.theme。
  */
-export function parseSlidesMarkdown(src: string): Required<SlideInput>[] {
+export function parseSlidesMarkdown(src: string): SlideDraft[] {
   return parseSlideDrafts(src);
 }
+
+/** 写入用的一页输入：SlideInput（字符串的 transition / build / enter / bg），或 Markdown 解析出的草稿 */
+export type SlideSource = SlideInput & { motion?: SlideMotionSpec; theme?: string };
 
 // ---------------------------------------------------------------- 富文本（PM JSON 子集 ⇄ Y.XmlFragment）
 
@@ -285,36 +299,49 @@ function plannedSlideMap(p: PlannedSlide, order: string): Y.Map<unknown> {
   m.set('layout', p.layout);
   const zs = generateNKeysBetween(null, null, p.elements.length);
   const els = new Y.Map<Y.Map<unknown>>();
+  const keys = new Set<string>();
   p.elements.forEach((el, i) => {
     const eid = `${id}-${el.key}`;
+    keys.add(el.key);
     els.set(eid, elementMap(el, eid, zs[i]!));
   });
   m.set('elements', els);
+  // 背景：颜色 / 渐变 / 图片，与前端 Background（= Fill）同形，原样写入
   if (p.bg) m.set('bg', p.bg);
+  // 切换与动画：普通值整体写入（与前端 deck.ts 一致）；动画的 key 换成元素 id
+  if (p.transition) m.set('transition', { ...p.transition });
+  const anims: SlideAnim[] = (p.anims ?? [])
+    .filter((a) => keys.has(a.key))
+    .map(({ key, ...a }, i) => ({ ...a, id: `a${i + 1}`, el: `${id}-${key}` }));
+  if (anims.length) m.set('anims', anims);
   const notes = new Y.Text();
   notes.insert(0, p.notes);
   m.set('notes', notes);
   return m;
 }
 
-/** SlideInput → 页规划（正文太长 / 表格太大时一份输入会拆成几页「（续）」） */
+/** SlideInput / 草稿 → 页规划（正文太长 / 表格太大时一份输入会拆成几页「（续）」） */
 export function planInputs(
-  inputs: SlideInput[],
+  inputs: SlideSource[],
   size = { w: DEFAULT_W, h: DEFAULT_H },
 ): PlannedSlide[] {
-  return inputs.flatMap((input) =>
-    planSlide(
-      {
-        title: input.title,
-        body: input.body ?? '',
-        notes: input.notes ?? '',
-        layout: input.layout ?? 'content',
-      },
+  return inputs.flatMap((input) => {
+    // Markdown 草稿自带 motion；SlideInput 的字符串字段在它之上覆盖
+    const motion = mergeMotion(input.motion ?? {}, motionFromFields(input));
+    const draft: SlideDraft = {
+      title: input.title,
+      body: input.body ?? '',
+      notes: input.notes ?? '',
+      layout: input.layout ?? 'content',
+    };
+    if (Object.keys(motion).length) draft.motion = motion;
+    return planSlide(
+      draft,
       { width: size.w, height: size.h },
       // 直接传 SlideInput 的两栏页沿用旧写法：正文里的 `---` 也算分栏
       { legacyColumns: input.layout === 'two-column' },
-    ),
-  );
+    );
+  });
 }
 
 // ---------------------------------------------------------------- 读
@@ -454,15 +481,87 @@ export function slideContent(m: Y.Map<unknown>): {
   return { title, body: parts.join('\n\n'), notes, layout };
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
+
+/** 页背景 → `bg:` 指令的值（parseBgDirective 能读回）；主题令牌、内嵌图片等写不出来的返回 null */
+function bgDirective(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return null;
+  // 与 SlideBgSpec（= 前端 Background）同形，读文档里的值所以逐项检查
+  const b = v as Record<string, unknown>;
+  if (b.type === 'color' && typeof b.color === 'string' && HEX_COLOR.test(b.color)) return b.color;
+  if (b.type === 'gradient' && Array.isArray(b.stops)) {
+    const colors = (b.stops as unknown[]).map((s) =>
+      s && typeof s === 'object' ? (s as { color?: unknown }).color : null,
+    );
+    if (colors.length < 2 || !colors.every((c) => typeof c === 'string' && HEX_COLOR.test(c)))
+      return null;
+    // 模型的 angle 与 OOXML 一致（0 = 从左到右），CSS 角度要 +90
+    const angle = typeof b.angle === 'number' && Number.isFinite(b.angle) ? b.angle : 45;
+    return `linear-gradient(${round2((((angle + 90) % 360) + 360) % 360)}deg, ${colors.join(', ')})`;
+  }
+  if (b.type === 'image' && typeof b.src === 'string' && /^(?:https?:\/\/|\/(?!\/))/iu.test(b.src))
+    return b.src;
+  return null;
+}
+
+/**
+ * 一页的切换 / 动画 / 背景 → Markdown 指令注释（让 agent 看得到、写回去还在）。
+ * 元素动画只能概括成 build（单击逐个出现）/ enter（进入后自动出现）；对不上这两种的写 `<!-- anims: N -->`，
+ * 表示这页有 N 个在编辑器里设置的自定义动画（整页重写会丢掉它们）。
+ */
+function motionComments(m: Y.Map<unknown>): string[] {
+  const out: string[] = [];
+  const t = normalizeTransition(m.get('transition'));
+  if (t) out.push(`<!-- transition: ${t.type}${t.dir ? ` ${t.dir}` : ''} ${round2(t.dur)}s -->`);
+  const els = m.get('elements');
+  const ids = new Set<string>(els instanceof Y.Map ? [...(els as Y.Map<unknown>).keys()] : []);
+  const anims = normalizeAnims(m.get('anims'), ids);
+  if (anims.length) {
+    let k = 0;
+    while (k < anims.length && anims[k]!.kind === 'in' && anims[k]!.trigger !== 'click') k += 1;
+    const lead = anims.slice(0, k);
+    const rest = anims.slice(k);
+    const uniform = (xs: SlideAnim[]) =>
+      xs.length > 0 &&
+      xs.every((a) => a.kind === 'in' && a.effect === xs[0]!.effect && a.dir === xs[0]!.dir);
+    const fx = (a: SlideAnim) => `${a.effect}${a.dir ? ` ${a.dir}` : ''}`;
+    let other = 0;
+    if (lead.length) {
+      if (uniform(lead)) out.push(`<!-- enter: ${fx(lead[0]!)} -->`);
+      else other += lead.length;
+    }
+    if (rest.length) {
+      if (uniform(rest) && rest.every((a) => a.trigger === 'click'))
+        out.push(`<!-- build: ${fx(rest[0]!)} -->`);
+      else other += rest.length;
+    }
+    if (other) out.push(`<!-- anims: ${other} -->`);
+  }
+  const bg = bgDirective(m.get('bg'));
+  if (bg) out.push(`<!-- bg: ${bg} -->`);
+  return out;
+}
+
+/** slidesMeta.theme 是内置主题时的 id（自定义主题返回 null） */
+function deckThemeId(doc: Y.Doc): string | null {
+  const t = doc.getMap<unknown>(SLIDES_META_FIELD).get('theme');
+  const id = t && typeof t === 'object' ? (t as { id?: unknown }).id : null;
+  return typeof id === 'string' && SLIDE_THEMES.some((x) => x.id === id) ? id : null;
+}
+
 export function slidesToMarkdown(doc: Y.Doc): string {
   const slides = orderedSlides(doc);
   if (slides.length === 0) return '（空白幻灯片）';
+  const theme = deckThemeId(doc);
   return slides
     .map((m, i) => {
       const s = slideContent(m);
       const parts = [`## ${s.title || `第 ${i + 1} 页`}`];
+      if (i === 0 && theme) parts.push(`<!-- theme: ${theme} -->`);
       if (['title', 'two-column', 'section'].includes(s.layout))
         parts.push(`<!-- layout: ${s.layout} -->`);
+      parts.push(...motionComments(m));
       const body = s.body.trim();
       if (body) parts.push(body);
       const notes = s.notes.trim();
@@ -487,7 +586,13 @@ export function slidesOutline(doc: Y.Doc): Array<{ heading: string; level: numbe
 
 // ---------------------------------------------------------------- 写
 
-function appendSlides(doc: Y.Doc, inputs: SlideInput[]) {
+/** Markdown 开头 front-matter 的 `theme:`（第一页草稿的 theme）→ slidesMeta.theme；不认识的主题名不动 */
+function applyDeckTheme(doc: Y.Doc, inputs: SlideSource[]) {
+  const theme = slideThemeById(inputs[0]?.theme);
+  if (theme) doc.getMap<unknown>(SLIDES_META_FIELD).set('theme', theme);
+}
+
+function appendSlides(doc: Y.Doc, inputs: SlideSource[]) {
   const arr = slidesArray(doc);
   const ordered = orderedSlides(doc);
   let last: string | null = null;
@@ -500,7 +605,8 @@ function appendSlides(doc: Y.Doc, inputs: SlideInput[]) {
   arr.push(plans.map((p, i) => plannedSlideMap(p, keys[i]!)));
 }
 
-function replaceSlides(doc: Y.Doc, inputs: SlideInput[]) {
+function replaceSlides(doc: Y.Doc, inputs: SlideSource[]) {
+  applyDeckTheme(doc, inputs);
   const arr = slidesArray(doc);
   if (arr.length) arr.delete(0, arr.length);
   const plans = planInputs(inputs, deckSize(doc));
@@ -598,7 +704,7 @@ export function applySlidesEdit(doc: Y.Doc, edit: DocumentEdit): void {
 }
 
 export function initSlides(doc: Y.Doc, markdown: string | undefined, title: string) {
-  const slides = markdown?.trim()
+  const slides: SlideSource[] = markdown?.trim()
     ? parseSlidesMarkdown(markdown)
     : [{ title, body: '', notes: '', layout: 'title' as const }];
   replaceSlides(doc, slides);

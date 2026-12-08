@@ -184,6 +184,12 @@ export function installIntegrationRuntime(app: FastifyInstance, catalog: Operati
     if (!req.url.startsWith('/api/v1/')) return;
     // Transport authentication has its own HTTP challenge and cannot be recursively invoked.
     if (req.routeOptions.url === '/api/v1/mcp') return;
+    // Only the PDF callback verifies short-lived job tickets instead of personal API tokens.
+    if (
+      req.method === 'POST' &&
+      req.routeOptions.url === '/api/v1/internal/pdf-engine/chat/completions'
+    )
+      return;
     // 算力节点用自己的节点令牌（Bearer cnt_…），不是 API 令牌（docs/compute.md）
     if (req.routeOptions.url === COMPUTE_WS_PATH) return;
     if (!bearerFromHeader(req.headers.authorization)) return;

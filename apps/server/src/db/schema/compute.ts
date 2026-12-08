@@ -42,6 +42,11 @@ export interface ComputeNodeInfo {
     cloudInstanceId: string | null;
   } | null;
   benchmark?: ComputeBenchmark | null;
+  /** 研协本机助手（docs/desktop-client.md）：平台与本机主人打开的能力 */
+  desktop?: {
+    platform: string;
+    capabilities: { inference: boolean; scripts: boolean; computerUse: boolean };
+  } | null;
 }
 
 /**

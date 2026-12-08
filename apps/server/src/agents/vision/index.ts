@@ -3,9 +3,11 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { imageSize } from 'image-size';
 import type { AppContext } from '../../context';
+import { currentProtectionExperiment } from '../llm/protection-context';
 import { clientFor, projectProviders } from '../llm/registry';
 import { OcrUnavailableError, runOcr } from './ocr';
-import { assertCanSpend, chargeUsage } from '../../modules/billing/service';
+import { asksForImageComparison, mentionsTable, tableComparison } from './table-evidence';
+import { completionUsage, modelUsage } from '../../modules/billing/model-usage';
 
 /**
  * 读图（DeepSeek 没有视觉能力）：
@@ -59,6 +61,21 @@ export function imageMeta(bytes: Buffer): {
 
 /** 解析 VISION_MODEL：精确匹配 provider id + 模型名（不回落到默认模型——默认模型看不了图） */
 async function visionTarget(ctx: AppContext, projectId: string) {
+  if (ctx.config.YANXIE_SECURITY === 'protected') {
+    if (!ctx.config.LOCAL_LLM_BASE_URL || !ctx.config.LOCAL_VISION_MODEL) return null;
+    const model = ctx.config.LOCAL_VISION_MODEL;
+    return {
+      id: 'local/' + model,
+      model,
+      provider: {
+        id: 'local',
+        source: 'env' as const,
+        baseUrl: ctx.config.LOCAL_LLM_BASE_URL,
+        apiKey: ctx.config.LOCAL_LLM_API_KEY,
+        thinkingFormat: 'none' as const,
+      },
+    };
+  }
   const spec = ctx.config.VISION_MODEL.trim();
   if (!spec) return null;
   const slash = spec.indexOf('/');
@@ -148,13 +165,23 @@ export async function describeImage(
   const meta = imageMeta(input.bytes);
   const question = input.question?.trim() ?? '';
   const target = await visionTarget(ctx, input.projectId);
-  const key = cacheKey(input.bytes, question, target?.id ?? 'ocr');
+  const verifyComparison =
+    ctx.config.YANXIE_SECURITY === 'protected' && asksForImageComparison(question);
+  let tableNeedsEvidence = verifyComparison && mentionsTable(question);
+  const visionMode = [ctx.config.YANXIE_SECURITY, input.projectId, target?.id ?? 'ocr'];
+  if (target && ctx.config.YANXIE_SECURITY === 'protected') {
+    const experiment = currentProtectionExperiment(input.projectId);
+    visionMode.push('advisor-v2', experiment?.strategy ?? 'adaptive');
+  }
+  if (verifyComparison) visionMode.push('table-evidence-v1');
+  const key = cacheKey(input.bytes, question, visionMode.join('|'));
   const hit = cache.get(key);
   if (hit) return { ...hit, cached: true };
   const disk = await readDisk(ctx, key);
   if (disk) return { ...rememberMem(key, disk), cached: true };
 
-  if (target) {
+  // An explicit table comparison can be answered directly from verified cells.
+  if (target && !tableNeedsEvidence) {
     if (input.bytes.length > MAX_VISION_BYTES) {
       // 太大就不发给视觉模型，直接走 OCR
       console.warn(`[vision] 图片 ${input.label ?? ''} 超过 15 MB，改用 OCR`);
@@ -165,48 +192,56 @@ export async function describeImage(
         projectId: input.projectId,
         note: 'vision',
       };
+      const meter = modelUsage(ctx, billing, providerRef, {
+        projectId: input.projectId,
+        intent: question,
+        task: 'figure',
+      });
       try {
         // 余额不足时这里抛错，落到下面的 OCR 兜底（OCR 不收费）
-        await assertCanSpend(ctx, providerRef, billing);
-        const res = await clientFor(target.provider).chat.completions.create({
-          model: target.model,
-          max_tokens: 1500,
-          // OpenRouter：要回实际花费（usage.cost），计费以此为准
-          ...(target.provider.thinkingFormat === 'openrouter'
-            ? ({ usage: { include: true } } as Record<string, unknown>)
-            : {}),
-          messages: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'text',
-                  text:
-                    (question
-                      ? `请看这张图，回答：${question}\n`
-                      : '请详细描述这张图：类型（照片 / 图表 / 截图 / 示意图…）、图里的文字、坐标轴与图例、数据趋势和关键数值。\n') +
-                    '只写图里真实能看到的内容，看不清的说看不清。用中文回答。',
-                },
-                {
-                  type: 'image_url',
-                  image_url: {
-                    url: `data:${input.mime || 'image/png'};base64,${input.bytes.toString('base64')}`,
+        await meter.authorize();
+        const res = await meter.request(() =>
+          clientFor(target.provider, ctx.config).chat.completions.create({
+            model: target.model,
+            max_tokens: 1500,
+            // OpenRouter：要回实际花费（usage.cost），计费以此为准
+            ...(target.provider.thinkingFormat === 'openrouter'
+              ? ({ usage: { include: true } } as Record<string, unknown>)
+              : {}),
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'text',
+                    text:
+                      (question
+                        ? `请看这张图，回答：${question}\n`
+                        : '请详细描述这张图：类型（照片 / 图表 / 截图 / 示意图…）、图里的文字、坐标轴与图例、数据趋势和关键数值。\n') +
+                      '只写图里真实能看到的内容，看不清的说看不清。用中文回答。',
                   },
-                },
-              ],
-            },
-          ],
-        });
+                  {
+                    type: 'image_url',
+                    image_url: {
+                      url: `data:${input.mime || 'image/png'};base64,${input.bytes.toString('base64')}`,
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
         // 扣费失败只记日志：调用已经发生，不能因此再走一遍 OCR
-        await chargeUsage(ctx, billing, {
-          provider: providerRef,
-          model: target.model,
-          inputTokens: res.usage?.prompt_tokens ?? 0,
-          outputTokens: res.usage?.completion_tokens ?? 0,
-          costUsd: (res.usage as { cost?: number } | undefined)?.cost ?? null,
-        }).catch((err: unknown) => console.error('[billing] vision 扣费失败', err));
+        await meter
+          .charge({
+            model: target.model,
+            ...completionUsage(res.usage),
+          })
+          .catch((err: unknown) => console.error('[billing] vision 扣费失败', err));
         const text = res.choices[0]?.message?.content?.trim() ?? '';
-        if (text) {
+        if (text && verifyComparison && mentionsTable(text)) {
+          tableNeedsEvidence = true;
+        } else if (text) {
           return remember(ctx, key, {
             mode: 'vision',
             text,
@@ -215,7 +250,7 @@ export async function describeImage(
             note: `由视觉模型 ${target.id} 看图后给出的描述。`,
           });
         }
-        console.warn(`[vision] 视觉模型 ${target.id} 返回空内容，改用 OCR`);
+        if (!text) console.warn(`[vision] 视觉模型 ${target.id} 返回空内容，改用 OCR`);
       } catch (err) {
         console.warn(`[vision] 视觉模型 ${target.id} 调用失败，改用 OCR：`, (err as Error).message);
       }
@@ -223,7 +258,18 @@ export async function describeImage(
   }
 
   try {
-    const ocr = await runOcr(input.bytes, ctx.config);
+    const ocr = await runOcr(input.bytes, ctx.config, verifyComparison);
+    const checked =
+      verifyComparison && ocr.words ? tableComparison(ocr.words, question) : undefined;
+    if (checked) {
+      return remember(ctx, key, {
+        mode: 'ocr',
+        text: checked,
+        ...meta,
+        confidence: ocr.confidence,
+        note: '基于本地 OCR 中可定位的两项单元格和同单位列核对。请勿据此推断表外数据或因果关系。',
+      });
+    }
     const size = meta.width && meta.height ? `${meta.width}×${meta.height}` : '尺寸未知';
     return remember(ctx, key, {
       mode: 'ocr',
@@ -234,8 +280,13 @@ export async function describeImage(
         `这是 OCR 文字识别结果（${ocr.engine}，${size}${meta.format ? `，${meta.format}` : ''}），不是视觉理解：` +
         '只能读出图里的文字（标题、坐标轴刻度、图例、表格里的数），看不出曲线走势、颜色、形状和空间关系。' +
         (ocr.text ? '' : '没有识别出文字。') +
+        (tableNeedsEvidence
+          ? '本地 OCR 没有核对出可对齐的行列、两项读数及同一单位。请将以上文字视为提取片段，单位和比较方向仍需原表核验。'
+          : '') +
         (question ? '回答问题时只能依据这些文字，推断不出的部分请如实告诉成员。' : '') +
-        '需要真正看图时，请管理员配置 VISION_MODEL。',
+        (ctx.config.YANXIE_SECURITY === 'protected'
+          ? '需要看图时，请管理员配置组内 LOCAL_VISION_MODEL。'
+          : '需要真正看图时，请管理员配置 VISION_MODEL。'),
     });
   } catch (err) {
     const why =
@@ -245,7 +296,9 @@ export async function describeImage(
       mode: 'unavailable',
       text: '',
       ...meta,
-      note: `读不了这张图：${why}。只知道图片尺寸${meta.width ? ` ${meta.width}×${meta.height}` : '未知'}。请如实告诉成员，并请对方用文字描述图里的内容。`,
+      note: tableNeedsEvidence
+        ? '本地 OCR 未提供可核验的表格单元格，当前无法确认读数、单位及比较方向。请提供原表中的对应行列。'
+        : `读不了这张图：${why}。只知道图片尺寸${meta.width ? ` ${meta.width}×${meta.height}` : '未知'}。请如实告诉成员，并请对方用文字描述图里的内容。`,
     };
   }
 }

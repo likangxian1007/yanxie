@@ -118,27 +118,37 @@ function Endpoints({ s }: { s: HybridStatus }) {
           </dl>
         ) : (
           <p className="mt-3 text-small text-fg-muted">
-            {tr(
-              '在服务端 .env 里配置 LOCAL_LLM_BASE_URL 和 LOCAL_LLM_MODEL 后启用，例如本机 OpenVINO Model Server。没有配置时全部走云端。',
-            )}
+            {s.protection
+              ? s.protection.trustedCloudFallback
+                ? tr('文本任务由指定的受托云模型处理。')
+                : tr('需要处理原文时，配置组内模型后即可继续。')
+              : tr(
+                  '在服务端 .env 里配置 LOCAL_LLM_BASE_URL 和 LOCAL_LLM_MODEL 后启用，例如本机 OpenVINO Model Server。没有配置时全部走云端。',
+                )}
           </p>
         )}
       </div>
       <div className="rounded-lg border border-line bg-surface p-4">
         <div className="flex items-center gap-2">
           <Cloud className="size-4 text-agent" aria-hidden />
-          <span className="text-body font-medium text-fg">{tr('云端')}</span>
+          <span className="text-body font-medium text-fg">
+            {s.protection ? tr('通用方法顾问') : tr('云端')}
+          </span>
           <Badge tone={s.cloud.configured ? 'success' : 'danger'}>
-            {s.cloud.configured ? tr('在线') : tr('未配置')}
+            {s.cloud.configured ? (s.protection ? tr('已配置') : tr('在线')) : tr('未配置')}
           </Badge>
         </div>
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-small">
           <dt className="text-fg-subtle">{tr('模型')}</dt>
           <dd className="truncate text-fg">{s.cloud.model}</dd>
-          <dt className="text-fg-subtle">{tr('平均耗时')}</dt>
-          <dd className="text-fg">{fmtMs(s.totals.avgCloudMs)}</dd>
-          <dt className="text-fg-subtle">{tr('隐私护栏')}</dt>
-          <dd className="text-fg">{s.redact ? tr('开：发往云端前先在本地脱敏') : tr('关')}</dd>
+          {!s.protection && (
+            <>
+              <dt className="text-fg-subtle">{tr('平均耗时')}</dt>
+              <dd className="text-fg">{fmtMs(s.totals.avgCloudMs)}</dd>
+              <dt className="text-fg-subtle">{tr('隐私护栏')}</dt>
+              <dd className="text-fg">{s.redact ? tr('开：发往云端前先在本地脱敏') : tr('关')}</dd>
+            </>
+          )}
         </dl>
       </div>
     </section>
@@ -303,9 +313,11 @@ export function HybridPage() {
     <Page width="doc">
       <PageHeader
         title={tr('混合 AI')}
-        description={tr(
-          '高频小任务和隐私内容交给本机模型，复杂推理交给云端；本机不可用时自动回退云端。',
-        )}
+        description={
+          q.data?.protection
+            ? tr('组内或指定的受托模型处理原文，普通云顾问提供通用方法。')
+            : tr('高频小任务和隐私内容交给本机模型，复杂推理交给云端；本机不可用时自动回退云端。')
+        }
       />
       {q.isLoading || !q.data ? (
         <div className="space-y-3">
@@ -314,10 +326,22 @@ export function HybridPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-6">
+          {q.data.protection && (
+            <p>
+              {q.data.protection.trustedCloudFallback
+                ? tr('此部署允许指定的受托云模型在组内模型不可用时处理原文。')
+                : tr('此部署仅允许组内模型处理原文。')}
+              {q.data.protection.lastRoute &&
+                ' ' +
+                  (q.data.protection.lastRoute.processor === 'local'
+                    ? tr('最近处理原文的是组内模型。')
+                    : tr('最近处理原文的是受托云模型。'))}
+            </p>
+          )}
           <Endpoints s={q.data} />
-          <Overview s={q.data} />
-          <Routes s={q.data} />
-          <RedactTry />
+          {!q.data.protection && <Overview s={q.data} />}
+          {!q.data.protection && <Routes s={q.data} />}
+          {!q.data.protection && <RedactTry />}
           <Recent s={q.data} />
         </div>
       )}

@@ -128,6 +128,8 @@ export function loadConfig(argv = process.argv.slice(2), env = process.env) {
     jobsCwd: cfg.jobsCwd ? resolve(file ? dirname(file) : '.', cfg.jobsCwd) : process.cwd(),
     python: typeof args.python === 'string' ? args.python : (cfg.python ?? null),
     once: Boolean(args.once),
+    /** 研协本机助手（桌面客户端，docs/desktop-client.md）：托盘、本机控制台、能力开关、电脑控制 */
+    desktop: Boolean(args.desktop || env.SRH_DESKTOP === '1'),
     // 科研计算（docs/compute.md §5）
     allowScripts: Boolean(args['allow-scripts'] || cfg.allowScripts === true),
     maxCores:
@@ -1209,7 +1211,8 @@ function readBody(req, max) {
  */
 export function createGateway(deps) {
   const { cfg } = deps;
-  const origins = new Set(cfg.gateway.origins.map((o) => o.replace(/\/+$/u, '')));
+  // 每次请求现读：本机助手配对后会加上研协的网址
+  const allowed = (o) => cfg.gateway.origins.some((x) => x.replace(/\/+$/u, '') === o);
   return http.createServer(async (req, res) => {
     const origin = req.headers.origin;
     const send = (status, body, extra = {}) => {
@@ -1219,8 +1222,7 @@ export function createGateway(deps) {
     const host = String(req.headers.host ?? '').replace(/:\d+$/u, '');
     if (!['127.0.0.1', 'localhost', '[::1]'].includes(host))
       return send(421, { error: 'bad host' });
-    if (origin !== undefined && !origins.has(origin))
-      return send(403, { error: 'origin not allowed' });
+    if (origin !== undefined && !allowed(origin)) return send(403, { error: 'origin not allowed' });
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
@@ -1404,8 +1406,27 @@ function linuxOnBattery() {
 
 // ---------------------------------------------------------------- 连接
 
+async function isSea() {
+  try {
+    return (await import('node:sea')).isSea();
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   const cfg = loadConfig();
+  // 打包成单文件 exe（Node SEA）时默认就是本机助手
+  if (!cfg.desktop && (await isSea())) cfg.desktop = true;
+  let desk = null;
+  if (cfg.desktop) {
+    const { startDesktop } = await import('./desktop.mjs');
+    desk = await startDesktop(cfg, { log, warn, version: AGENT_VERSION });
+    if (!cfg.token) {
+      log('还没有配对：已打开本机控制台，填入研协网页上的配对码');
+      await desk.waitForToken();
+    }
+  }
   if (cfg.server && !cfg.token && cfg.enroll) cfg.token = await enroll(cfg);
   if (!cfg.server || !cfg.token) {
     console.error(
@@ -1429,7 +1450,9 @@ async function main() {
     cfg.services = await discoverServices(cfg.device);
     for (const s of cfg.services) log(`发现本机服务：${s.baseUrl}（${s.model}）`);
   }
-  const hello = {
+  cfg.allServices = cfg.services;
+  desk?.applyCaps();
+  const buildHello = () => ({
     type: 'hello',
     protocol: PROTOCOL,
     agentVersion: AGENT_VERSION,
@@ -1457,7 +1480,8 @@ async function main() {
       ...(cfg.pricePerHourUsd !== null ? { pricePerHourUsd: cfg.pricePerHourUsd } : {}),
       ...(cfg.cloudInstanceId ? { cloudInstanceId: cfg.cloudInstanceId } : {}),
     },
-  };
+    ...(desk ? { desktop: desk.helloInfo() } : {}),
+  });
   log(
     `硬件：${hardware.cpu}（${hardware.cores} 线程，${hardware.memoryGb} GB）` +
       (hardware.gpus.length ? `；GPU：${hardware.gpus.map((g) => g.name).join('、')}` : '') +
@@ -1465,7 +1489,7 @@ async function main() {
       (devices.length ? `；OpenVINO：${devices.join(',')}` : ''),
   );
   if (cfg.once) {
-    console.log(JSON.stringify(hello, null, 2));
+    console.log(JSON.stringify(buildHello(), null, 2));
     return;
   }
 
@@ -1475,10 +1499,19 @@ async function main() {
 
   if (cfg.gateway.enabled) {
     const local = localJobRunner(cfg);
-    const key = gatewayKeyFromNodeToken(cfg.token);
+    // 本机助手重新配对后令牌会变：每次按当前令牌推出密钥
+    let keyFor = null;
+    let key = null;
     const gw = createGateway({
       cfg,
-      key: () => key,
+      key: () => {
+        if (!cfg.token) return null;
+        if (keyFor !== cfg.token) {
+          key = gatewayKeyFromNodeToken(cfg.token);
+          keyFor = cfg.token;
+        }
+        return key;
+      },
       services: () => cfg.services,
       health: () => ({
         ok: true,
@@ -1525,8 +1558,16 @@ async function main() {
       if (this.reliable.length > 64) this.reliable.shift();
       this.send(msg);
     },
+    /** 重新连接一次（本机助手改了能力开关：让主站重新收 hello） */
+    reconnect() {
+      try {
+        this.ws?.close(4000, 'reconfigure');
+      } catch {
+        /* 已关闭 */
+      }
+    },
   };
-  const wsUrl = `${cfg.server.replace(/^http/u, 'ws')}/api/v1/compute/ws`;
+  desk?.attach(node);
   let backoff = 1_000;
   let heartbeat = null;
 
@@ -1548,12 +1589,13 @@ async function main() {
     // 旧主站不回 heartbeat.ack：只有收到过 ack 才按「主站沉默」判断半开
     let acked = false;
     let lastServerMsg = Date.now();
+    const wsUrl = `${cfg.server.replace(/^http/u, 'ws')}/api/v1/compute/ws`;
     const ws = new WebSocket(wsUrl, { headers: { authorization: `Bearer ${cfg.token}` } });
     node.ws = ws;
     ws.addEventListener('open', () => {
       opened = true;
       backoff = 1_000;
-      ws.send(JSON.stringify({ ...hello, runningJobs: [...node.jobs.keys()] }));
+      ws.send(JSON.stringify({ ...buildHello(), runningJobs: [...node.jobs.keys()] }));
       heartbeat = setInterval(async () => {
         if (acked && Date.now() - lastServerMsg > SERVER_SILENT_MS) {
           warn(
@@ -1600,6 +1642,7 @@ async function main() {
           log(`已连接主站 ${cfg.server}，节点「${msg.name}」（${msg.nodeId}）`);
           state.nodeId = msg.nodeId;
           state.nodeName = msg.name;
+          desk?.onConnected();
           node.reliable = node.reliable.filter((r) => Date.now() - r.at < RELIABLE_KEEP_MS);
           if (node.reliable.length) {
             log(`重连后补发最近 ${node.reliable.length} 条任务结果 / 状态`);
@@ -1623,6 +1666,8 @@ async function main() {
           }
           break;
         }
+        default:
+          desk?.onMessage(msg);
       }
     });
     ws.addEventListener('close', async (ev) => {
@@ -1630,7 +1675,20 @@ async function main() {
       if (ws.__abandoned) return;
       for (const ac of node.inflight.values()) ac.abort();
       node.inflight.clear();
+      desk?.onDisconnected();
+      if (desk && !cfg.token) {
+        // 本机解除了绑定：等重新配对
+        await desk.waitForToken();
+        backoff = 1_000;
+        return connect();
+      }
       if (ev.code === 4401 || (!opened && (await tokenRejected()))) {
+        if (desk) {
+          desk.onRevoked();
+          await desk.waitForToken();
+          backoff = 1_000;
+          return connect();
+        }
         console.error('节点令牌无效或已被吊销，退出。请在研协「算力」页重新添加节点。');
         process.exit(2);
       }

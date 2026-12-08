@@ -58,6 +58,10 @@ export interface HybridTaskStats {
 }
 
 export interface HybridStatus {
+  protection?: {
+    trustedCloudFallback: boolean;
+    lastRoute?: { processor: 'local' | 'trusted-cloud'; assisted: boolean; model: string };
+  };
   enabled: boolean;
   local: {
     baseUrl: string;

@@ -14,6 +14,7 @@ import { AGENT_NAME, SYSTEM_ACTOR } from '../../modules/projects/service';
 import { createMessage } from '../../modules/timeline/service';
 import { recordOpsEvent } from '../../lib/ops-events';
 import { friendlyUpstreamError } from '../llm/complete';
+import { withProtectionScope, type ProtectionTaskState } from '../llm/protection-context';
 import type { ChatMessage, ChatModel, ChatRequest, ChatToolCall } from '../llm/complete';
 import { hybridRoutes, localAvailable, recordCloud, tryLocal } from '../llm/hybrid';
 import { toolsFor } from '../tools';
@@ -25,6 +26,7 @@ import {
   type ToolDef,
 } from '../tools/types';
 import { goalContinuation, prepareHarness } from '../harness';
+import { toolAllowedInDeployment } from '../tools/deployment-policy';
 import {
   clipToTokens,
   contextBudget,
@@ -281,7 +283,15 @@ async function executeTurn(
       room,
       budget,
     );
-    const ok = await safeCompact(ctx, model, session, history.turns, keep, harness.route, billing);
+    const ok = await withProtectionScope(
+      ctx,
+      {
+        projectId: session.projectId,
+        threadId: session.threadId,
+        intent: wake.protectionIntent,
+      },
+      () => safeCompact(ctx, model, session, history.turns, keep, harness.route, billing),
+    );
     if (ok) {
       const fresh = (
         await ctx.db.db.select().from(agentSessions).where(eq(agentSessions.id, session.id))
@@ -305,6 +315,8 @@ async function executeTurn(
 
   const byName = new Map(tools.map((t) => [t.name, t]));
   const usage = { ...session.tokenUsage };
+  let protectionIntent = wake.protectionIntent;
+  let protectionTask: ProtectionTaskState = {};
   let nudged = false;
   let finishedNaturally = false;
   // 本轮是不是自动续跑：只有续跑唤醒、没有新的成员消息时才累计次数
@@ -332,6 +344,10 @@ async function executeTurn(
           );
           const inj = await renderWake(ctx, session, fresh);
           messages.push({ role: 'user', content: inj.text });
+          if (inj.protectionIntent) {
+            protectionIntent = inj.protectionIntent;
+            protectionTask = {};
+          }
           await recordStep('note', inj.text, wakeData(inj, round), 'wake');
         }
       }
@@ -350,6 +366,7 @@ async function executeTurn(
         messages,
         tools: specs,
         route: harness.route,
+        ...(ctx.config.YANXIE_SECURITY === 'protected' ? { protectionIntent, protectionTask } : {}),
         billing,
         signal,
         onDelta: (delta) =>
@@ -395,7 +412,15 @@ async function executeTurn(
       }
 
       for (const call of res.toolCalls) {
-        const result = await runTool(tc, byName, call, round, recordStep);
+        const result = await withProtectionScope(
+          ctx,
+          {
+            projectId: session.projectId,
+            threadId: session.threadId,
+            intent: protectionIntent,
+          },
+          () => runTool(tc, byName, call, round, recordStep),
+        );
         messages.push({ role: 'tool', tool_call_id: call.id, content: result });
       }
       // 本轮已经以 no_reply_needed 结束：不再继续
@@ -518,7 +543,10 @@ async function runTool(
   const def = byName.get(call.name);
   let output: unknown;
   let ok = true;
-  if (!def) {
+  if (!toolAllowedInDeployment(tc.ctx.config, call.name)) {
+    ok = false;
+    output = { error: '保护档禁止 agent 调用这个工具' };
+  } else if (!def) {
     ok = false;
     output = { error: `没有这个工具：${call.name}` };
   } else {
@@ -834,6 +862,7 @@ export async function compact(
       const t0 = Date.now();
       const res = await model.chat({
         route,
+        ...(ctx.config.YANXIE_SECURITY === 'protected' ? { protectionIntent: '' } : {}),
         billing: billing ?? {
           projectId: session.projectId,
           note: 'agent-compact',

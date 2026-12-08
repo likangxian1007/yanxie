@@ -180,6 +180,7 @@ export const REVIEWED_ROUTES = [
   'POST /integrations/transfers',
   'POST /integrations/transfers/:transferId/complete',
   'POST /invites/:token/accept',
+  'POST /internal/pdf-engine/chat/completions',
   'POST /mcp',
   'POST /projects',
   'POST /projects/:projectId/agents/:sessionId/resume',

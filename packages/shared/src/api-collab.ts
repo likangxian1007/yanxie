@@ -68,6 +68,14 @@ export const SlideInput = z.object({
   body: z.string().max(20_000).default(''),
   layout: z.enum(['title', 'content', 'two-column', 'section']).default('content'),
   notes: z.string().max(5000).default(''),
+  /** 进入这一页的切换，如 `morph`、`push left 0.8s`、`none`（slides-motion.ts） */
+  transition: z.string().max(200).optional(),
+  /** 正文按段落单击逐个出现的效果，如 `rise`、`fly left`、`none` */
+  build: z.string().max(200).optional(),
+  /** 其余元素进入页面后自动依次出现的效果，如 `fade` */
+  enter: z.string().max(200).optional(),
+  /** 背景：`#0B1020`、`linear-gradient(135deg, #A, #B)` 或图片地址 */
+  bg: z.string().max(2000).optional(),
 });
 export type SlideInput = z.input<typeof SlideInput>;
 

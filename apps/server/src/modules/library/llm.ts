@@ -3,7 +3,8 @@ import type { AppContext } from '../../context';
 import type { LlmClient } from '../../agents/llm/client';
 import { clientFor, fitEffort, thinkingParams } from '../../agents/llm/registry';
 import type { CompleteInput } from '../collab-common/llm';
-import { assertCanSpend, chargeUsage, type BillingContext } from '../billing/service';
+import { completionUsage, modelUsage } from '../billing/model-usage';
+import type { BillingContext } from '../billing/service';
 import { libraryScope, type LibraryScopeInput } from './scope';
 import { libraryDefaultModel, libraryProviders } from './models';
 
@@ -45,7 +46,7 @@ async function request(ctx: AppContext, scope: LibraryScopeInput, input: Library
   if (overrides.has(ctx) && !injected) throw new ApiError('llm_unavailable', '尚无可用模型');
   const resolved = injected ? null : await resolveModel(ctx, scope, input.modelId);
   return {
-    client: injected?.client ?? clientFor(resolved!.provider),
+    client: injected?.client ?? clientFor(resolved!.provider, ctx.config),
     provider: resolved ? { id: resolved.provider.id, source: resolved.provider.source } : null,
     model: injected?.model ?? resolved!.info.model,
     body: {
@@ -78,16 +79,17 @@ export async function completeLibraryText(
 ) {
   const { client, body, provider, model } = await request(ctx, scope, input).catch(wrap);
   const billing = billingFor(scope, input);
-  await assertCanSpend(ctx, provider, billing);
+  const s = libraryScope(scope);
+  const meter = modelUsage(ctx, billing, provider, {
+    projectId: s.kind === 'project' ? s.projectId : null,
+    ...input.protection,
+  });
+  await meter.authorize();
   try {
-    const response = await client.chat.completions.create(body, { signal: input.signal });
-    await chargeUsage(ctx, billing, {
-      provider,
-      model,
-      inputTokens: response.usage?.prompt_tokens ?? 0,
-      outputTokens: response.usage?.completion_tokens ?? 0,
-      costUsd: (response.usage as { cost?: number } | undefined)?.cost ?? null,
-    });
+    const response = await meter.request(() =>
+      client.chat.completions.create(body, { signal: input.signal }),
+    );
+    await meter.charge({ model, ...completionUsage(response.usage) });
     return response.choices[0]?.message.content?.trim() ?? '';
   } catch (err) {
     return wrap(err);
@@ -114,31 +116,28 @@ export async function* streamLibraryText(
 ) {
   const { client, body, provider, model } = await request(ctx, scope, input).catch(wrap);
   const billing = billingFor(scope, input);
-  await assertCanSpend(ctx, provider, billing);
-  const usage = { input: 0, output: 0, cost: null as number | null };
+  const s = libraryScope(scope);
+  const meter = modelUsage(ctx, billing, provider, {
+    projectId: s.kind === 'project' ? s.projectId : null,
+    ...input.protection,
+  });
+  await meter.authorize();
+  let usage = completionUsage();
   try {
-    const stream = await client.chat.completions.create(
-      { ...body, stream: true, stream_options: { include_usage: true } },
-      { signal: input.signal },
+    const stream = await meter.request(() =>
+      client.chat.completions.create(
+        { ...body, stream: true, stream_options: { include_usage: true } },
+        { signal: input.signal },
+      ),
     );
     for await (const part of stream) {
-      if (part.usage) {
-        usage.input = part.usage.prompt_tokens;
-        usage.output = part.usage.completion_tokens;
-        usage.cost = (part.usage as { cost?: number }).cost ?? null;
-      }
+      if (part.usage) usage = completionUsage(part.usage);
       const text = part.choices[0]?.delta.content;
       if (text) yield text;
     }
   } catch (err) {
     wrap(err);
   } finally {
-    await chargeUsage(ctx, billing, {
-      provider,
-      model,
-      inputTokens: usage.input,
-      outputTokens: usage.output,
-      costUsd: usage.cost,
-    });
+    await meter.charge({ model, ...usage });
   }
 }

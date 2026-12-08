@@ -11,7 +11,11 @@ import {
 import type { AppContext } from '../../context';
 import type { Db } from '../../db/client';
 import { notifyDeliveries, notifySubscriptions } from '../../db/schema';
+import { openCredential, sealCredential } from '../../lib/credentials';
 import { buildMessage, postWebhook } from './deliver';
+import { maskUrl } from './webhook-url';
+
+export { maskUrl } from './webhook-url';
 
 /**
  * 通知订阅的业务逻辑（`modules/notify`）。
@@ -24,54 +28,8 @@ import { buildMessage, postWebhook } from './deliver';
  */
 export type NotifySubscriptionRow = typeof notifySubscriptions.$inferSelect;
 
-/** 地址里可能承载凭证的查询参数（不限于当前 provider 的那一个，宁可多遮） */
-const SENSITIVE_PARAMS = [
-  'key',
-  'access_token',
-  'token',
-  'sign',
-  'signature',
-  'secret',
-  'hook',
-  'webhook_token',
-];
-
-/**
- * 把地址里的凭证打码（列表里给用户认人用，**不能**泄露原文）。
- *
- * 规则按 provider 的凭证位置来，但**不做 early return**：
- * - 飞书：凭证是路径最后一段（`/hook/<uuid>`）；
- * - 企微 / 钉钉：凭证是 query 里的 `key` / `access_token`；
- * - 其它敏感参数（`token` / `sign` / `secret` …）一律一起遮。
- *
- * 之前的实现一旦命中 `key` 就返回，导致"飞书地址还带了个 key 参数"时路径里的 hook 全明文；
- * 本次评审指出后改为"按 provider 打码 + 全部敏感参数一起遮"。
- */
-export function maskUrl(raw: string, provider?: NotifyProvider): string {
-  try {
-    const url = new URL(raw);
-    // 1) 所有敏感查询参数都遮（不管 provider 是哪个）
-    for (const k of SENSITIVE_PARAMS) {
-      const v = url.searchParams.get(k);
-      if (v) url.searchParams.set(k, maskSecret(v));
-    }
-    // 2) 飞书的凭证在路径最后一段
-    if (provider === undefined || provider === 'feishu') {
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (parts.length > 0) {
-        parts[parts.length - 1] = maskSecret(parts[parts.length - 1]!);
-        url.pathname = `/${parts.join('/')}`;
-      }
-    }
-    return url.toString();
-  } catch {
-    return '（地址不合法）';
-  }
-}
-
-function maskSecret(secret: string): string {
-  if (secret.length <= 4) return '****';
-  return `${secret.slice(0, 4)}****`;
+export function readWebhookUrl(ctx: AppContext, row: NotifySubscriptionRow): string {
+  return openCredential(ctx.config, row.url, 'notify.url', row.id);
 }
 
 /**
@@ -175,15 +133,16 @@ export async function createSubscription(
     );
   }
 
+  const id = newId('notifySubscription');
   const [row] = await ctx.db.db
     .insert(notifySubscriptions)
     .values({
-      id: newId('notifySubscription'),
+      id,
       userId,
       projectId: input.projectId,
       provider: input.provider,
       name: input.name,
-      url: url.toString(),
+      url: sealCredential(ctx.config, url.toString(), 'notify.url', id),
       urlHint: maskUrl(url.toString(), input.provider),
       eventTypes: activeEvents(input.eventTypes),
     })
@@ -209,7 +168,7 @@ export async function updateSubscription(
   if (patch.eventTypes !== undefined) values.eventTypes = activeEvents(patch.eventTypes);
   if (patch.url !== undefined) {
     const url = assertAllowedUrl(row.provider, patch.url);
-    values.url = url.toString();
+    values.url = sealCredential(ctx.config, url.toString(), 'notify.url', row.id);
     values.urlHint = maskUrl(url.toString(), row.provider);
   }
   if (patch.enabled !== undefined) {
@@ -245,7 +204,11 @@ export async function sendTestMessage(
 ): Promise<{ ok: boolean; message: string }> {
   const row = await getOwn(ctx, userId, id);
   const text = `【研协 Thinkloft】这是一条测试消息：你的${NOTIFY_PROVIDERS[row.provider].label}通知已接通。\n如果你在群里看到了这句话，说明配置成功。`;
-  const result = await postWebhook(row.url, buildMessage(row.provider, text), row.provider);
+  const result = await postWebhook(
+    readWebhookUrl(ctx, row),
+    buildMessage(row.provider, text),
+    row.provider,
+  );
   if (result.ok) {
     await ctx.db.db
       .update(notifySubscriptions)

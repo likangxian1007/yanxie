@@ -84,7 +84,7 @@ function hubOf(tc: ToolContext): ComputeHub {
  * 任务完成）退回到会话为之工作的成员。协调者没有成员发起时不替任何人看。
  * 还要确认此人仍是本课题成员。
  */
-async function memberOf(tc: ToolContext): Promise<string> {
+export async function memberOf(tc: ToolContext): Promise<string> {
   const userId =
     tc.requesterUserId ??
     (tc.session.role !== 'coordinator' ? (tc.session.workingForUserId ?? null) : null);

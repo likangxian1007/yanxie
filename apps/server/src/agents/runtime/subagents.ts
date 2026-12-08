@@ -15,6 +15,7 @@ import { AGENT_NAME } from '../../modules/projects/service';
 import { friendlyUpstreamError, type ChatMessage, type ChatModel } from '../llm/complete';
 import { prepareHarness } from '../harness';
 import { toolsFor } from '../tools';
+import { toolAllowedInDeployment } from '../tools/deployment-policy';
 import { brokenBy, deniedText } from '../../modules/projects/boundaries';
 import {
   ToolError,
@@ -372,6 +373,7 @@ export function createSubagentRunner(ctx: AppContext, model: ChatModel): Subagen
           messages,
           ...(last ? {} : { tools: specs }),
           route: harness.route,
+          ...(ctx.config.YANXIE_SECURITY === 'protected' ? { protectionIntent: '' } : {}),
           billing,
           signal,
         });
@@ -501,7 +503,10 @@ async function runSubTool(
   const def = byName.get(name);
   let output: unknown;
   let ok = true;
-  if (!def) {
+  if (!toolAllowedInDeployment(tc.ctx.config, name)) {
+    ok = false;
+    output = { error: '保护档禁止 agent 调用这个工具' };
+  } else if (!def) {
     ok = false;
     output = { error: `子 agent 没有这个工具：${name}` };
   } else {

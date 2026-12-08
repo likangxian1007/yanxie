@@ -1,9 +1,9 @@
 ---
 title: Collaborative documents (CRDT)
-description: How the bodies of documents, sheets, slides, LaTeX and Notebooks are merged lock-free with Yjs, how they are persisted, how agents write into the same document, and optimistic concurrency for structured objects
+description: How the bodies of documents, sheets, slides, LaTeX and Notebooks are merged lock-free with Yjs, how they are persisted, how agents write into the same document, the slide motion model and its export, and optimistic concurrency for structured objects
 group: Collaboration & Consistency
 order: 410
-updated: 2026-11-25
+updated: 2026-11-30
 ---
 
 All "body" content in Thinkloft (rich-text documents, sheets, slides, LaTeX papers, Notebooks, plus paper notes, annotations and Q&A records) is a Yjs document, synchronized over the `/collab/:documentId` channel using the Hocuspocus protocol. When several people and agents edit the same passage at once, nothing is locked; CRDT merges the edits automatically, and everyone's cursor is visible to everyone else. Structured objects such as memory and group meeting reports are not suited to character-level merging and use versioned optimistic concurrency instead; see [Optimistic concurrency](#optimistic-concurrency) at the end of this page.
@@ -56,6 +56,86 @@ Two parts of the structure are designed specifically for concurrency:
 - **Slide order uses fractional indexing**. Inserting a slide only requires generating a new key between the keys of its two neighbors, without touching other slides, so two people inserting slides at the same time do not scramble each other's order.
 
 Sheets are limited to 100000 rows and 1000 columns (`SHEET_LIMITS`, `packages/shared/src/entities-collab.ts`).
+
+## The slide motion model
+
+A slide's transition and element animations are two plain values on each slide's `Y.Map`, not shared types. The data model, normalization, step building, morph matching and Markdown directives live in `packages/shared/src/slides-motion.ts` as pure functions shared by the editor, the presenter, PPTX export and server-side agent writes.
+
+::diagram[slides-motion]
+
+### Storage
+
+```ts
+slide.get('transition')  // { type, dur, dir? }: the transition into this slide
+slide.get('anims')       // Array<{ id, el, kind, effect, trigger, dur, delay, dir?, by? }>, in play order
+```
+
+| Field | Values |
+| --- | --- |
+| `transition.type` | `fade`, `push`, `wipe`, `cover`, `zoom`, `flip`, `blur`, `morph`; `none` isn't stored, the key is deleted |
+| `transition.dur` | Seconds, clamped to 0.1–5; default 0.7 (`DEFAULT_TRANSITION_DUR`), and 1 when Morph is picked in the editor |
+| `kind` / `effect` | `in`: appear, fade, rise, fly, zoom, pop, wipe, blur, drop, spin-in; `emph`: pulse, grow, wobble, spin, flash; `out`: fade, sink, fly, zoom, wipe, blur (`ANIM_EFFECTS`) |
+| `trigger` | `click` starts on a click; `with` starts with the previous one; `after` starts when the previous one ends |
+| `dur` / `delay` | Seconds, clamped to 0.05–10 / 0–30; default duration 0.6 (`DEFAULT_ANIM_DUR`) |
+| `dir` | `left` / `right` / `up` / `down`, the direction of motion; used only by fly and wipe (`DIRECTIONAL_EFFECTS`) |
+| `by` | `para` plays top-level paragraphs one by one; only for text boxes and shapes |
+
+Writes always replace the whole value: `setSlideTransition` / `setSlideAnims` (`apps/web/src/features/docs/editors/slides/model/deck.ts`) `set` the whole object or array in one transaction. If two people change the same slide's animations at once, the last write wins; the unit is "one slide's animation list", with no per-item merge, in exchange for readers never seeing half an animation. On read, `normalizeAnims` drops bad entries and animations that point at deleted elements, keeps at most 60 (`MAX_ANIMS_PER_SLIDE`) and suffixes duplicate `id`s. Duplicating a slide is `Y.Map.clone()`, which keeps element ids, so the copy's animations still point at the corresponding elements.
+
+### Building presentation steps
+
+`buildSteps(anims, paraCount)` turns the list into steps, following PowerPoint's rules:
+
+:::steps
+1. **Expand paragraphs**: an animation with `by: 'para'` on more than one paragraph expands into one target per paragraph. With `click`, each paragraph takes its own click; with `with` / `after`, later paragraphs become "with" and are staggered by `min(0.25, dur × 0.5)` seconds.
+2. **Split steps**: each `click` starts a new step. If the first animation isn't `click`, step 0 is marked `auto` and plays when the slide opens.
+3. **Lay out time**: `with` counts from the previous item's start, `after` from its end, plus the item's own `delay`; each step records `end`, when everything in it has finished.
+:::
+
+`visibilityAt(steps, done)` says whether each target is visible after the first `done` steps: a target whose first non-emphasis action is an entrance starts hidden, is shown after entering and hidden after exiting, and emphasis never changes visibility. The panel's numbering, the canvas badges (`apps/web/src/features/docs/editors/slides/ui/animations.ts`), the presenter and the export all take their results from these two functions, so the click numbers in the editor match the ones in PowerPoint.
+
+### Presenting: the Web Animations API
+
+The presenter's state is just "slide index + steps played" (`Presenter.tsx`). Next plays this slide's remaining steps before changing slides; Previous doesn't animate, and `applyStatic` jumps straight to the target state from `visibilityAt`. A key pressed while a transition or step is playing first finishes it. If a collaborator edits the current slide during a presentation, it is redrawn at the current step without replaying.
+
+The player (`render/buildPlayer.ts`) is imperative: it bypasses React state and calls `element.animate()` on `[data-el]` nodes. Keyframes come from `render/motionFx.ts`, with two conventions:
+
+- **Only the individual `translate` / `scale` / `rotate` properties, never `transform`**. An element's own rotation lives in its inline `transform`; the individual properties apply before it, so the two compose. A picture rotated 30° that flies in still travels along the screen axis instead of sliding diagonally along its own angle, and the animation never wipes out its rotation. Lengths are in pt; the whole slide is scaled by an outer `transform`.
+- **Fill mode by kind**: entrances use `fill: both` (holding the first frame during the delay, then `cancel`led as soon as they end, since the final state is the element itself); exits use `forwards` and set `visibility: hidden` when done; emphasis uses `none` and returns to normal.
+
+Each slide root registers the `Animation`s it starts, and `cancelAll` / `finishAll` act on them together. With `prefers-reduced-motion`, every effect becomes an opacity change capped at 0.2 seconds (`REDUCED_MAX_S`). Slides without a transition get a 0.35-second fade (`DEFAULT_PAGE_TRANSITION`).
+
+### Morph: matching plus FLIP
+
+`matchMorph(from, to)` pairs elements on the two slides by priority, using each old element at most once:
+
+1. The same name starting with `!!` (PowerPoint's Morph naming convention);
+2. The same id and type (a copy made by duplicating the slide);
+3. The same image URL;
+4. The same type and the same text once whitespace is removed (tables use all their cell text).
+
+`playMorph` runs FLIP on each pair: the new element is already at its destination, so it computes the old box's center offset, width and height ratios and angle difference (normalized to ±180°), and animates `{translate, scale, rotate}` from those deltas to zero with an `inOut` curve. Other elements on the new slide fade in over the last 70% of the time, and the new slide's background fades in over the old slide; paired elements on the old slide are hidden at once (the new copy carries the motion), and the rest fade out over the first 60%. Elements not visible on either side aren't paired, and pairs whose movement and scaling are negligible are skipped.
+
+### PPTX export: rewriting pptxgenjs output
+
+pptxgenjs doesn't support transitions, animations or gradients. `exportPptx` (`apps/web/src/features/docs/editors/slides/exportPptx.ts`) lets it build the file, then `injectMotion` (`pptxMotion.ts`) opens it with JSZip and rewrites each `ppt/slides/slideN.xml`:
+
+| What | How |
+| --- | --- |
+| Shape mapping | pptxgenjs writes one top-level object per `add*` call; `buildPptx` records the exported element ids in order, which map one-to-one to the top-level objects in `p:spTree`. Top-level `cNvPr` ids are renumbered 2, 3, 4… (pptxgenjs table ids can collide with other shapes). If the counts don't match, that slide gets only its transition and background |
+| Transition | Existing transitions and timing are removed, and an `mc:AlternateContent` is inserted after `p:clrMapOvr`: `mc:Choice` holds a `p:transition` with an exact `p14:dur` in milliseconds, using `p14:flip` for Flip (`Requires="p14"`) and `p159:morph option="byObject"` for Morph (`Requires="p159"`); `mc:Fallback` holds the 2007-spec equivalent or `p:fade`, with `spd` bucketed into fast / med / slow at 0.625 / 0.875 seconds. Blur has no equivalent and is written as a fade on both sides |
+| Morph names | `planMorphNames` runs the same `matchMorph` between each Morph slide and the one before it and gives each pair the same name `!!m<k>`; consecutive Morph slides reuse the previous name, one name per chain |
+| Animations | `p:timing` follows PowerPoint's own structure: `tmRoot` › `mainSeq` › one `p:par` per click › `p:par` groups split at each "after" › one `p:par` per effect with `presetID` / `presetClass` / `nodeType`. Steps and times come straight from `buildSteps`; an automatic step 0 hangs off `mainSeq`'s `onBegin`. Paragraph targets use `p:txEl/p:pRg` ranges |
+| `bldLst` | One `p:bldP` per animation on each text shape: `build="p"` for by-paragraph, otherwise `animBg="1"` |
+| Gradients | Slide backgrounds and gradient fills on text boxes and shapes are rewritten as `a:gradFill` |
+
+The processing is plain string manipulation, so `transformSlideXml` can be tested on its own. If one slide fails, that slide keeps pptxgenjs's output; if `injectMotion` fails as a whole, the raw pptxgenjs file is downloaded.
+
+### One parser for server and web
+
+Agents write slides as Markdown. Splitting, layout inference and element planning live in `packages/shared/src/slides-collab.ts` (`parseSlideDrafts`, `planSlide`), and motion directives in `slides-motion.ts`: `transition` / `build` / `enter` in the front-matter at the top are deck-wide defaults (`bg` applies only to the first slide, and `theme` goes into `slidesMeta`), comments such as `<!-- transition: morph -->` override them per slide, and keys `applyMotionDirective` recognizes don't end up in speaker notes. `planMotionAnims` plans `build` as body paragraphs appearing one per click and `enter` as the remaining elements appearing automatically 0.12 seconds apart. The server's `planInputs` / `plannedSlideMap` (`apps/server/src/modules/documents/slides.ts`) and the browser's `draftToSlides` used by AI generation (`model/index.ts`) call the same functions, so the same Markdown produces the same slides on both sides; the editor's Quick animations use the same `planMotionAnims` too.
+
+`append_slides` / `replace_slides` in `edit_document` also take per-slide `transition`, `build`, `enter` and `bg` strings, which go through `motionFromFields` down the same path (`apps/server/src/agents/tools/collab.ts`). In the other direction, `slidesToMarkdown` writes each slide's transition, animations and background back as comments so agents can read them; element animations can only be summarized as `build` / `enter`, and anything else becomes `<!-- anims: N -->`, warning the agent that rewriting the whole slide will drop them.
 
 ## Handshake and permissions
 

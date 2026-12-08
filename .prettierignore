@@ -13,3 +13,8 @@ apps/server/skill-library/
 apps/server/src/modules/harness/skill-library.generated.json
 # 计算环境包清单：由 deploy/kernel/envs/gen-manifest.mjs 生成
 apps/server/src/modules/notebooks/envs/manifest.generated.json
+# 评测输出与离线课题包带有可复算的字节摘要
+docs/validation/device-privacy/20??-??-??/
+docs/validation/device-privacy/first-round-20??-??-??/
+docs/validation/device-privacy/pilot-20??-??-??/
+docs/validation/device-privacy/example-01/*.srh.json

@@ -94,7 +94,7 @@ function interactive(method: string, path: string): boolean {
   if (RESULTS_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (COMPUTE_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
   if (PAGES_INTERACTIVE_ROUTES.has(`${method} ${path}`)) return true;
-  if (path === '/mcp') return true;
+  if (path === '/mcp' || path === '/internal/pdf-engine/chat/completions') return true;
   if (/^\/auth(?:\/|$)/u.test(path) && !/^\/auth\/me(?:\/pins(?:\/|$)|$)/u.test(path)) return true;
   if (/^\/auth\/me\/tokens(?:\/|$)/u.test(path)) return true;
   if (/^\/invites(?:\/|$)/u.test(path)) return true;

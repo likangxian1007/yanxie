@@ -1,4 +1,5 @@
 import type * as Y from 'yjs';
+import type { SlideAnim, SlideTransition } from '@srh/shared';
 import type { PmNode } from './richtext';
 
 /**
@@ -172,4 +173,8 @@ export interface SlideModel {
   notes: string;
   /** 页标题：标题占位符的文字，没有时取第一个文本框的第一行 */
   title: string;
+  /** 进入这一页的切换效果（null = 无，放映时用默认的轻淡入） */
+  transition: SlideTransition | null;
+  /** 元素动画，按播放顺序（指向已删除元素的已过滤掉） */
+  anims: SlideAnim[];
 }

@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# 部署 / 更新（可重复执行）：拉取代码 → 部署前备份 → 构建 → 启动（启动时自动迁移）→ 健康检查 → 刷新反向代理 → 清理本项目旧镜像。
+# 部署 / 更新（可重复执行）：拉取代码 → 升级前加密恢复点 → 构建 → 启动（启动时自动迁移）→ 健康检查 → 刷新反向代理。
 # 用法（root，服务器上）：bash $APP_ROOT/tools/deploy/deploy.sh [分支或提交，默认 main]
 #   第一次：REPO_URL=https://github.com/<your-org>/yanxie.git bash deploy/deploy.sh
+# Start from a stable copy so checking out the release cannot replace the running tools.
 set -euo pipefail
 
-# 本脚本位于会被 git checkout 改写的目录里：先拷贝到临时文件再执行，避免运行中途被替换
-if [ -z "${SRH_DEPLOY_REEXEC:-}" ]; then
-  tmp_self=$(mktemp /tmp/srh-deploy.XXXXXX.sh)
-  cp "$0" "$tmp_self"
-  SRH_DEPLOY_REEXEC=1 exec bash "$tmp_self" "$@"
+if [ -z "${SRH_DEPLOY_RUNNER:-}" ]; then
+  runner=$(mktemp -d)
+  cp -R "$(cd "$(dirname "$0")" && pwd)/." "$runner"
+  SRH_DEPLOY_RUNNER="$runner" exec bash "$runner/deploy.sh" "$@"
 fi
-trap 'rm -f "$0"' EXIT
 
 APP_ROOT=${APP_ROOT:-/opt/yanxie}
 APP_DIR="$APP_ROOT/app"
@@ -18,112 +17,121 @@ ENV_FILE="$APP_ROOT/.env"
 REF=${1:-${DEPLOY_REF:-main}}
 # 第一次克隆时使用的仓库地址（必填，例如 https://github.com/<your-org>/yanxie.git）；已有检出时可不填
 REPO_URL=${REPO_URL:-}
-PROJECT=${COMPOSE_PROJECT_NAME:-srh}
+. "$SRH_DEPLOY_RUNNER/security.sh"
 
-log() { printf '\033[1;32m[deploy]\033[0m %s\n' "$*"; }
-die() { printf '\033[1;31m[deploy]\033[0m %s\n' "$*" >&2; exit 1; }
+log() { printf '[deploy] %s\n' "$*"; }
+cleanup() {
+  local result=$?
+  if [ "$result" -ne 0 ] && [ "${deployment_started:-0}" = 1 ]; then
+    "${DC[@]}" stop app >/dev/null 2>&1 || log '请手动停止本次启动的应用'
+    log '切换未完成，应用停止写入。按恢复手册核对恢复点及目标版本。'
+  fi
+  [ -z "${pending_tools:-}" ] || rm -rf -- "$pending_tools"
+  security_release_lock
+  rm -rf -- "$SRH_DEPLOY_RUNNER"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-[ -f "$ENV_FILE" ] || die "缺少 $ENV_FILE，先运行 deploy/bootstrap-server.sh"
-APP_PORT=$(sed -n 's/^APP_PORT=//p' "$ENV_FILE" | tail -1); APP_PORT=${APP_PORT:-8787}
-HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:$APP_PORT/api/health}
-grep -q '^LLM_API_KEY=.\+' "$ENV_FILE" || log "警告：$ENV_FILE 里 LLM_API_KEY 为空，AI 功能将不可用"
-
-# 并发保护：同一时间只允许一个部署
+[ -f "$ENV_FILE" ] || security_die '环境配置缺失，请先运行 bootstrap-server.sh'
+# Honor the old lock too while a site first transitions from the old runner.
 exec 9>"$APP_ROOT/.deploy.lock"
-flock -n 9 || die "已有部署在进行"
+flock -n 9 || security_die '已有部署在进行'
+security_acquire_lock "$APP_ROOT"
 
-if [ ! -d "$APP_DIR/.git" ]; then
-  [ -n "$REPO_URL" ] || die "$APP_DIR 还没有仓库检出：请设置 REPO_URL（例如 REPO_URL=https://github.com/<your-org>/yanxie.git）"
-  log "克隆仓库"
+security_configure
+PROJECT=${COMPOSE_PROJECT_NAME:-$(deployment_value COMPOSE_PROJECT_NAME)}
+PROJECT=${PROJECT:-srh}
+APP_PORT=${APP_PORT:-$(deployment_value APP_PORT)}
+APP_PORT=${APP_PORT:-8787}
+PUBLIC_PORT=${PUBLIC_PORT:-$(deployment_value PUBLIC_PORT)}
+PROXY=${PROXY:-$(deployment_value PROXY)}
+HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:$APP_PORT/api/health}
+security_preflight
+if [ "$YANXIE_SECURITY" = protected ]; then
+  [ "$PROXY" = external ] || security_die '正式保护档部署需要 PROXY=external，先由现有 HTTPS 代理接管站点'
+  security_check_tls
+  security_check_http
+fi
+
+if [ ! -e "$APP_DIR/.git" ]; then
+  [ -n "$REPO_URL" ] || security_die "$APP_DIR 还没有仓库检出：请设置 REPO_URL（例如 REPO_URL=https://github.com/<your-org>/yanxie.git）"
   git clone -q "$REPO_URL" "$APP_DIR"
 fi
-
-# 部署工具（proxy.sh、backup.sh、代理模板）留一份副本：目标提交里没有 deploy/ 时（比如测试一个应用分支）用副本
-TOOLS_COPY="$APP_ROOT/tools/deploy"
-save_tools() { if [ -f "$APP_DIR/deploy/proxy.sh" ]; then rm -rf "$TOOLS_COPY"; mkdir -p "$(dirname "$TOOLS_COPY")"; cp -r "$APP_DIR/deploy" "$TOOLS_COPY"; fi; }
-save_tools
-
-log "拉取 $REF"
 git -C "$APP_DIR" fetch -q --prune origin
-git -C "$APP_DIR" checkout -q --detach "origin/$REF" 2>/dev/null || git -C "$APP_DIR" checkout -q --detach "$REF"
-git -C "$APP_DIR" reset -q --hard
-git -C "$APP_DIR" clean -qfd -e .env
-COMMIT=$(git -C "$APP_DIR" rev-parse --short HEAD)
-log "当前提交 $COMMIT"
-# 前端版本徽标显示的构建提交（docker-compose.yml 的构建参数）
-export BUILD_SHA=$COMMIT
-if [ -f "$APP_DIR/deploy/proxy.sh" ]; then
-  save_tools
-  TOOLS_BASE="$APP_DIR"
-else
-  [ -f "$TOOLS_COPY/proxy.sh" ] || die "提交 $COMMIT 里没有 deploy/，服务器上也没有部署工具副本"
-  log "提交 $COMMIT 里没有 deploy/，使用部署工具副本 $TOOLS_COPY"
-  TOOLS_BASE="$APP_ROOT/tools"
-fi
+candidate=$(git -C "$APP_DIR" rev-parse --verify "origin/$REF^{commit}" 2>/dev/null ||
+  git -C "$APP_DIR" rev-parse --verify "$REF^{commit}")
+git -C "$APP_DIR" cat-file -e "$candidate:deploy/security.sh" ||
+  security_die '目标版本不支持加密恢复点。回退旧版请按恢复手册使用独立目标。'
 
 cd "$APP_DIR"
-[ -f docker-compose.yml ] || die "仓库 $COMMIT 里还没有 docker-compose.yml"
-# compose 里 app 用 env_file: .env，指向服务器上唯一的那份 .env（不进仓库）
+[ -z "$(git status --porcelain)" ] || security_die '发布检出含本地改动，请先核对后再部署'
+git checkout -q --detach "$candidate"
+BUILD_SHA=$(git rev-parse --short HEAD)
+export BUILD_SHA
 ln -sfn "$ENV_FILE" "$APP_DIR/.env"
 DC=(docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml)
-[ -f deploy/docker-compose.prod.yml ] && DC+=(-f deploy/docker-compose.prod.yml)
+[ ! -f deploy/docker-compose.prod.yml ] || DC+=(-f deploy/docker-compose.prod.yml)
+[ -z "$CREDENTIAL_KEYRING_FILE" ] || DC+=(-f deploy/compose.credentials.yml)
+security_check_compose "${DC[@]}"
+deployment_check_database "$PROJECT"
+if [ "$DEPLOYMENT_HAS_DATA" = 1 ]; then security_check_recipient; fi
 
-# 已有数据库时先备份，再动结构
-if "${DC[@]}" ps --status running --services 2>/dev/null | grep -qx db; then
-  log "部署前备份"
-  APP_ROOT="$APP_ROOT" bash "$TOOLS_BASE/deploy/backup.sh" || log "备份失败（继续部署）"
-fi
-
-# 部署子路径（可选）：环境变量 WEB_BASE_PATH 优先，其次 .env 里的 WEB_BASE_PATH，默认 /
-if [ -z "${WEB_BASE_PATH:-}" ]; then
-  WEB_BASE_PATH=$(sed -n 's/^WEB_BASE_PATH=//p' "$ENV_FILE" | tail -1)
-fi
-export WEB_BASE_PATH=${WEB_BASE_PATH:-/}
-
-log "构建镜像（前端子路径 $WEB_BASE_PATH）"
+log "构建 $BUILD_SHA"
 "${DC[@]}" build --pull
-# Notebook 计算环境镜像（app 按「课题 × 环境」用它们起隔离容器，不由 compose 直接运行）。
-# 构建哪些环境由 .env 的 KERNEL_ENVS 决定（空格分隔，默认只有 general）；每个环境构建时自检，
-# 自检失败该环境保留旧镜像、部署继续（界面上仍显示旧的自检日期）。锁文件没变时 Docker 层缓存命中，几秒完成。
 if [ -f deploy/kernel/build-env.sh ]; then
-  # 值可能被写成 KERNEL_ENVS="general social" 或 'general social'，去掉两端引号再按空格拆
-  KERNEL_ENVS=$(sed -n 's/^KERNEL_ENVS=//p' "$ENV_FILE" | tail -1 | tr -d "\"'"); KERNEL_ENVS=${KERNEL_ENVS:-general}
-  KERNEL_IMAGE_PREFIX=$(sed -n 's/^KERNEL_IMAGE_PREFIX=//p' "$ENV_FILE" | tail -1 | tr -d "\"'")
+  KERNEL_ENVS=${KERNEL_ENVS:-$(deployment_value KERNEL_ENVS)}
+  KERNEL_IMAGE_PREFIX=${KERNEL_IMAGE_PREFIX:-$(deployment_value KERNEL_IMAGE_PREFIX)}
   export KERNEL_IMAGE_PREFIX=${KERNEL_IMAGE_PREFIX:-srh-kernel}
-  for env_id in $KERNEL_ENVS; do
+  for env_id in ${KERNEL_ENVS:-general}; do
     log "构建计算环境 $env_id"
-    bash deploy/kernel/build-env.sh "$env_id" >/dev/null || log "警告：计算环境 $env_id 构建或自检失败，沿用旧镜像"
+    bash deploy/kernel/build-env.sh "$env_id" >/dev/null || log "计算环境 $env_id 构建或自检失败，沿用旧镜像"
   done
-  # 删掉自检报告标签替换后留下的无名旧层（只删本项目的内核镜像）
-  docker image prune -f --filter "label=srh.env" >/dev/null || true
+fi
+if [ "$DEPLOYMENT_HAS_DATA" = 1 ]; then
+  "${DC[@]}" up -d --no-recreate --wait db
+  log '暂停写入并保存升级前恢复点'
+  COMPOSE_PROJECT_NAME="$PROJECT" APP_ROOT="$APP_ROOT" YANXIE_OPERATION_LOCKED=1 \
+    YANXIE_STORAGE_VOLUME="$COMPOSE_STORAGE_VOLUME" \
+    bash "$SRH_DEPLOY_RUNNER/backup.sh" --hold || security_die '备份失败，停止升级'
 fi
 
-log "启动服务（应用启动时自动执行数据库迁移）"
+deployment_started=1
+# A file bind pins the existing inode. Recreate app so a rotated keyring
+# installed by atomic rename is mounted on its new inode.
+if [ -n "$CREDENTIAL_KEYRING_FILE" ]; then "${DC[@]}" rm -f app; fi
 "${DC[@]}" up -d --remove-orphans
-
 if [ -n "${MIGRATE_CMD:-}" ]; then
-  log "执行迁移：$MIGRATE_CMD"
   "${DC[@]}" exec -T app sh -c "$MIGRATE_CMD"
 fi
 
-log "等待健康检查 $HEALTH_URL"
+log "等待 $BUILD_SHA 就绪"
 for _ in $(seq 1 60); do
-  if curl -fs -o /dev/null "$HEALTH_URL"; then
-    log "应用已就绪：$COMMIT"
-    APP_ROOT="$APP_ROOT" APP_DIR="$TOOLS_BASE" bash "$TOOLS_BASE/deploy/proxy.sh"
-    # Notebook 内核网络收紧（幂等）：内核不能主动连 app 和宿主机端口
-    if [ -f "$TOOLS_BASE/deploy/kernel-firewall.sh" ]; then
-      bash "$TOOLS_BASE/deploy/kernel-firewall.sh" >/dev/null || log "警告：内核防火墙规则没装上，见 deploy/kernel-firewall.sh --status"
+  if curl -fs --max-time 5 -o /dev/null "$HEALTH_URL"; then
+    APP_ROOT="$APP_ROOT" APP_DIR="$APP_DIR" PROXY="$PROXY" bash deploy/proxy.sh
+    if [ -f deploy/kernel-firewall.sh ]; then
+      bash deploy/kernel-firewall.sh >/dev/null || log '内核防火墙刷新失败，见 deploy/kernel-firewall.sh --status'
     fi
-    echo "$(date -Is) $COMMIT" >> "$APP_ROOT/deploy-history.log"
-    # 只清理本项目的悬空镜像，不碰同机其他服务
+    if [ "$YANXIE_SECURITY" = protected ]; then
+      security_public_health || security_die '公开 HTTPS 健康检查失败'
+      security_check_http
+    fi
+
+    mkdir -p "$APP_ROOT/tools"
+    pending_tools=$(mktemp -d "$APP_ROOT/tools/.deploy.XXXXXXXX")
+    cp -R "$APP_DIR/deploy/." "$pending_tools"
+    rm -rf -- "$APP_ROOT/tools/deploy"
+    mv "$pending_tools" "$APP_ROOT/tools/deploy"
+    pending_tools=''
+    printf '%s %s\n' "$(date -Is)" "$BUILD_SHA" >> "$APP_ROOT/deploy-history.log"
     docker image prune -f --filter "label=com.docker.compose.project=$PROJECT" >/dev/null || true
-    log "上线成功：$(sed -n 's/^PUBLIC_URL=//p' "$ENV_FILE" | tail -1)"
+    deployment_started=0
+    log "上线成功：$BUILD_SHA"
     exit 0
   fi
   sleep 3
 done
 
 "${DC[@]}" ps
-"${DC[@]}" logs --tail 80
-die "健康检查失败（$COMMIT）"
+security_die "健康检查失败：$BUILD_SHA"

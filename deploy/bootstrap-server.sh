@@ -28,7 +28,7 @@ APP_PORT=${APP_PORT:-8787}
 
 log "基础软件"
 need=()
-for p in ca-certificates curl gnupg git jq openssl; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
+for p in age ca-certificates curl gnupg git jq openssl python3; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ ${#need[@]} -gt 0 ]; then apt-get update -qq; apt-get install -y -qq "${need[@]}" >/dev/null; fi
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -56,7 +56,7 @@ fi
 systemctl enable --now docker >/dev/null
 docker compose version >/dev/null 2>&1 || { apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1 || apt-get install -y -qq docker-compose-v2 >/dev/null; }
 
-if ! swapon --show | grep -q .; then
+if [ "${YANXIE_SECURITY:-standard}" = standard ] && ! swapon --show | grep -q .; then
   log "创建 ${SWAP_SIZE} swap"
   fallocate -l "$SWAP_SIZE" /swapfile
   chmod 600 /swapfile
@@ -102,6 +102,7 @@ if [ ! -f "$APP_ROOT/.env" ]; then
   ip=$(curl -fsS4 --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
   if [ -n "$DOMAIN" ]; then url="https://$DOMAIN"
   elif [ "$PUBLIC_PORT" = 80 ]; then url="http://$ip"; else url="http://$ip:$PUBLIC_PORT"; fi
+  umask 077
   cat > "$APP_ROOT/.env" <<EOF
 # 研协生产环境变量。只在服务器上，不进仓库。改完执行 deploy.sh 生效。
 NODE_ENV=production
@@ -112,7 +113,11 @@ APP_PORT=$APP_PORT
 PUBLIC_PORT=$PUBLIC_PORT
 # 对外域名：设了就由 Caddy 自动签发 HTTPS；留空则按 IP:PUBLIC_PORT 提供 HTTP
 DOMAIN=$DOMAIN
-PUBLIC_URL=$url
+PUBLIC_URL=${PUBLIC_URL:-$url}
+PROXY=${PROXY:-auto}
+YANXIE_SECURITY=${YANXIE_SECURITY:-standard}
+YANXIE_BACKUP_RECIPIENT=${YANXIE_BACKUP_RECIPIENT:-}
+CREDENTIAL_KEYRING_FILE=${CREDENTIAL_KEYRING_FILE:-}
 SESSION_SECRET=$(openssl rand -hex 32)
 POSTGRES_USER=srh
 POSTGRES_DB=srh
@@ -125,6 +130,7 @@ LLM_MODEL=deepseek-chat
 LLM_MODEL_REASONING=deepseek-reasoner
 STORAGE_DIR=/data/storage
 EOF
+  umask 022
 fi
 chmod 600 "$APP_ROOT/.env"
 

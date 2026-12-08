@@ -37,7 +37,7 @@ export const llmProviders = pgTable(
       .references(() => projects.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     baseUrl: text('base_url').notNull(),
-    /** 明文存库（同 .env 的信任级别）；接口永不回显 */
+    /** 存带版本与密钥编号的密文，空串表示未配置。接口只回显是否已设置。 */
     apiKey: text('api_key').notNull().default(''),
     thinkingFormat: text('thinking_format').$type<ThinkingFormat>().notNull().default('openai'),
     models: jsonb('models').$type<ProviderModelRow[]>().notNull(),
@@ -63,9 +63,9 @@ export const mcpServers = pgTable(
     transport: text('transport').$type<McpTransport>().notNull(),
     command: text('command').notNull().default(''),
     args: textArray('args'),
-    env: jsonObject<Record<string, string>>('env'),
+    env: jsonObject<Record<string, string>>('env'), // 保留键名，每个值独立加密
     url: text('url').notNull().default(''),
-    headers: jsonObject<Record<string, string>>('headers'),
+    headers: jsonObject<Record<string, string>>('headers'), // 保留键名，每个值独立加密
     enabled: boolean('enabled').notNull().default(true),
     disabledTools: textArray('disabled_tools'),
     roles: textArray('roles').$type<AgentRole[]>(),

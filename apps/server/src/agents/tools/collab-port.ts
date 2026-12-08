@@ -45,6 +45,12 @@ export type AgentDocEdit =
         title: string;
         body: string;
         layout?: 'title' | 'content' | 'two-column' | 'section';
+        notes?: string;
+        /** 切换 / 逐段出现 / 自动入场 / 背景指令（同 @srh/shared SlideInput） */
+        transition?: string;
+        build?: string;
+        enter?: string;
+        bg?: string;
       }[];
     };
 

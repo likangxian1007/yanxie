@@ -93,6 +93,8 @@ updated: 2026-11-24
   | `interactive-pages`    | agent 发布页面 → 页面与版本表 → 回复卡片 → 聊天旁面板按版本取 HTML → 不同源的沙箱 iframe            |
   | `pdf-translate`        | 翻译 PDF：查缓存 → 分流本地或云端 → 本地失败整篇交云端重做 → 双语对照 PDF                           |
   | `subagent-fanout`      | 主 agent 用 spawn_subagent 派出并行子 agent → 只读工具循环 → 进度推给页面 → 结论随唤醒交回          |
+  | `slides-motion`        | 幻灯片动画：页上的切换与动画数据 → 按单击分步 → 放映逐步播放、平滑过渡 → 导出 PPTX 写入动画         |
+  | `desktop-control`      | 研协本机助手的电脑控制：只发给电脑主人 → 本机开关与确认 → UIA 编号清单 → 哈希链审计 → 紧急停止      |
 
   需要新的示意图时在 `src/diagrams/` 加组件并在 `src/diagrams/index.ts` 登记。
 

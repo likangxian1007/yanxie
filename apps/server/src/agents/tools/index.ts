@@ -2,6 +2,8 @@ import type { AgentRole } from '@srh/shared';
 import type { AppContext } from '../../context';
 import { collabTools } from './collab';
 import { computeTools } from './compute';
+import { computerTools } from './computer';
+import { toolAllowedInDeployment } from './deployment-policy';
 import { fileTools } from './files';
 import { githubTools } from './github';
 import { latexTools } from './latex';
@@ -44,8 +46,14 @@ export const ALL_TOOLS: ToolDef[] = [
   // ...resultTools,
   ...subagentTools,
   ...computeTools,
+  ...computerTools,
 ];
 
 export function toolsFor(ctx: AppContext, role: AgentRole): ToolDef[] {
-  return ALL_TOOLS.filter((t) => t.roles.includes(role) && (t.enabled?.(ctx) ?? true));
+  return ALL_TOOLS.filter(
+    (t) =>
+      toolAllowedInDeployment(ctx.config, t.name) &&
+      t.roles.includes(role) &&
+      (t.enabled?.(ctx) ?? true),
+  );
 }

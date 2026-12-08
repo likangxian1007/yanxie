@@ -10,9 +10,16 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { McpState, McpToolInfo } from '@srh/shared';
+import type { AppConfig } from '../../config';
 import type { AppContext } from '../../context';
 import { mcpServers } from '../../db/schema';
-import { describeMcpError, mcpFetch } from '../../modules/harness/mcp-net';
+import { openCredential, redactCredentialValues } from '../../lib/credentials';
+import {
+  classifyMcpError,
+  describeMcpError,
+  mcpFetch,
+  McpNetError,
+} from '../../modules/harness/mcp-net';
 import {
   defineTool,
   ToolError,
@@ -49,6 +56,7 @@ interface Conn {
   client: Client;
   tools: RawTool[];
   instructions: string;
+  redact: (text: string) => string;
   lastUsed: number;
 }
 
@@ -115,23 +123,33 @@ function makeTransport(row: McpServerRow): Transport {
     : new StreamableHTTPClientTransport(url, opts);
 }
 
-async function openConn(row: McpServerRow): Promise<Conn> {
+async function openConn(config: AppConfig, row: McpServerRow): Promise<Conn> {
+  const field = row.transport === 'stdio' ? 'env' : 'headers';
+  const values = Object.fromEntries(
+    Object.entries(row[field]).map(([name, stored]) => [
+      name,
+      openCredential(config, stored, `mcp.${field}`, row.id, name),
+    ]),
+  );
+  const secrets = Object.values(values);
+  const redact = (text: string) => redactCredentialValues(text, secrets);
   const client = new Client({ name: 'srh-agent', version: '0.1.0' });
-  const transport = makeTransport(row);
   try {
+    const transport = makeTransport({ ...row, [field]: values });
     await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, '连接');
     const listed = await withTimeout(client.listTools(), CONNECT_TIMEOUT_MS, '列出工具');
     const tools = listed.tools.slice(0, MAX_TOOLS_PER_SERVER).map((t) => ({
       name: t.name,
       exposedName: exposedToolName(row.name, t.name),
-      description: (t.description ?? '').slice(0, 1500),
+      description: redact(t.description ?? '').slice(0, 1500),
       inputSchema: normalizeSchema(t.inputSchema as Record<string, unknown> | undefined),
     }));
-    const instructions = (client.getInstructions() ?? '').slice(0, MAX_INSTRUCTION_CHARS);
-    return { key: configKey(row), client, tools, instructions, lastUsed: Date.now() };
+    const instructions = redact(client.getInstructions() ?? '').slice(0, MAX_INSTRUCTION_CHARS);
+    return { key: configKey(row), client, tools, instructions, redact, lastUsed: Date.now() };
   } catch (err) {
     await client.close().catch(() => undefined);
-    throw err;
+    const error = classifyMcpError(err);
+    throw new McpNetError(redact(error.message), error.kind);
   }
 }
 
@@ -144,7 +162,7 @@ function normalizeSchema(s: Record<string, unknown> | undefined): Record<string,
 }
 
 /** 取连接（复用 / 配置变化时重连）；失败抛错并记进状态 */
-export async function getConn(row: McpServerRow): Promise<Conn> {
+export async function getConn(config: AppConfig, row: McpServerRow): Promise<Conn> {
   const key = configKey(row);
   const existing = conns.get(row.id);
   if (existing && existing.key === key) {
@@ -156,7 +174,7 @@ export async function getConn(row: McpServerRow): Promise<Conn> {
   if (inflight) return inflight;
   const prev = statuses.get(row.id);
   statuses.set(row.id, { state: 'connecting', error: null, tools: prev?.tools ?? [] });
-  const p = openConn(row)
+  const p = openConn(config, row)
     .then((conn) => {
       conns.set(row.id, conn);
       statuses.set(row.id, { state: 'ready', error: null, tools: conn.tools });
@@ -225,10 +243,10 @@ export function serverStatus(row: McpServerRow): {
 }
 
 /** 重新连接并列工具（设置页「刷新」/ 保存后） */
-export async function refreshServer(row: McpServerRow): Promise<void> {
+export async function refreshServer(config: AppConfig, row: McpServerRow): Promise<void> {
   await closeServer(row.id);
   if (!row.enabled) return;
-  await getConn(row).catch(() => undefined);
+  await getConn(config, row).catch(() => undefined);
 }
 
 function renderContent(result: { content?: unknown; structuredContent?: unknown }): string {
@@ -247,15 +265,18 @@ function renderContent(result: { content?: unknown; structuredContent?: unknown 
 }
 
 export async function callMcpTool(
+  config: AppConfig,
   row: McpServerRow,
   toolName: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<string> {
-  let conn: Conn;
+  if (config.YANXIE_SECURITY === 'protected')
+    throw new ToolError('保护档禁止 agent 调用外部 MCP 工具');
+  let conn: Conn | undefined;
   let result: unknown;
   try {
-    conn = await getConn(row);
+    conn = await getConn(config, row);
     result = await withTimeout(
       conn.client.callTool({ name: toolName, arguments: args }, undefined, {
         signal,
@@ -266,10 +287,11 @@ export async function callMcpTool(
     );
   } catch (err) {
     if (err instanceof ToolError || signal?.aborted) throw err;
-    throw new ToolError(`MCP 服务器「${row.name}」调用失败：${describeMcpError(err)}`);
+    const message = describeMcpError(err);
+    throw new ToolError(`MCP 服务器「${row.name}」调用失败：${conn?.redact(message) ?? message}`);
   }
   conn.lastUsed = Date.now();
-  const text = renderContent(result as { content?: unknown });
+  const text = conn.redact(renderContent(result as { content?: unknown }));
   if ((result as { isError?: boolean }).isError)
     throw new ToolError(`MCP 工具返回错误：${text.slice(0, 2000)}`);
   return text;
@@ -316,12 +338,14 @@ export async function mcpForSession(
   session: SessionRow,
   thread: ThreadRow | null,
 ): Promise<SessionMcp> {
-  const servers = await serversForSession(ctx, session, thread);
   const out: SessionMcp = { tools: [], instructions: [], failures: [] };
+  // 设置页主动刷新仍可测试连接；agent 连工具定义和说明都不会主动获取。
+  if (ctx.config.YANXIE_SECURITY === 'protected') return out;
+  const servers = await serversForSession(ctx, session, thread);
   const results = await Promise.all(
     servers.map(async (row) => {
       try {
-        return { row, conn: await getConn(row) };
+        return { row, conn: await getConn(ctx.config, row) };
       } catch (err) {
         return { row, error: describeMcpError(err) };
       }
@@ -347,7 +371,7 @@ export async function mcpForSession(
           jsonSchema: t.inputSchema,
           run: async (tc, args) => {
             await tc.setActivity(`正在调用 ${row.name} 的 ${t.name}`);
-            return callMcpTool(row, t.name, args as Record<string, unknown>);
+            return callMcpTool(ctx.config, row, t.name, args as Record<string, unknown>);
           },
         }),
       );

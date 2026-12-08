@@ -265,6 +265,143 @@ describe('slides server model', () => {
     expect(target.getMap(SLIDES_META_FIELD).get('w')).toBe(720);
   });
 
+  it('markdown 的 theme / transition / build：写出切换、指向真实元素的动画和主题', () => {
+    const doc = new Y.Doc();
+    initContent(
+      doc,
+      'slides',
+      [
+        '---',
+        'theme: keynote',
+        'transition: push left 0.8s',
+        'build: rise',
+        '---',
+        '',
+        '# 发布会',
+        '副标题',
+        '',
+        '---',
+        '',
+        '## 要点',
+        '<!-- bg: linear-gradient(135deg, #0B1020, #4338CA) -->',
+        '- 一',
+        '- 二',
+        '- 三',
+        '',
+        '---',
+        '',
+        '## 收尾',
+        '<!-- transition: morph -->',
+        '<!-- build: none -->',
+        '<!-- enter: fade -->',
+        '谢谢',
+      ].join('\n'),
+      '发布会',
+    );
+    const theme = doc.getMap(SLIDES_META_FIELD).get('theme') as { id: string; bg: string };
+    expect(theme).toMatchObject({ id: 'midnight', bg: '#0A0B10' });
+    const [cover, points, end] = orderedSlides(doc);
+    expect(cover!.get('transition')).toEqual({ type: 'push', dur: 0.8, dir: 'left' });
+    expect(points!.get('bg')).toEqual({
+      type: 'gradient',
+      angle: 45,
+      stops: [
+        { pos: 0, color: '#0B1020' },
+        { pos: 1, color: '#4338CA' },
+      ],
+    });
+    const anims = points!.get('anims') as Array<{ id: string; el: string; by?: string }>;
+    const ids = [...(points!.get('elements') as Y.Map<Y.Map<unknown>>).keys()];
+    expect(anims).toHaveLength(1);
+    expect(anims[0]).toMatchObject({ id: 'a1', kind: 'in', effect: 'rise', trigger: 'click' });
+    expect(anims[0]!.by).toBe('para');
+    expect(ids).toContain(anims[0]!.el);
+    const body = (points!.get('elements') as Y.Map<Y.Map<unknown>>).get(anims[0]!.el)!;
+    expect(body.get('ph')).toBe('body');
+    expect(end!.get('transition')).toEqual({ type: 'morph', dur: 0.8 });
+    const endAnims = end!.get('anims') as Array<{ el: string; trigger: string; effect: string }>;
+    expect(endAnims.every((a) => a.trigger === 'with' && a.effect === 'fade')).toBe(true);
+    const endIds = new Set((end!.get('elements') as Y.Map<unknown>).keys());
+    expect(endAnims.every((a) => endIds.has(a.el))).toBe(true);
+  });
+
+  it('读回的 markdown 带主题 / 切换 / 动画 / 背景注释，再解析得到同样的设置', () => {
+    const doc = new Y.Doc();
+    initContent(
+      doc,
+      'slides',
+      '---\ntheme: aurora\n---\n\n## 开场\n<!-- transition: morph -->\n<!-- enter: fade -->\n\n## 要点\n<!-- transition: wipe up 1.2s -->\n<!-- build: fly left -->\n<!-- bg: #0B1020 -->\n- 一\n- 二',
+      'x',
+    );
+    const md = toMarkdown(doc, 'slides');
+    expect(md).toContain('<!-- theme: aurora -->');
+    expect(md).toContain('<!-- transition: morph 0.8s -->');
+    expect(md).toContain('<!-- enter: fade -->');
+    expect(md).toContain('<!-- transition: wipe up 1.2s -->');
+    expect(md).toContain('<!-- build: fly left -->');
+    expect(md).toContain('<!-- bg: #0B1020 -->');
+    expect(md).not.toContain('> ');
+    // 往返：用读回的 markdown 整篇重写，设置不变
+    const before = orderedSlides(doc).map((m) => [m.get('transition'), m.get('bg')]);
+    doc.getMap(SLIDES_META_FIELD).delete('theme');
+    applyEdit(doc, 'slides', { op: 'replace_all', markdown: md });
+    expect(orderedSlides(doc).map((m) => [m.get('transition'), m.get('bg')])).toEqual(before);
+    expect((doc.getMap(SLIDES_META_FIELD).get('theme') as { id: string }).id).toBe('aurora');
+    expect(toMarkdown(doc, 'slides')).toBe(md);
+  });
+
+  it('编辑器里设的自定义动画读回时概括成 anims 数量，不进备注', () => {
+    const doc = new Y.Doc();
+    initContent(doc, 'slides', '## 一\n- 甲\n- 乙', 'x');
+    const page = orderedSlides(doc)[0]!;
+    const [a, b] = [...(page.get('elements') as Y.Map<unknown>).keys()];
+    page.set('anims', [
+      { id: 'a1', el: a, kind: 'emph', effect: 'pulse', trigger: 'click', dur: 0.5, delay: 0 },
+      { id: 'a2', el: b, kind: 'out', effect: 'fade', trigger: 'after', dur: 0.5, delay: 0 },
+      { id: 'a3', el: 'gone', kind: 'in', effect: 'fade', trigger: 'click', dur: 0.5, delay: 0 },
+    ]);
+    const md = toMarkdown(doc, 'slides');
+    expect(md).toContain('<!-- anims: 2 -->');
+    applyEdit(doc, 'slides', { op: 'replace_all', markdown: md });
+    expect(toMarkdown(doc, 'slides')).not.toContain('> anims');
+    expect(String(orderedSlides(doc)[0]!.get('notes'))).toBe('');
+  });
+
+  it('append_slides 的 transition / build / enter / bg 字段', () => {
+    const doc = new Y.Doc();
+    initContent(doc, 'slides', '## 封面', 'x');
+    applyEdit(doc, 'slides', {
+      op: 'append_slides',
+      slides: [
+        {
+          title: '结果',
+          body: '- 快 2 倍\n- 省一半显存',
+          transition: 'zoom 0.5s',
+          build: 'pop',
+          enter: 'fade',
+          bg: '#111827',
+        },
+        { title: '无动画', body: '正文', transition: 'none', build: 'none' },
+      ],
+    });
+    const [, res, plain] = orderedSlides(doc);
+    expect(res!.get('transition')).toEqual({ type: 'zoom', dur: 0.5 });
+    expect(res!.get('bg')).toEqual({ type: 'color', color: '#111827' });
+    const anims = res!.get('anims') as Array<{ id: string; el: string; trigger: string }>;
+    expect(anims.map((x) => [x.id, x.trigger])).toEqual([
+      ['a1', 'with'],
+      ['a2', 'click'],
+    ]);
+    const ids = new Set((res!.get('elements') as Y.Map<unknown>).keys());
+    expect(anims.every((x) => ids.has(x.el))).toBe(true);
+    expect(plain!.get('transition')).toBeUndefined();
+    expect(plain!.get('anims')).toBeUndefined();
+    const md = toMarkdown(doc, 'slides');
+    expect(md).toContain('<!-- transition: zoom 0.5s -->');
+    expect(md).toContain('<!-- enter: fade -->');
+    expect(md).toContain('<!-- build: pop -->');
+  });
+
   it('server-written pages sync to another replica unchanged', () => {
     const a = new Y.Doc();
     initContent(a, 'slides', '## 一\n- 甲\n\n## 二\n- 乙', 'x');

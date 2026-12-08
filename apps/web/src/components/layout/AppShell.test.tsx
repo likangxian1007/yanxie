@@ -284,6 +284,11 @@ describe('AppShell', () => {
     for (const name of ['工作', '研究', '资料', '工具'])
       fireEvent.click(within(nav).getByRole('button', { name }));
     await waitFor(() => expect(nav.querySelectorAll('[data-collapsed-strip]')).toHaveLength(4));
+    // 收起动画结束前，展开的列表还在 DOM 里，同名链接会出现两次（CI 上偶发）：等它退场
+    await waitFor(() =>
+      expect(within(nav).getAllByRole('link', { name: '云主机与算力' })).toHaveLength(1),
+    );
+    await waitFor(() => expect(within(nav).getAllByRole('link', { name: '线程' })).toHaveLength(1));
     const icons = nav.querySelectorAll('a[data-nav-icon]');
     expect(icons).toHaveLength(14);
     expect(within(nav).getByRole('link', { name: '云主机与算力' })).toHaveAttribute(

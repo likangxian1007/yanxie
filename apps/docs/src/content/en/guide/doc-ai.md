@@ -87,6 +87,10 @@ The result box header has a small badge:
 
 Hover over the badge for the full explanation.
 
+:::tip Use the models on your own computer
+With the [Thinkloft Desktop Assistant](/guide/desktop-client) installed and “Local models” switched on, the OpenVINO, Ollama or LM Studio models on your computer are also handed to the Thinkloft scheduler and can take these local tasks.
+:::
+
 ## Which tasks go to the local model
 
 ::diagram[hybrid-routing]

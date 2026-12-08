@@ -55,6 +55,7 @@
     "fast-formula-parser": "1.0.19",
     "fflate": "^0.8.3",
     "fractional-indexing": "^4.0.0",
+    "jszip": "^3.10.2",
     "katex": "^0.16.47",
     "lucide-react": "^1.61.0",
     "marked": "^18.1.1",

@@ -5,6 +5,7 @@ import { buildApp } from './app';
 import { loadConfig } from './config';
 import { createDb } from './db/client';
 import { migrationsFolder } from './db/migrate';
+import { synchronizeCredentials } from './lib/credentials/migrate';
 
 /**
  * 进程入口：读配置 → 连库 → （可选）迁移 → 启动 HTTP/WS → 优雅退出。
@@ -21,6 +22,12 @@ if (config.DB_AUTO_MIGRATE) {
   await db.migrate(migrationsFolder());
 } else {
   console.log('[启动 3/5] 自动迁移未启用，跳过');
+}
+try {
+  await synchronizeCredentials(config, db.db, 'migrate');
+} catch (err) {
+  await db.close();
+  throw err;
 }
 
 console.log('[启动 4/5] 正在注册接口与协作服务');

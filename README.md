@@ -84,6 +84,9 @@
 **📄 保版式 PDF 翻译**<br>
 整篇论文翻译成中文，保留原排版、公式和图表，输出仅译文和双语对照两种 PDF。
 
+**💻 研协本机助手（桌面客户端）**<br>
+装在成员自己电脑上的托盘小程序：用一次性配对码绑定账号，把电脑的本地模型和 Python 借给研协；在主人本机确认后，agent 可以看屏幕、点击、输入（computer use）。能力开关只能在电脑上改，网页只能查看和收回。
+
 </td>
 </tr>
 </table>
@@ -98,7 +101,7 @@
   <img src="docs/assets/f4-sheet.jpg" alt="协同表格与公式" width="32%">
 </p>
 
-还有：**多模型**（默认 DeepSeek，可选 OpenRouter 或任意 OpenAI 兼容服务）· **中英文界面** · **手机端适配**与亮/暗主题 · **API 令牌与 MCP 接入**（让外部 Agent 读写课题，默认关）· **群机器人通知**（默认关）· **按量计费**（默认关）。
+还有：**幻灯片动画与平滑过渡**（导出 PPTX 保留动画）· **算力多目标调度**（按时间、费用、隐私综合选节点）· **科研数据保护档**（受托模型与普通顾问分离、加密恢复点）· **多模型**（默认 DeepSeek，可选 OpenRouter 或任意 OpenAI 兼容服务）· **中英文界面** · **手机端适配**与亮/暗主题 · **API 令牌与 MCP 接入**（让外部 Agent 读写课题，默认关）· **群机器人通知**（默认关）· **按量计费**（默认关）。
 
 ## ✦ 部署到你的服务器
 
@@ -116,7 +119,7 @@
 curl -fsSL https://raw.githubusercontent.com/likangxian1007/yanxie/main/install.sh | bash
 ```
 
-脚本会检查 Docker（Linux 上没装可以代装）、内存和磁盘，然后一步步问你：模型 Key（可跳过）、管理员邮箱、访问方式（仅本机 / 局域网 IP / 绑定域名自动 HTTPS）、是否轻量模式（不跑 GROBID，适合 8 GB 以下内存）、是否开启算力网络和接入本机模型。答完自动生成带随机密钥的配置、构建、启动，并打印访问地址。之后 `bash install.sh update` 更新、`status` / `logs` / `stop` 管理。计费、充值、群通知、云主机租用在自部署里默认关闭。在一台全新的 Ubuntu 24.04（4 核 8 GB）上从零装好约 12 分钟。
+脚本会检查 Docker（Linux 上没装可以代装）、内存和磁盘，然后一步步问你：模型 Key（可跳过）、管理员邮箱、访问方式（仅本机 / 局域网 IP / 绑定域名自动 HTTPS）、是否轻量模式（不跑 GROBID，适合 8 GB 以下内存）、是否开启算力网络和接入本机模型。答完自动生成带随机密钥的配置、构建、启动，并打印访问地址。之后 `bash install.sh update` 更新、`status` / `logs` / `stop` 管理，`backup` 保存 age 加密恢复点（备份密钥见 [deploy/README.md](deploy/README.md)「备份与恢复」）。计费、充值、群通知、云主机租用在自部署里默认关闭。在一台全新的 Ubuntu 24.04（4 核 8 GB）上从零装好约 12 分钟。
 
 **需要每日备份、按提交部署等运维能力时，用服务器脚本（三步）：**
 
@@ -248,6 +251,8 @@ pnpm dev                 # 后端 :8787，前端 :5173
 | `BILLING_ENABLED`                        | 按量计费（默认关）                                                  |
 | `LOCAL_LLM_BASE_URL` / `LOCAL_LLM_MODEL` | 可选，本机模型（如 OVMS + Qwen3-4B）；都留空 = 全部走云端           |
 | `PDF_TRANSLATE_URL`                      | 可选，保版式 PDF 翻译服务地址（tools/pdf-translate）；留空 = 不启用 |
+| `YANXIE_BACKUP_RECIPIENT`                | age 备份公钥；备份和有数据的升级需要（install.sh 可在本机生成）     |
+| `YANXIE_SECURITY`                        | 保护档位 `standard`（默认）/ `protected`                            |
 
 ## ✦ 文档
 
@@ -255,6 +260,8 @@ pnpm dev                 # 后端 :8787，前端 :5173
 - [API.md](API.md)：REST / WebSocket / 事件契约
 - [deploy/README.md](deploy/README.md)：自托管部署、备份恢复、接入与通知
 - [docs/hybrid-local-setup.md](docs/hybrid-local-setup.md)：混合 AI 本机部分的一键安装与配置要求
+- [docs/desktop-client.md](docs/desktop-client.md)：研协本机助手（Windows exe 用 `pnpm build:desktop` 打包；macOS 为脚本安装，尚未在真机验证）
+- [docs/security/research-privacy.md](docs/security/research-privacy.md)：科研数据与意图保护使用手册（保护档、受托模型、普通顾问）
 - [CONTRIBUTING.md](CONTRIBUTING.md)：贡献指南（fork + PR、`pnpm check`、i18n）
 - [STYLE.md](STYLE.md)：界面规范
 - [AGENTS.md](AGENTS.md)：给 AI Agent 的开发守则
@@ -306,7 +313,8 @@ You can run Yanxie on your own lab server, so messages, documents and research d
 - **Group-meeting reports, kanban and web search.** Draft meeting reports from the project's context; track work on kanban boards and to-do lists; search the web through a self-hosted SearXNG plus Crossref, OpenAlex and arXiv.
 - **Hybrid AI (local Intel + cloud).** Light tasks such as polishing, translation and summarization run on a small model on your Intel iGPU, while complex reasoning goes to the cloud. Content is redacted before it leaves the machine, and calls fall back to the cloud automatically when the local model is unavailable.
 - **Layout-preserving PDF translation.** Translate a whole paper into Chinese while keeping the original layout, formulas and figures, as a translation-only PDF and a bilingual side-by-side PDF.
-- **Also included:** multiple models (DeepSeek by default; OpenRouter or any OpenAI-compatible endpoint, including self-hosted vLLM) · Chinese and English UI · mobile layout with light and dark themes · API tokens and MCP so external agents can read and write the project (off by default) · group-chat bot notifications (off by default) · usage-based billing (off by default).
+- **Yanxie Desktop Assistant (研协本机助手).** A tray app on members' own computers. Pair it with a one-time code to lend the computer's local models and Python to Yanxie; after the owner approves on the computer, an agent can see the screen, click and type (computer use, owner only). Capability switches can only be changed on the computer itself. The Windows exe is built with `pnpm build:desktop`; the macOS script install has not been tested on a real Mac yet. See [docs/desktop-client.md](docs/desktop-client.md).
+- **Also included:** slide animations and morph transitions (kept in PPTX export) · multi-objective compute scheduling (time, cost, privacy) · a protected mode for research data (trusted processor vs. ordinary advisor, encrypted recovery points) · multiple models (DeepSeek by default; OpenRouter or any OpenAI-compatible endpoint, including self-hosted vLLM) · Chinese and English UI · mobile layout with light and dark themes · API tokens and MCP so external agents can read and write the project (off by default) · group-chat bot notifications (off by default) · usage-based billing (off by default).
 
 ### Deploy on your own server
 
@@ -320,7 +328,7 @@ Yanxie is a self-hostable web app. For real use, deploy it on a Linux server, po
 curl -fsSL https://raw.githubusercontent.com/likangxian1007/yanxie/main/install.sh | bash
 ```
 
-The script checks Docker (and can install it on Linux), memory and disk, then asks a few questions: model key (skippable), admin email, how people reach it (this machine only / LAN IP / your domain with automatic HTTPS), lite mode (skips GROBID, for machines under 8 GB RAM), and whether to enable the compute network and a local model. It then writes a config with random secrets, builds, starts and prints the URL. Later: `bash install.sh update`, `status`, `logs`, `stop`. Billing, top-ups, group notifications and cloud-server rental are off in self-hosted installs. A fresh Ubuntu 24.04 box (4 vCPU, 8 GB) is up in about 12 minutes.
+The script checks Docker (and can install it on Linux), memory and disk, then asks a few questions: model key (skippable), admin email, how people reach it (this machine only / LAN IP / your domain with automatic HTTPS), lite mode (skips GROBID, for machines under 8 GB RAM), and whether to enable the compute network and a local model. It then writes a config with random secrets, builds, starts and prints the URL. Later: `bash install.sh update`, `status`, `logs`, `stop`, `backup` (age-encrypted recovery point; see [deploy/README.md](deploy/README.md) for the backup key). Billing, top-ups, group notifications and cloud-server rental are off in self-hosted installs. A fresh Ubuntu 24.04 box (4 vCPU, 8 GB) is up in about 12 minutes.
 
 **For daily backups and commit-pinned deploys, use the server scripts instead:**
 
@@ -424,7 +432,7 @@ Everything lives in `.env`; see [.env.example](.env.example) for the full list.
 
 ### Docs and contributing
 
-[ARCHITECTURE.md](ARCHITECTURE.md) (architecture and consistency design) · [API.md](API.md) (REST / WebSocket / event contracts) · [deploy/README.md](deploy/README.md) (self-hosting) · [docs/hybrid-local-setup.md](docs/hybrid-local-setup.md) (hybrid local AI setup) · [CONTRIBUTING.md](CONTRIBUTING.md) · [STYLE.md](STYLE.md) · [AGENTS.md](AGENTS.md) (rules for AI coding agents).
+[ARCHITECTURE.md](ARCHITECTURE.md) (architecture and consistency design) · [API.md](API.md) (REST / WebSocket / event contracts) · [deploy/README.md](deploy/README.md) (self-hosting) · [docs/hybrid-local-setup.md](docs/hybrid-local-setup.md) (hybrid local AI setup) · [docs/desktop-client.md](docs/desktop-client.md) (desktop assistant) · [CONTRIBUTING.md](CONTRIBUTING.md) · [STYLE.md](STYLE.md) · [AGENTS.md](AGENTS.md) (rules for AI coding agents).
 
 Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and make sure `pnpm check` passes. Yanxie is released under the [Apache License 2.0](LICENSE).
 

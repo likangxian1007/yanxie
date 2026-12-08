@@ -24,7 +24,7 @@ export const notifySubscriptions = pgTable(
     provider: text('provider').$type<NotifyProvider>().notNull().default('feishu'),
     name: text('name').notNull(),
     /**
-     * 完整群机器人地址（含密钥）。**只写不读**：任何接口都不返回它，
+     * 完整群机器人地址（含密钥）的密文。任何接口都不返回它，
      * 排查问题时也不要把它打进日志（日志里用 url_hint）。
      */
     url: text('url').notNull(),

@@ -43,4 +43,10 @@ export const COMPUTE_INTERACTIVE_ROUTES = new Set([
   'POST /compute/hosts/:id/files/delete',
   'POST /compute/hosts/:id/files/upload',
   'GET /compute/hosts/:id/terminal',
+  // 研协本机助手（docs/desktop-client.md）：配对码由网页会话签发，/pair 用配对码换节点令牌
+  'GET /compute/desktop',
+  'POST /compute/desktop/pair-codes',
+  'POST /compute/desktop/pair',
+  'POST /compute/desktop/:id/revoke',
+  'GET /compute/desktop/download/:name',
 ]);

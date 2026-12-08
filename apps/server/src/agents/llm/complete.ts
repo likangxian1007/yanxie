@@ -1,14 +1,12 @@
 import { ApiError } from '@srh/shared';
+import type { AppConfig } from '../../config';
 import type { AppContext } from '../../context';
 import type OpenAI from 'openai';
 import { createLlmClient, type LlmClient } from './client';
 import { clientFor, isDeepSeekUrl, resolveModel, thinkingParams } from './registry';
-import {
-  assertCanSpend,
-  chargeUsage,
-  type BillingContext,
-  type ProviderRef,
-} from '../../modules/billing/service';
+import { modelUsage } from '../../modules/billing/model-usage';
+import type { ProtectionTaskState } from './protection-context';
+import type { BillingContext, ProviderRef } from '../../modules/billing/service';
 
 /**
  * 对模型的统一调用层。agent 运行时只依赖 ChatModel 接口（测试里换成脚本化的假模型），
@@ -40,8 +38,15 @@ export interface ChatRequest {
    * 按注册表路由（agent 会话的模型与强度，ARCHITECTURE.md §7.6）。不传时走 .env 主 provider 的旧路径
    * （model: 'default' | 'reasoning'）。脚本化的测试模型可以忽略它。
    */
-  route?: { projectId: string; modelId: string | null; effort: string | null };
+  route?: {
+    projectId: string;
+    modelId: string | null;
+    effort: string | null;
+    threadId?: string | null;
+  };
   messages: ChatMessage[];
+  protectionIntent?: string;
+  protectionTask?: ProtectionTaskState;
   tools?: ChatToolSpec[];
   signal?: AbortSignal;
   /** 文字增量（流式） */
@@ -135,9 +140,15 @@ export function createRoutedChatModel(ctx: AppContext, fallback: ChatModel | nul
           : {}),
       };
       const res = await billed(ctx, r.provider, req, () =>
-        withRetry(req, () => streamOnce(clientFor(r.provider), r.info.model, req, extra)),
+        withRetry(req, () =>
+          streamOnce(clientFor(r.provider, ctx.config), r.info.model, req, extra),
+        ),
       );
-      return { ...res, model: r.id, effort: r.effort };
+      return {
+        ...res,
+        model: ctx.config.YANXIE_SECURITY === 'protected' ? res.model : r.id,
+        effort: r.effort,
+      };
     },
   };
 }
@@ -157,21 +168,26 @@ async function billed(
   req: ChatRequest,
   run: () => Promise<ChatResult>,
 ): Promise<ChatResult> {
-  if (!req.billing) return run();
-  await assertCanSpend(ctx, provider, req.billing);
-  const res = await run();
+  const meter = modelUsage(ctx, req.billing, provider, {
+    projectId: req.route?.projectId ?? req.billing?.projectId ?? null,
+    threadId: req.route?.threadId ?? null,
+    ...(req.protectionIntent === undefined ? {} : { intent: req.protectionIntent }),
+    ...(req.protectionTask ? { taskState: req.protectionTask } : {}),
+  });
+  await meter.authorize();
+  const res = await meter.request(run);
   const slash = res.model.indexOf('/');
   const bare =
     slash > 0 && res.model.startsWith(`${provider.id}/`) ? res.model.slice(slash + 1) : res.model;
-  await chargeUsage(ctx, req.billing, {
-    provider,
+  await meter.charge({
     model: bare,
     inputTokens: res.usage.input,
     cachedInputTokens: res.usage.cached,
     outputTokens: res.usage.output,
     costUsd: res.costUsd ?? null,
   });
-  return res;
+  const route = meter.route;
+  return route ? { ...res, model: `${route.processor}/${route.model}` } : res;
 }
 
 async function streamOnce(
@@ -258,15 +274,16 @@ async function streamOnce(
   };
 }
 
-let cached: { key: string; model: ChatModel } | null = null;
+const cached = new WeakMap<AppConfig, ChatModel>();
 
 function modelFor(ctx: AppContext): ChatModel {
-  const key = `${ctx.config.LLM_BASE_URL}|${ctx.config.LLM_MODEL}|${ctx.config.LLM_API_KEY.slice(-6)}`;
-  if (cached?.key === key) return cached.model;
+  const previous = cached.get(ctx.config);
+  if (previous) return previous;
   const llm = createLlmClient(ctx.config);
   if (!llm) throw new ApiError('llm_unavailable', '还没有配置模型密钥，暂时不能生成');
-  cached = { key, model: createChatModel(llm) };
-  return cached.model;
+  const model = createChatModel(llm);
+  cached.set(ctx.config, model);
+  return model;
 }
 
 interface TextInput {

@@ -27,6 +27,7 @@ import {
   type SciencePlacement,
 } from './science';
 import type { ComputeHub, LiveNode, StoredJob } from './service';
+import { ScienceProfiles, hostKey, planScienceJobMulti, scriptKey } from './multiobj';
 
 /**
  * 科研计算任务（docs/compute.md §5）：校验 → 展开参数网格 → 调度（本机 / 云端节点 / 临时开机）
@@ -52,6 +53,8 @@ export interface ScienceRec extends ScienceJob {
   timeoutSec: number;
   parts: SciencePart[];
   provisionRowId: string | null;
+  /** 性能画像用：脚本指纹 */
+  scriptKey: string | null;
   fileData: Map<string, Buffer>;
   sysLog: string[];
   onDone: ((j: ScienceRec) => void | Promise<void>)[];
@@ -122,6 +125,8 @@ export function definesRun(script: string): boolean {
 
 export class ScienceManager {
   readonly jobs = new Map<string, ScienceRec>();
+  /** 节点性能画像：每片真实运行结束后更新，供多目标规划预测时间 */
+  readonly profiles = new ScienceProfiles();
   private waiters = new Map<string, (() => void)[]>();
 
   constructor(
@@ -232,26 +237,38 @@ export class ScienceManager {
       const left = await this.provisioner.budgetLeft();
       budgetLeft = budgetLeft === null ? left : Math.min(budgetLeft, left);
     }
-    const plan = planScienceJob(
-      {
-        kind,
-        privacy,
-        cpuHours,
-        memGb,
-        cases: cases.length,
-        placement: input.placement,
-        nodeId: input.nodeId ?? null,
-        maxSlices: input.maxSlices,
-        cores: input.cores ?? null,
-      },
-      this.candidates(opts.userId),
-      {
-        preferLocal: policy.preferLocal,
-        allowCloud: policy.allowCloudFallback || input.placement === 'cloud',
-        cloudBudgetLeftUsd: budgetLeft,
-      },
-      offer,
-    );
+    const sKey = kind === 'script' ? scriptKey(input.script) : null;
+    const objective =
+      kind === 'benchmark'
+        ? 'rules'
+        : (input.objective ?? this.hub.ctx.config.COMPUTE_SCIENCE_OBJECTIVE);
+    const sProfile = {
+      kind,
+      privacy,
+      cpuHours,
+      memGb,
+      cases: cases.length,
+      placement: input.placement,
+      nodeId: input.nodeId ?? null,
+      maxSlices: input.maxSlices,
+      cores: input.cores ?? null,
+    };
+    const sPolicy = {
+      preferLocal: policy.preferLocal,
+      allowCloud: policy.allowCloudFallback || input.placement === 'cloud',
+      cloudBudgetLeftUsd: budgetLeft,
+    };
+    const plan =
+      objective === 'rules'
+        ? planScienceJob(sProfile, this.candidates(opts.userId), sPolicy, offer)
+        : planScienceJobMulti(
+            sProfile,
+            this.candidates(opts.userId),
+            sPolicy,
+            offer,
+            objective,
+            this.profiles.calibration(sKey),
+          );
 
     const id = newId('scienceJob');
     const decision: ComputeDecision = {
@@ -350,6 +367,7 @@ export class ScienceManager {
       timeoutSec: input.timeoutSec,
       parts,
       provisionRowId: null,
+      scriptKey: sKey,
       fileData: new Map(),
       sysLog: [],
       onDone: opts.onDone ? [opts.onDone] : [],
@@ -530,7 +548,29 @@ export class ScienceManager {
     });
   }
 
+  /** 把每片的真实耗时记进性能画像（基准测试与失败的片不记） */
+  private observe(rec: ScienceRec) {
+    if (rec.kind !== 'script') return;
+    for (const part of rec.parts) {
+      const s = rec.slices[part.sliceIndex]!;
+      if (s.status !== 'succeeded' || !s.metrics || !s.nodeId) continue;
+      const live = this.hub.live.get(s.nodeId);
+      const single = live?.info?.benchmark?.singleScore ?? part.placement.single ?? null;
+      if (!single) continue;
+      this.profiles.observe({
+        scriptKey: rec.scriptKey,
+        hostKey: hostKey(s.nodeId, part.placement.provision?.plan),
+        cases: s.caseEnd - s.caseStart,
+        cores: s.metrics.cores ?? part.placement.cores,
+        wallSec: s.metrics.wallSec,
+        cpuSec: s.metrics.cpuSec,
+        single,
+      });
+    }
+  }
+
   private async finish(rec: ScienceRec) {
+    this.observe(rec);
     const parts = rec.slices.map((s) => (s.jobId ? this.hub.jobs.get(s.jobId) : undefined));
     rec.results = mergeResults(
       parts.map((j) => j?.result?.results ?? []),

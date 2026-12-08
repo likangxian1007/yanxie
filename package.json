@@ -18,6 +18,8 @@
     "db:generate": "pnpm --filter @srh/server db:generate",
     "db:migrate": "pnpm --filter @srh/server db:migrate",
     "db:studio": "pnpm --filter @srh/server db:studio",
+    "build:desktop": "node tools/compute-node/build-desktop.mjs",
+    "build:desktop:mac": "node tools/compute-node/build-desktop.mjs --mac",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

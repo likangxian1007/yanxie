@@ -11,6 +11,8 @@ export * from './errors';
 export * from './api';
 export * from './api-collab';
 export * from './slides-collab';
+export * from './slides-motion';
+export * from './slides-themes';
 export * from './format';
 export * from './notebooks';
 export * from './desktop';

@@ -1,5 +1,11 @@
 import * as Y from 'yjs';
-import { YDOC_FIELD } from '@srh/shared';
+import {
+  YDOC_FIELD,
+  normalizeAnims,
+  normalizeTransition,
+  type SlideAnim,
+  type SlideTransition,
+} from '@srh/shared';
 import { shortId } from '../../shared/dom';
 import { splitColumns } from '../lib/markdown';
 import { cmpKey, initialKeys, isKey, keyAt, keysAt } from './order';
@@ -46,6 +52,8 @@ import type {
  *   elements: Y.Map<id, Y.Map>    元素（见下）
  *   bg: Fill | undefined          背景；没有时用主题背景色
  *   notes: Y.Text                 演讲者备注
+ *   transition: { type, dur, dir? } | undefined   进入这一页的切换效果（@srh/shared slides-motion.ts）
+ *   anims: SlideAnim[] | undefined                元素动画（按播放顺序；整体替换写入）
  *   （旧版字段 title / body：Y.Text，迁移后删除）
  *
  * 元素 Y.Map：id、type（text/shape/image/line/table）、x/y/w/h（pt）、rot（度）、z（层级键）、
@@ -505,7 +513,41 @@ export function readSlide(ref: SlideRef, deck: DeckInfo): SlideModel {
     elements,
     notes,
     title: slideTitle(elements),
+    transition: normalizeTransition(map.get('transition')),
+    anims: normalizeAnims(map.get('anims'), new Set(elements.map((e) => e.id))),
   };
+}
+
+/** 设置 / 清除页面切换 */
+export function setSlideTransition(
+  doc: Y.Doc,
+  maps: Y.Map<unknown>[],
+  t: SlideTransition | null,
+  origin: unknown,
+) {
+  doc.transact(() => {
+    for (const m of maps) {
+      if (t) m.set('transition', { ...t });
+      else m.delete('transition');
+    }
+  }, origin);
+}
+
+/** 整体写入一页的动画列表（顺序即播放顺序） */
+export function setSlideAnims(
+  doc: Y.Doc,
+  map: Y.Map<unknown>,
+  anims: SlideAnim[],
+  origin: unknown,
+) {
+  doc.transact(() => {
+    if (anims.length)
+      map.set(
+        'anims',
+        anims.map((a) => ({ ...a })),
+      );
+    else map.delete('anims');
+  }, origin);
 }
 
 export function slideTitle(elements: SlideElement[]): string {
@@ -592,6 +634,9 @@ export interface NewSlide {
   notes?: string;
   elements?: ElementInit[];
   bg?: Background | null;
+  transition?: SlideTransition | null;
+  /** el 指向 elements 里的 id（新建时需要先给元素定好 id） */
+  anims?: SlideAnim[];
 }
 
 export function createSlideMap(
@@ -619,6 +664,12 @@ export function createSlideMap(
   });
   m.set('elements', els);
   if (slide.bg) m.set('bg', slide.bg);
+  if (slide.transition) m.set('transition', { ...slide.transition });
+  if (slide.anims?.length)
+    m.set(
+      'anims',
+      slide.anims.map((a) => ({ ...a })),
+    );
   m.set('notes', new Y.Text(slide.notes ?? ''));
   return m;
 }

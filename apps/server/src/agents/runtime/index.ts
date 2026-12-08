@@ -5,6 +5,7 @@ import { agentSessions, agentWakeups, threads } from '../../db/schema';
 import { updateSession } from '../../modules/agents/service';
 import { listDueRoutines, markRoutineRan } from '../../modules/routines/service';
 import { createLlmClient } from '../llm/client';
+import { currentProtectionExperiment, withProtectionExperiment } from '../llm/protection-context';
 import { createChatModel, createRoutedChatModel, type ChatModel } from '../llm/complete';
 import { closeAllMcp, closeIdleMcp } from '../mcp/manager';
 import { runtimeHooks } from './hooks';
@@ -62,6 +63,10 @@ export function startAgentRuntime(
   const running = new Map<string, AbortController>();
   const again = new Set<string>();
   const queue: string[] = [];
+  const queuedExperiments = new Map<
+    string,
+    NonNullable<ReturnType<typeof currentProtectionExperiment>>
+  >();
   let stopped = false;
   let idleWaiters: (() => void)[] = [];
   let pendingRoutes = 0;
@@ -76,6 +81,8 @@ export function startAgentRuntime(
 
   function kick(sessionId: string) {
     if (stopped) return;
+    const experiment = currentProtectionExperiment();
+    if (experiment) queuedExperiments.set(sessionId, experiment);
     if (running.has(sessionId)) {
       again.add(sessionId);
       return;
@@ -110,7 +117,11 @@ export function startAgentRuntime(
       }
       const ac = new AbortController();
       running.set(sessionId, ac);
-      void runTurn({ ctx, model: chat, instanceId, signal: ac.signal }, sessionId)
+      const experiment = queuedExperiments.get(sessionId);
+      queuedExperiments.delete(sessionId);
+      void withProtectionExperiment(experiment, () =>
+        runTurn({ ctx, model: chat, instanceId, signal: ac.signal }, sessionId),
+      )
         .catch((err: unknown) => console.error('[agent] 调度出错', err))
         .then(async (outcome) => {
           running.delete(sessionId);
@@ -288,6 +299,7 @@ export function startAgentRuntime(
     await subagents.stopForSession(sessionId);
     const i = queue.indexOf(sessionId);
     if (i >= 0) queue.splice(i, 1);
+    queuedExperiments.delete(sessionId);
     // 跑的过程中又来的唤醒也不再续跑
     again.delete(sessionId);
     // 丢弃未处理的唤醒，避免停下后立刻又被拉起来
@@ -351,6 +363,7 @@ export function startAgentRuntime(
       }),
     stop: async () => {
       stopped = true;
+      queuedExperiments.clear();
       clearInterval(timer);
       offEvent();
       offWake();

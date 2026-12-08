@@ -339,6 +339,19 @@ export const ComputeHelloMsg = z.object({
       cloudInstanceId: z.string().max(80).nullish(),
     })
     .nullish(),
+  /** 研协本机助手（桌面客户端，docs/desktop-client.md）：本机主人打开了哪些能力 */
+  desktop: z
+    .object({
+      platform: z.string().max(40).default(''),
+      capabilities: z
+        .object({
+          inference: z.boolean().default(false),
+          scripts: z.boolean().default(false),
+          computerUse: z.boolean().default(false),
+        })
+        .default({ inference: false, scripts: false, computerUse: false }),
+    })
+    .nullish(),
 });
 export type ComputeHelloMsg = z.infer<typeof ComputeHelloMsg>;
 
@@ -448,6 +461,69 @@ export const ComputeJobResultMsg = z.object({
 });
 export type ComputeJobResultMsg = z.infer<typeof ComputeJobResultMsg>;
 
+// ---------------------------------------------------------------- 本机助手：电脑控制（docs/desktop-client.md）
+
+/** 电脑控制的动作（主站 → 本机助手 cu.action.action） */
+export const DesktopActionKind = z.enum([
+  'observe',
+  'screenshot',
+  'click',
+  'double_click',
+  'right_click',
+  'move',
+  'drag',
+  'scroll',
+  'type',
+  'key',
+  'focus_window',
+  'open',
+]);
+export type DesktopActionKind = z.infer<typeof DesktopActionKind>;
+
+/** 本机助手执行完一个电脑控制动作 */
+export const DesktopCuResultMsg = z.object({
+  type: z.literal('cu.result'),
+  id: z.string().max(80),
+  ok: z.boolean(),
+  /** 动作结果：observe 的窗口 / 元素、screenshot 的图片（base64）等 */
+  result: z.unknown().optional(),
+  error: z.string().max(2000).nullish(),
+  /** 被拒绝的原因类别：本机没开 / 主人拒绝 / 超时没确认 / 发起人不是主人 */
+  denied: z.enum(['disabled', 'declined', 'not-owner', 'stopped']).nullish(),
+});
+
+const DesktopGrantMsg = z.object({
+  sessionId: z.string().max(80),
+  label: z.string().max(200),
+  requester: z.string().max(80),
+  expiresAt: z.string().max(40),
+});
+
+/** 本机助手的状态：能力开关与正在生效的授权（变化时立即发，重连后也发一次） */
+export const DesktopStateMsg = z.object({
+  type: z.literal('desk.state'),
+  capabilities: z.object({
+    inference: z.boolean(),
+    scripts: z.boolean(),
+    computerUse: z.boolean(),
+  }),
+  grants: z.array(DesktopGrantMsg).max(32).default([]),
+});
+
+/** 本机助手的一条操作记录（本机也写一份带哈希链的审计日志） */
+export const DesktopAuditMsg = z.object({
+  type: z.literal('desk.audit'),
+  at: z.string().max(40),
+  /** 谁：发起会话的标签（课题 / 线程）与发起人 */
+  session: z.string().max(200).nullish(),
+  requester: z.string().max(80).nullish(),
+  /** 做了什么：动作名与一句话摘要（输入的文字只记长度，不记内容） */
+  action: z.string().max(40),
+  summary: z.string().max(300).default(''),
+  ok: z.boolean(),
+});
+export type DesktopAuditMsg = z.infer<typeof DesktopAuditMsg>;
+
 /** 节点 → 主站 */
 export const ComputeNodeMsg = z.discriminatedUnion('type', [
   ComputeHelloMsg,
@@ -458,6 +534,9 @@ export const ComputeNodeMsg = z.discriminatedUnion('type', [
   ComputeJobLogMsg,
   ComputeJobStatusMsg,
   ComputeJobResultMsg,
+  DesktopCuResultMsg,
+  DesktopStateMsg,
+  DesktopAuditMsg,
 ]);
 export type ComputeNodeMsg = z.infer<typeof ComputeNodeMsg>;
 
@@ -483,7 +562,65 @@ export type ComputeServerMsg =
     }
   | { type: 'job.cancel'; jobId: string }
   /** 回应节点心跳：节点据此发现「连接看似开着、其实不通」（隧道 / NAT 半开）并重连 */
-  | { type: 'heartbeat.ack' };
+  | { type: 'heartbeat.ack' }
+  /**
+   * 电脑控制（本机助手）。requester 是发起会话为之工作的成员；本机核对它是不是电脑主人，
+   * 再按 session 查本机授权，没有就弹窗请主人确认。
+   */
+  | {
+      type: 'cu.action';
+      id: string;
+      action: DesktopActionKind;
+      args: Record<string, unknown>;
+      requester: { userId: string; name: string };
+      session: { id: string; label: string };
+    }
+  /** 网页上「立即收回」：收回某个会话（或全部）的电脑控制授权 */
+  | { type: 'cu.revoke'; sessionId?: string };
+
+/** 研协本机助手：网页面板看到的一台电脑 */
+export interface DesktopNode {
+  nodeId: string;
+  name: string;
+  status: 'online' | 'offline';
+  agentVersion: string | null;
+  os: string | null;
+  platform: string | null;
+  /** 本机主人打开的能力（只能在本机改） */
+  capabilities: { inference: boolean; scripts: boolean; computerUse: boolean } | null;
+  /** 正在生效的电脑控制授权 */
+  grants: { sessionId: string; label: string; requester: string; expiresAt: string }[];
+  /** 最近的操作记录（新的在前，进程内，最多 200 条） */
+  audit: Omit<DesktopAuditMsg, 'type'>[];
+  lastSeenAt: string | null;
+}
+
+export interface DesktopNodesResponse {
+  nodes: DesktopNode[];
+  /** 服务器上可下载的客户端安装包 */
+  downloads: { name: string; platform: 'windows' | 'mac'; size: number; url: string }[];
+}
+
+/** POST /compute/desktop/pair-codes：客户端首次配对用的一次性配对码 */
+export interface DesktopPairCode {
+  code: string;
+  expiresAt: string;
+}
+
+export const DesktopPairInput = z.object({
+  code: z.string().trim().min(4).max(20),
+  name: z.string().trim().min(1).max(60).optional(),
+  platform: z.string().max(40).optional(),
+});
+export type DesktopPairInput = z.input<typeof DesktopPairInput>;
+
+export interface DesktopPairResult {
+  nodeId: string;
+  name: string;
+  token: string;
+  /** 电脑主人（本机据此核对电脑控制的发起人） */
+  userId: string;
+}
 
 // ---------------------------------------------------------------- 科研计算任务（§5）
 
@@ -548,6 +685,11 @@ export const ScienceJobCreateInput = z.object({
   /** 每个节点最多用几个核；不给 = 节点上限 */
   cores: z.number().int().min(1).max(4096).nullish(),
   maxSlices: z.number().int().min(1).max(32).default(8),
+  /**
+   * 调度目标：rules = 按规则（小任务留本机…）；fast / balanced / cheap = 多目标规划，
+   * 按历史画像预测时间与费用后加权选方案。不给 = 服务器默认（COMPUTE_SCIENCE_OBJECTIVE）。
+   */
+  objective: z.enum(['rules', 'fast', 'balanced', 'cheap']).nullish(),
 });
 export type ScienceJobCreateInput = z.input<typeof ScienceJobCreateInput>;
 

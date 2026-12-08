@@ -93,6 +93,7 @@ export async function sideQuestion(
   };
   const res = await model.chat({
     route: await sessionRoute(ctx, session, thread),
+    ...(ctx.config.YANXIE_SECURITY === 'protected' ? { protectionIntent: question } : {}),
     billing,
     messages: [
       { role: 'system', content: system },

@@ -24,6 +24,7 @@ updated: 2026-11-25
 | 组会汇报 | 按时间段或勾选的材料起草汇报，每条带链接回到出处 | [组会汇报](/guide/reports) |
 | Notebook | 课题专属的隔离 Python 内核，多人同时看到运行输出 | [Notebook](/guide/notebooks) |
 | 外部 agent 接入 | 用 API 令牌或 MCP，把你自己的 Claude Code、Cursor 等接进课题，权限跟随你的角色 | [接入与通知](/guide/integrations) |
+| 研协本机助手 | 装在自己电脑上，把本地模型和 Python 借给研协；在你本机确认后让 agent 操作这台电脑，开关只能在电脑上改 | [研协本机助手](/guide/desktop-client) |
 
 ## 和 ChatGPT、DeepSeek 网页版有什么区别？
 

@@ -123,6 +123,7 @@ export const NO_QUERY_ROUTES = new Set<string>([
   'POST /integrations/transfers',
   'POST /integrations/transfers/:transferId/complete',
   'POST /invites/:token/accept',
+  'POST /internal/pdf-engine/chat/completions',
   'POST /mcp',
   'POST /projects',
   'POST /projects/:projectId/agents/:sessionId/resume',

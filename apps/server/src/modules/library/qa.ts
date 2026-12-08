@@ -30,6 +30,7 @@ export async function englishKeywords(
         'You turn a research question (often in Chinese) into English search keywords for BM25 over English papers. ' +
         'Output ONE line: 3-8 keywords or short phrases separated by commas, technical terms only, no explanation.',
       user: question,
+      protection: { intent: '' },
       temperature: 0,
       maxTokens: 80,
       ...(modelId ? { modelId } : {}),
@@ -174,6 +175,7 @@ export function streamAnswer(
     ...(payerUserId ? { billing: { payerUserId, note: 'library-qa' } } : {}),
     system: qaSystemPrompt(single),
     user: qaUserPrompt(input.question, hits, single, input.history),
+    protection: { intent: input.question, task: 'evidence' },
     temperature: 0.3,
     maxTokens: 2000,
     ...(signal ? { signal } : {}),

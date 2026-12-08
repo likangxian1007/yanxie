@@ -38,9 +38,13 @@ services:
         required: false
     environment:
       NODE_ENV: production
+      YANXIE_SECURITY: ${YANXIE_SECURITY:-standard}
+      CREDENTIAL_KEYRING_FILE: ''
+      CREDENTIAL_KEYRING_DIR: /data/credentials
       PORT: 8787
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-srh}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-srh}}
       PRESS_RENDER_SOCKET: /run/press/render.sock
+      PROTECTED_PDF_CALLBACK_URL: ${PROTECTED_PDF_CALLBACK_URL:-http://app:8787/api/v1/internal/pdf-engine}
       DB_AUTO_MIGRATE: ${DB_AUTO_MIGRATE:-true}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8787}
@@ -49,6 +53,15 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       LLM_MODEL_REASONING: ${LLM_MODEL_REASONING:-deepseek-reasoner}
+      LOCAL_LLM_BASE_URL: ${LOCAL_LLM_BASE_URL:-}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-}
+      LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
+      LOCAL_VISION_MODEL: ${LOCAL_VISION_MODEL:-}
+      ADVISOR_VISION_MODEL: ${ADVISOR_VISION_MODEL:-}
+      TRUSTED_PROCESSOR_BASE_URL: ${TRUSTED_PROCESSOR_BASE_URL:-}
+      TRUSTED_PROCESSOR_MODEL: ${TRUSTED_PROCESSOR_MODEL:-}
+      TRUSTED_PROCESSOR_API_KEY: ${TRUSTED_PROCESSOR_API_KEY:-}
+      PDF_TRANSLATE_URL: ${PDF_TRANSLATE_URL:-}
       STORAGE_DIR: /data/storage
       LATEX_COMPILER: ${LATEX_COMPILER:-tectonic}
       LATEX_CACHE_DIR: /data/latex-cache
@@ -76,6 +89,7 @@ services:
     volumes:
       - press-socket:/run/press:ro
       - storage:/data/storage
+      - credentials:/data/credentials
       # Tectonic 宏包缓存（首次编译按需下载，之后复用）
       - latex-cache:/data/latex-cache
       # OCR 语言包
@@ -175,6 +189,7 @@ volumes:
   press-socket:
   pgdata:
   storage:
+  credentials:
   latex-cache:
   ocr-lang:
 

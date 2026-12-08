@@ -8,7 +8,7 @@ updated: 2026-11-24
 
 研协（Thinkloft）是给课题组用的协作平台。全组共用一个课题空间，在里面提需求、交材料、讨论结果；平台上的 AI agent 会把需求拆开，分头去查文献、整理数据、改文档，做完把结果挂回原来的讨论下面。
 
-网页地址是 [co.thinkloft.io/app](https://co.thinkloft.io/app/)，电脑和手机浏览器都能用，不用装 App。
+网页地址是 [co.thinkloft.io/app](https://co.thinkloft.io/app/)，电脑和手机浏览器都能用，不用装 App。想把自己电脑上的本地模型借给研协，或让 agent 帮你操作电脑，可以另装一个 [研协本机助手](/guide/desktop-client)（目前是 Windows 版）。
 
 :::tip 第一次用
 想直接上手，看 [五分钟上手](/guide/quickstart)：注册、建课题、拉人、提第一个需求，一路走到拿到产出。

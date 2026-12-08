@@ -8,7 +8,7 @@ updated: 2026-11-24
 
 Thinkloft is a collaboration platform for research groups. The whole group shares one project space where you raise requests, hand over materials and discuss results. The platform's AI agents break requests apart, go off in parallel to search the literature, organize data and edit documents, and when they're done they attach the results back under the original discussion.
 
-The web address is [co.thinkloft.io/app](https://co.thinkloft.io/app/). It works in desktop and mobile browsers; there's no app to install.
+The web address is [co.thinkloft.io/app](https://co.thinkloft.io/app/). It works in desktop and mobile browsers; there's no app to install. If you want to lend your computer's local models to Thinkloft, or let an agent operate your computer, you can additionally install the [Thinkloft Desktop Assistant](/guide/desktop-client) (Windows for now).
 
 :::tip First time here
 To get going right away, read [Five-minute quickstart](/guide/quickstart): sign up, create a project, invite people, raise your first request, and follow it all the way to a deliverable.

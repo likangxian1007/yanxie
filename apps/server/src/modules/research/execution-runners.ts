@@ -91,7 +91,8 @@ export const defaultExecutionRunners: ExecutionRunners = {
     const r = await resolveModel(ctx, projectId, requested.model, requested.effort);
     if (requested.model && requested.model !== r.id && requested.model !== r.info.model)
       throw new ApiError('llm_unavailable', '指定模型不可用，请重新选择模型');
-    if (!r.provider.apiKey) throw new ApiError('llm_unavailable', '指定模型没有可用凭据');
+    if (ctx.config.YANXIE_SECURITY !== 'protected' && !r.provider.apiKey)
+      throw new ApiError('llm_unavailable', '指定模型没有可用凭据');
     if (requested.effort && !r.info.efforts.includes(requested.effort as never))
       throw new ApiError('validation_failed', '指定模型不支持所选推理强度');
     const profiles = requested.profile ? await listProfiles(ctx, projectId, userId) : [];
@@ -148,6 +149,9 @@ export const defaultExecutionRunners: ExecutionRunners = {
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await model.chat({
         route: { projectId, modelId: selection.model, effort: selection.effort },
+        ...(ctx.config?.YANXIE_SECURITY === 'protected'
+          ? { protectionIntent: input.definition.action.instructions ?? '' }
+          : {}),
         // 后台执行，拿不到触发人：由项目创建者付
         billing: { projectId, note: 'research' },
         signal,

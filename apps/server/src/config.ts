@@ -11,6 +11,13 @@ const bool = z
   );
 
 const EnvSchema = z.object({
+  YANXIE_SECURITY: z.enum(['standard', 'protected']).default('standard'),
+  PROTECTED_PDF_CALLBACK_URL: z.string().default('http://app:8787/api/v1/internal/pdf-engine'),
+  ADVISOR_VISION_MODEL: z.string().default(''),
+  LOCAL_VISION_MODEL: z.string().default(''),
+  TRUSTED_PROCESSOR_BASE_URL: z.string().default(''),
+  TRUSTED_PROCESSOR_MODEL: z.string().default(''),
+  TRUSTED_PROCESSOR_API_KEY: z.string().default(''),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().default(8787),
   HOST: z.string().default('0.0.0.0'),
@@ -80,6 +87,8 @@ const EnvSchema = z.object({
   COMPUTE_CLOUD_IDLE_MINUTES: z.coerce.number().min(1).default(10),
   COMPUTE_CLOUD_MAX_INSTANCES: z.coerce.number().int().min(0).default(2),
   COMPUTE_CLOUD_TAG: z.string().default('srh-compute'),
+  /** 科研计算的默认调度目标：rules（规则）或 fast / balanced / cheap（多目标，docs/compute.md §5.3） */
+  COMPUTE_SCIENCE_OBJECTIVE: z.enum(['rules', 'fast', 'balanced', 'cheap']).default('rules'),
   /**
    * 「我的服务器」允许连内网 / 本机地址（docs/compute.md §8）。默认拒绝 127.0.0.0/8、10/8、
    * 172.16/12、192.168/16、169.254/16 等，避免借 SSH 探测服务器所在的内网；校内自建部署可打开。
@@ -212,6 +221,10 @@ const EnvSchema = z.object({
   KYREN_WEBHOOK_SECRET: z.string().default(''),
   KYREN_MERCHANT_NAME: z.string().default('研协'),
   KYREN_BASE_URL: z.string().default('https://api.kyrenpay.com'),
+  /** 独立凭据密钥环文件，protected 部署必须显式配置 */
+  CREDENTIAL_KEYRING_FILE: z.string().default(''),
+  /** standard 自动生成的密钥环目录，空 = STORAGE_DIR 同级的 credentials 目录 */
+  CREDENTIAL_KEYRING_DIR: z.string().default(''),
 });
 
 const PLACEHOLDER_SECRETS = [
@@ -230,6 +243,53 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   // 空字符串视为未设置，方便 .env 里留空
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
   const parsed = EnvSchema.parse(cleaned);
+  if (parsed.YANXIE_SECURITY === 'protected') {
+    const url = new URL(parsed.PUBLIC_URL);
+    if (
+      url.protocol !== 'https:' &&
+      !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+    )
+      throw new Error('保护部署的共享访问地址必须启用 HTTPS');
+    // These helpers receive original files and temporary job tickets. The HTTP
+    // exception is restricted to loopback or the project's single-host sidecars.
+    for (const [value, alias] of [
+      [parsed.LOCAL_LLM_BASE_URL, 'ollama'],
+      [parsed.PDF_TRANSLATE_URL, 'pdf-translate'],
+      [parsed.GROBID_URL, 'grobid'],
+      [parsed.PROTECTED_PDF_CALLBACK_URL, 'app'],
+    ] as const) {
+      if (!value) continue;
+      const endpoint = new URL(value);
+      if (
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.search ||
+        endpoint.hash ||
+        (endpoint.protocol !== 'https:' &&
+          !(
+            endpoint.protocol === 'http:' &&
+            ['localhost', '127.0.0.1', '[::1]', alias].includes(endpoint.hostname)
+          ))
+      ) {
+        throw new Error('跨机器访问组内推理和文件服务必须使用 HTTPS');
+      }
+    }
+    if (
+      parsed.LOCAL_LLM_BASE_URL &&
+      parsed.LLM_API_KEY &&
+      new URL(parsed.LOCAL_LLM_BASE_URL).origin === new URL(parsed.LLM_BASE_URL).origin
+    )
+      throw new Error('普通顾问端点不能作为组内模型。云端代处理须显式指定受托角色');
+    if (Boolean(parsed.TRUSTED_PROCESSOR_BASE_URL) !== Boolean(parsed.TRUSTED_PROCESSOR_MODEL))
+      throw new Error('受托云处理端需要同时指定地址和模型');
+    for (const address of [
+      parsed.LLM_API_KEY && parsed.LLM_BASE_URL,
+      parsed.TRUSTED_PROCESSOR_BASE_URL,
+    ]) {
+      if (address && new URL(address).protocol !== 'https:')
+        throw new Error('云端点必须启用 HTTPS');
+    }
+  }
   if (parsed.NODE_ENV === 'production') {
     const s = parsed.SESSION_SECRET;
     if (s.startsWith('dev-insecure') || PLACEHOLDER_SECRETS.includes(s) || s.length < 32) {
@@ -238,6 +298,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   return {
     ...parsed,
-    llmConfigured: parsed.LLM_API_KEY.length > 0 && !parsed.LLM_API_KEY.includes('your-'),
+    llmConfigured:
+      parsed.YANXIE_SECURITY === 'protected'
+        ? Boolean(
+            (parsed.LOCAL_LLM_BASE_URL && parsed.LOCAL_LLM_MODEL) || parsed.TRUSTED_PROCESSOR_MODEL,
+          )
+        : parsed.LLM_API_KEY.length > 0 && !parsed.LLM_API_KEY.includes('your-'),
   };
 }

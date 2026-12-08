@@ -15,6 +15,7 @@ import {
 import { CATEGORY_LABEL_ZH, CATEGORY_ORDER } from '../../modules/harness/skill-library-parse';
 import { mcpForSession } from '../mcp/manager';
 import { esc } from '../runtime/wake';
+import { toolAllowedInDeployment } from '../tools/deployment-policy';
 import {
   ALL_ROLES,
   defineTool,
@@ -35,7 +36,12 @@ import {
 type MsgRow = typeof messages.$inferSelect;
 
 export interface TurnHarness {
-  route: { projectId: string; modelId: string | null; effort: string | null };
+  route: {
+    projectId: string;
+    modelId: string | null;
+    effort: string | null;
+    threadId?: string | null;
+  };
   tools: ToolDef[];
   sections: string[];
 }
@@ -292,6 +298,10 @@ export async function prepareHarness(
     : null;
 
   const sections: string[] = [];
+  if (ctx.config.YANXIE_SECURITY === 'protected')
+    sections.push(
+      '<deployment-protection>本轮可使用工具清单中的组内工具。联网搜索、外部连接和任意代码执行须由成员从相应页面主动发起；需要时请告知成员。</deployment-protection>',
+    );
   if (profile) {
     sections.push(
       `<profile slug="${esc(profile.slug)}" name="${esc(profile.name)}">\n` +
@@ -355,10 +365,13 @@ export async function prepareHarness(
   return {
     route: {
       projectId: session.projectId,
+      ...(ctx.config.YANXIE_SECURITY === 'protected' ? { threadId: session.threadId } : {}),
       modelId: defaults?.model ?? fresh?.model ?? session.model,
       effort: defaults?.effort ?? fresh?.effort ?? profile?.effort ?? null,
     },
-    tools: [...harnessTools(enabledSkills, catalog), ...mcp.tools],
+    tools: [...harnessTools(enabledSkills, catalog), ...mcp.tools].filter((tool) =>
+      toolAllowedInDeployment(ctx.config, tool.name),
+    ),
     sections,
   };
 }
@@ -388,6 +401,7 @@ export async function sessionRoute(
     : null;
   return {
     projectId: session.projectId,
+    ...(ctx.config.YANXIE_SECURITY === 'protected' ? { threadId: session.threadId } : {}),
     modelId: defaults?.model ?? fresh?.model ?? session.model,
     effort: defaults?.effort ?? fresh?.effort ?? profile?.effort ?? null,
   };

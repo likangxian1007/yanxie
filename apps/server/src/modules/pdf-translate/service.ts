@@ -1,3 +1,4 @@
+import { pdfEngineTicket } from './protected-engine';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -10,6 +11,7 @@ import {
 } from '@srh/shared';
 import type { AppConfig } from '../../config';
 import { decide, recordCall } from '../../agents/llm/hybrid';
+import { currentProtectionExperiment } from '../../agents/llm/protection-context';
 
 /**
  * 整篇 PDF 保版式翻译（ARCHITECTURE.md §7.8）。
@@ -148,11 +150,22 @@ export async function startPdfTranslate(
   paperKey: string,
   pdfPath: string,
   input: PdfTranslateInput,
+  projectId: string | null = null,
 ): Promise<PdfTranslateJob> {
   if (!pdfTranslateEnabled(config)) throw new ApiError('not_found', 'PDF 翻译服务没有配置');
   const pdf = await readFile(pdfPath);
   const pages = input.pages?.replace(/\s+/gu, '') || null;
-  const key = sha(`${sha(pdf)}|${pages ?? 'all'}|${input.mode}`);
+  const protection =
+    config.YANXIE_SECURITY === 'protected'
+      ? JSON.stringify([
+          projectId ?? paperKey,
+          currentProtectionExperiment(projectId)?.strategy ?? 'adaptive',
+        ])
+      : '';
+  const key = sha(
+    `${sha(pdf)}|${pages ?? 'all'}|${input.mode}|${config.YANXIE_SECURITY}|${input.localOnly}` +
+      (protection ? `|${protection}` : ''),
+  );
   await writePointer(config, paperKey, key);
 
   const current = jobs.get(key) ?? (await loadCached(config, key));
@@ -176,7 +189,7 @@ export async function startPdfTranslate(
     startedAt: new Date().toISOString(),
   };
   jobs.set(key, job);
-  void run(config, job, pdf).catch((err: unknown) => {
+  void run(config, job, pdf, projectId).catch((err: unknown) => {
     job.status = 'failed';
     job.error = (err as Error).message || '翻译失败';
     job.finishedAt = new Date().toISOString();
@@ -221,8 +234,38 @@ function engineFor(config: AppConfig, target: HybridTarget): Engine {
   };
 }
 
-async function run(config: AppConfig, job: Job, pdf: Buffer) {
+async function run(config: AppConfig, job: Job, pdf: Buffer, projectId: string | null) {
   const t0 = Date.now();
+  if (config.YANXIE_SECURITY === 'protected') {
+    if (job.localOnly && !(config.LOCAL_LLM_BASE_URL && config.LOCAL_LLM_MODEL))
+      throw new Error('这台服务器没有配置本地模型，不能使用“仅本地”翻译');
+    const ticket = pdfEngineTicket(
+      config,
+      (route) => {
+        if (route.processor === 'trusted-cloud') {
+          job.target = 'cloud';
+          job.fallback = Boolean(config.LOCAL_LLM_BASE_URL);
+        } else if (!job.target) {
+          job.target = 'local';
+        }
+      },
+      job.localOnly,
+      projectId,
+    );
+    try {
+      await translateOnce(config, job, pdf, {
+        base_url: config.PROTECTED_PDF_CALLBACK_URL,
+        api_key: ticket.key,
+        model: 'protected',
+        qps: 4,
+        no_think: false,
+      });
+      await writeFile(join(job.dir, 'meta.json'), JSON.stringify(view(job)));
+    } finally {
+      ticket.release();
+    }
+    return;
+  }
   // 外部翻译服务要一个能直连的 OpenAI 地址，所以只在 .env 本机模型与云端之间选（算力节点不参与）
   const decision = await decide(config, 'pdf-translate', 0, job.localOnly ? 'local_only' : 'auto', {
     envOnly: true,
@@ -293,7 +336,11 @@ function callOf(
 async function remote(config: AppConfig, path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(serviceUrl(config, path), { ...init, signal: AbortSignal.timeout(60_000) });
+    res = await fetch(serviceUrl(config, path), {
+      ...init,
+      redirect: 'error',
+      signal: AbortSignal.timeout(60_000),
+    });
   } catch (err) {
     throw new RemoteFailure(`PDF 翻译服务连不上：${(err as Error).message}`, false);
   }

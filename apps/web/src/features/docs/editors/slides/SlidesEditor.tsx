@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { Editor } from '@tiptap/react';
+import { AnimatePresence } from 'motion/react';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import {
@@ -25,6 +26,7 @@ import {
   Redo2,
   Shapes,
   Sparkles,
+  Star,
   Table2,
   Trash2,
   Type,
@@ -32,6 +34,16 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  DEFAULT_TRANSITION_DUR,
+  MOTION_DIRS,
+  SLIDE_TRANSITIONS,
+  dirLabel,
+  transitionLabel,
+  type MotionDir,
+  type SlideTransition,
+  type SlideTransitionType,
+} from '@srh/shared';
 import {
   Button,
   EmptyState,
@@ -74,6 +86,7 @@ import {
   replaceAllWithDrafts,
   setDeckMeta,
   setSlideBackground,
+  setSlideTransition,
   slideToDraft,
   type ElementInit,
   type NewSlide,
@@ -99,12 +112,31 @@ import { PrintDeck } from './PrintDeck';
 import { SHAPE_PRESETS } from './render/shapes';
 import { SlidePolishButton, SlidesAiDialog } from './SlidesAi';
 import { SlideThumbnails } from './SlideThumbnails';
+import { AnimationPanel } from './ui/AnimationPanel';
+import { animBadges, elementInfo, fmtSeconds, paraCounter, secondsOptions } from './ui/animations';
 import { ColorBar, ColorPicker } from './ui/ColorPicker';
 import { FormatBar } from './ui/FormatBar';
 import { tr } from '@/lib/i18n';
 
 const S = 1.75;
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+/** 需要方向的页面切换 */
+const DIR_TRANSITIONS: readonly SlideTransitionType[] = ['push', 'wipe', 'cover', 'flip'];
+const TRANSITION_DURS = [0.4, 0.7, 1, 1.5];
+
+/** 换切换类型：保留原来的时长 / 方向；平滑默认 1 秒（太快看不清移动） */
+function nextTransition(
+  type: SlideTransitionType,
+  prev: SlideTransition | null,
+): SlideTransition | null {
+  if (type === 'none') return null;
+  const t: SlideTransition = {
+    type,
+    dur: prev?.dur ?? (type === 'morph' ? 1 : DEFAULT_TRANSITION_DUR),
+  };
+  if (DIR_TRANSITIONS.includes(type)) t.dir = prev?.dir ?? 'left';
+  return t;
+}
 
 /** 读图片宽高比 */
 function imageRatio(src: string): Promise<number> {
@@ -151,6 +183,7 @@ export function SlidesEditor({
   const [presenting, setPresenting] = useState(false);
   const [printing, setPrinting] = useState<SlideModel[] | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
+  const [animOpen, setAnimOpen] = useState(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [stageRef, stage] = useElementSize<HTMLDivElement>();
@@ -179,6 +212,14 @@ export function SlidesEditor({
   const setSelected = useCallback(
     (ids: string[]) => setSel({ slide: currentId, ids }),
     [currentId],
+  );
+  // 动画面板打开时，画布上元素左上角显示播放顺序
+  const badges = useMemo(
+    () =>
+      editable && animOpen && current
+        ? animBadges(current.anims, paraCounter(current.elements.map(elementInfo)))
+        : undefined,
+    [editable, animOpen, current],
   );
 
   const goTo = (id: string) => {
@@ -734,6 +775,15 @@ export function SlidesEditor({
                 </MenuItem>
               ))}
             </Menu>
+            <IconButton
+              size="sm"
+              label={tr('动画')}
+              aria-pressed={animOpen}
+              disabled={!current}
+              onClick={() => setAnimOpen((o) => !o)}
+            >
+              <Star strokeWidth={S} aria-hidden />
+            </IconButton>
             <span aria-hidden className="mx-1 h-5 w-px bg-line" />
             <IconButton
               size="sm"
@@ -971,7 +1021,93 @@ export function SlidesEditor({
                   )
                 }
               />
-              <span className="ml-2 hidden text-caption text-fg-subtle md:inline">
+              <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+              <Select
+                size="sm"
+                aria-label={tr('页面切换')}
+                wrapperClassName="w-auto shrink-0"
+                value={current.transition?.type ?? 'none'}
+                title={
+                  current.transition?.type === 'morph'
+                    ? tr('前后两页同名或同样文字的元素会平滑移动')
+                    : undefined
+                }
+                options={SLIDE_TRANSITIONS.map((t) => ({
+                  value: t,
+                  label: tr('切换：{name}', { name: transitionLabel(t) }),
+                }))}
+                onChange={(e) =>
+                  setSlideTransition(
+                    doc,
+                    [current.map],
+                    nextTransition(e.target.value as SlideTransitionType, current.transition),
+                    origin,
+                  )
+                }
+              />
+              {current.transition && DIR_TRANSITIONS.includes(current.transition.type) && (
+                <Select
+                  size="sm"
+                  aria-label={tr('切换方向')}
+                  wrapperClassName="w-auto shrink-0"
+                  value={current.transition.dir ?? 'left'}
+                  options={MOTION_DIRS.map((d) => ({ value: d, label: dirLabel(d) }))}
+                  onChange={(e) => {
+                    const t = current.transition;
+                    if (t)
+                      setSlideTransition(
+                        doc,
+                        [current.map],
+                        { ...t, dir: e.target.value as MotionDir },
+                        origin,
+                      );
+                  }}
+                />
+              )}
+              {current.transition && (
+                <Select
+                  size="sm"
+                  aria-label={tr('切换时长')}
+                  wrapperClassName="w-auto shrink-0"
+                  value={fmtSeconds(current.transition.dur)}
+                  options={secondsOptions(TRANSITION_DURS, current.transition.dur).map((v) => ({
+                    value: fmtSeconds(v),
+                    label: tr('{value} 秒', { value: fmtSeconds(v) }),
+                  }))}
+                  onChange={(e) => {
+                    const t = current.transition;
+                    if (t)
+                      setSlideTransition(
+                        doc,
+                        [current.map],
+                        { ...t, dur: Number(e.target.value) },
+                        origin,
+                      );
+                  }}
+                />
+              )}
+              {refs.length > 1 && (
+                <button
+                  type="button"
+                  className="h-7 shrink-0 rounded-sm px-2 text-small text-fg-muted hover:bg-subtle hover:text-fg"
+                  onClick={() => {
+                    setSlideTransition(
+                      doc,
+                      refs.map((r) => r.map),
+                      current.transition,
+                      origin,
+                    );
+                    toast({
+                      title: tr('已把切换应用到全部 {count} 页', { count: refs.length }),
+                      tone: 'success',
+                      action: { label: tr('撤销'), onClick: () => undo.undo() },
+                    });
+                  }}
+                >
+                  {tr('切换应用到全部')}
+                </button>
+              )}
+              <span className="ml-2 hidden text-caption text-fg-subtle xl:inline">
                 {tr('双击文本框编辑文字，拖动移动，Shift 多选')}
               </span>
             </div>
@@ -1018,7 +1154,8 @@ export function SlidesEditor({
           }
         />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-visible">
+          {/* 手机上动画面板打开时，画布至少留 13rem 高、整块可上下滚，面板不会被画布盖住 */}
           <SlideThumbnails
             slides={refs}
             deck={deck}
@@ -1030,7 +1167,7 @@ export function SlidesEditor({
             onMenu={(id, x, y) => setMenu({ id, x, y })}
             onAdd={() => addSlide(refs.length - 1)}
           />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-52 min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
             <div
               ref={stageRef}
               className="relative min-h-60 flex-1 overflow-auto"
@@ -1069,22 +1206,43 @@ export function SlidesEditor({
                     onUndo={undo.undo}
                     onRedo={undo.redo}
                     onEditor={setEditor}
+                    animBadges={badges}
                   />
                 )}
               </div>
             </div>
-            <NotesPanel
-              key={currentId ?? ''}
-              notes={current?.map.get('notes')}
-              text={current?.notes ?? ''}
-              editable={editable}
-              origin={origin}
-              onUndo={undo.undo}
-              onRedo={undo.redo}
-              index={currentIndex}
-              count={refs.length}
-            />
+            {/* 手机上动画面板打开时让出备注的位置 */}
+            <div className={badges ? 'hidden shrink-0 md:block' : 'shrink-0'}>
+              <NotesPanel
+                key={currentId ?? ''}
+                notes={current?.map.get('notes')}
+                text={current?.notes ?? ''}
+                editable={editable}
+                origin={origin}
+                onUndo={undo.undo}
+                onRedo={undo.redo}
+                index={currentIndex}
+                count={refs.length}
+              />
+            </div>
           </div>
+          <AnimatePresence initial={false}>
+            {editable && animOpen && current && (
+              <AnimationPanel
+                key="anim"
+                doc={doc}
+                origin={origin}
+                deck={deck}
+                slide={current}
+                slides={refs}
+                selected={selected}
+                onSelect={setSelected}
+                onPreview={() => setPresenting(true)}
+                onUndo={undo.undo}
+                onClose={() => setAnimOpen(false)}
+              />
+            )}
+          </AnimatePresence>
         </div>
       )}
 

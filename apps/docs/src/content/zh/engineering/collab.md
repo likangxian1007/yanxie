@@ -1,9 +1,9 @@
 ---
 title: 协同文档（CRDT）
-description: 文档、表格、幻灯片、LaTeX 和 Notebook 正文如何用 Yjs 无锁合并、怎样持久化、agent 怎样写进同一份文档，以及结构化对象的乐观并发
+description: 文档、表格、幻灯片、LaTeX 和 Notebook 正文如何用 Yjs 无锁合并、怎样持久化、agent 怎样写进同一份文档，幻灯片动画的模型与导出，以及结构化对象的乐观并发
 group: 协同与一致性
 order: 410
-updated: 2026-11-25
+updated: 2026-11-30
 ---
 
 研协里“正文类”的内容（富文本文档、表格、幻灯片、LaTeX 论文、Notebook，以及论文笔记、批注、问答记录）都是 Yjs 文档，经 `/collab/:documentId` 通道用 Hocuspocus 协议同步。多人和 agent 同时改同一段时不加锁，由 CRDT 自动合并，每个人的光标对其他人可见。记忆、组会汇报这类结构化对象不适合字符级合并，改用带版本号的乐观并发，见本页最后的 [乐观并发](#乐观并发)。
@@ -56,6 +56,86 @@ updated: 2026-11-25
 - **幻灯片页序用分数索引**。插入一页只需在相邻两页的键之间生成一个新键，不用改动其他页，两人同时插页不会互相打乱顺序。
 
 表格上限是 100000 行、1000 列（`SHEET_LIMITS`，`packages/shared/src/entities-collab.ts`）。
+
+## 幻灯片的动画模型
+
+幻灯片的切换和元素动画是每页 `Y.Map` 上的两个普通值，不是共享类型。数据模型、规整、排步骤、平滑配对和 Markdown 指令都在 `packages/shared/src/slides-motion.ts`，纯函数，编辑器、放映、导出 PPTX 和服务端 agent 写入共用。
+
+::diagram[slides-motion]
+
+### 存储
+
+```ts
+slide.get('transition')  // { type, dur, dir? }：进入这一页的切换
+slide.get('anims')       // Array<{ id, el, kind, effect, trigger, dur, delay, dir?, by? }>，数组顺序就是播放顺序
+```
+
+| 字段 | 取值 |
+| --- | --- |
+| `transition.type` | `fade`、`push`、`wipe`、`cover`、`zoom`、`flip`、`blur`、`morph`；`none` 不存，直接删掉这个键 |
+| `transition.dur` | 秒，规整到 0.1–5；默认 0.7（`DEFAULT_TRANSITION_DUR`），编辑器里选平滑时默认 1 |
+| `kind` / `effect` | `in`：appear、fade、rise、fly、zoom、pop、wipe、blur、drop、spin-in；`emph`：pulse、grow、wobble、spin、flash；`out`：fade、sink、fly、zoom、wipe、blur（`ANIM_EFFECTS`） |
+| `trigger` | `click` 单击开始；`with` 与上一个同时；`after` 上一个结束后 |
+| `dur` / `delay` | 秒，规整到 0.05–10 / 0–30；默认时长 0.6（`DEFAULT_ANIM_DUR`） |
+| `dir` | `left` / `right` / `up` / `down`，指运动方向；只有 fly、wipe 用（`DIRECTIONAL_EFFECTS`） |
+| `by` | `para` 时按顶层段落逐个播放，只对文本框和形状有效 |
+
+写入一律整体替换：`setSlideTransition` / `setSlideAnims`（`apps/web/src/features/docs/editors/slides/model/deck.ts`）在一次事务里 `set` 整个对象或数组。两人同时改同一页的动画时最后写入的生效，粒度是「一页的动画列表」，不做逐条合并；换来的是读的一方不用处理半条动画。读时 `normalizeAnims` 丢掉坏数据和指向已删除元素的动画，最多取 60 条（`MAX_ANIMS_PER_SLIDE`），重复的 `id` 加后缀去重。复制页面是 `Y.Map.clone()`，元素 id 原样保留，所以副本的动画仍然指向对应的元素。
+
+### 排成放映步骤
+
+`buildSteps(anims, paraCount)` 把列表变成步骤，规则和 PowerPoint 一致：
+
+:::steps
+1. **展开按段落**：`by: 'para'` 且段落数大于 1 的动画展开成逐段的目标。`click` 触发时每段各占一次单击；`with` / `after` 时后续段改为「同时」，每段错开 `min(0.25, dur × 0.5)` 秒。
+2. **切步骤**：遇到 `click` 开新的一步。第一条不是 `click` 时，第 0 步标为 `auto`，进入页面自动播放。
+3. **排时间**：`with` 从上一条的开始算，`after` 从上一条的结束算，再加上自己的 `delay`；每步记下全部播完的时间 `end`。
+:::
+
+`visibilityAt(steps, done)` 给出播完前 `done` 步后每个目标是否可见：第一个非强调动作是进入的目标初始隐藏，进入后显示、退出后隐藏，强调不改可见性。动画面板的序号、画布角标（`apps/web/src/features/docs/editors/slides/ui/animations.ts`）、放映和导出都从这两个函数取结果，所以编辑器里看到的第几次单击和 PowerPoint 里的一致。
+
+### 放映：Web Animations API
+
+放映的状态只有「页码 + 已播步数」（`Presenter.tsx`）。下一步先播这一页剩下的步骤，播完才翻页；上一步不播动画，`applyStatic` 直接按 `visibilityAt` 摆成目标状态。正在播的切换或步骤遇到新按键时先收尾到终态。协作者在放映中改了当前页，只按当前进度重摆，不重播。
+
+播放器（`render/buildPlayer.ts`）是命令式的，绕开 React 状态，直接对 `[data-el]` 节点调 `element.animate()`。关键帧在 `render/motionFx.ts`，有两条约定：
+
+- **只用独立的 `translate` / `scale` / `rotate` 属性，不写 `transform`**。元素自己的旋转写在内联 `transform` 里，独立属性先于它作用，两者自然叠加：旋转了 30° 的图片做「飞入」，仍沿屏幕方向飞进来，不会顺着自身角度斜着走，播完也不会把角度冲掉。长度单位都是 pt，整页的缩放由外层 `transform` 负责。
+- **填充模式按类别**：进入 `fill: both`（等延迟时停在首帧，播完立即 `cancel`，终态就是元素原样）；退出 `forwards`，播完写 `visibility: hidden`；强调 `none`，播完回到原样。
+
+每个页根节点登记自己发出的 `Animation`，`cancelAll` / `finishAll` 一起处理。系统开了 `prefers-reduced-motion` 时，所有效果换成透明度变化，时长封顶 0.2 秒（`REDUCED_MAX_S`）。没设切换的页用 0.35 秒的淡入（`DEFAULT_PAGE_TRANSITION`）。
+
+### 平滑切换：配对 + FLIP
+
+`matchMorph(from, to)` 按优先级配对前后两页的元素，每个旧元素最多用一次：
+
+1. 名字以 `!!` 开头且相同（PowerPoint 的平滑命名约定）；
+2. 同一个 id 且类型相同（复制页面得来的副本）；
+3. 同一个图片地址；
+4. 类型相同、去掉空白后文字相同（表格取全部单元格文字）。
+
+`playMorph` 对配上的每一对做 FLIP：新页元素已经在终点，算出旧盒子相对它的中心位移、宽高比和角度差（归一到 ±180°），从 `{translate, scale, rotate}` 这组差值动画到零，`inOut` 曲线。新页其余元素在后 70% 时间里淡入，新页背景整体淡入盖住旧页；旧页配上的元素立即隐藏（由新页那份接着动），其余在前 60% 时间里淡出。任一侧不可见的元素不参与配对，位移和缩放都可以忽略的一对直接跳过。
+
+### 导出 PPTX：改写 pptxgenjs 的输出
+
+pptxgenjs 不支持切换、动画和渐变。`exportPptx`（`apps/web/src/features/docs/editors/slides/exportPptx.ts`）先让它生成文件，再交给 `injectMotion`（`pptxMotion.ts`）用 JSZip 打开，逐页改 `ppt/slides/slideN.xml`：
+
+| 改什么 | 做法 |
+| --- | --- |
+| 形状对应 | pptxgenjs 每次 `add*` 调用写一个顶层对象，`buildPptx` 按顺序记下导出的元素 id，与 `p:spTree` 的顶层对象一一对应。顶层 `cNvPr` 的 id 统一重排成 2、3、4…（pptxgenjs 的表格 id 会和别的形状撞号）。数量对不上时这一页只做切换和背景 |
+| 切换 | 删掉已有的切换和时间线，在 `p:clrMapOvr` 之后插入 `mc:AlternateContent`：`mc:Choice` 里是带 `p14:dur` 精确毫秒数的 `p:transition`，翻转用 `p14:flip`（`Requires="p14"`），平滑用 `p159:morph option="byObject"`（`Requires="p159"`）；`mc:Fallback` 里是 2007 规范的同类效果或 `p:fade`，`spd` 按 0.625 / 0.875 秒分成 fast / med / slow。模糊没有对应效果，两边都写淡入 |
+| 平滑命名 | `planMorphNames` 对每个平滑页和上一页跑同一个 `matchMorph`，配上的一对起同一个名字 `!!m<k>`；连续几页平滑时沿用上一页的名字，一条链一个名字 |
+| 动画 | `p:timing` 按 PowerPoint 自己的结构写：`tmRoot` › `mainSeq` › 每次单击一个 `p:par` › 按「之后」分组的 `p:par` › 每个效果一个带 `presetID` / `presetClass` / `nodeType` 的 `p:par`。步骤和时间直接取 `buildSteps`；自动的第 0 步挂在 `mainSeq` 的 `onBegin` 上。按段落的目标用 `p:txEl/p:pRg` 指段落范围 |
+| `bldLst` | 每个文本形状上的每个动画一条 `p:bldP`：按段落播放写 `build="p"`，否则 `animBg="1"` |
+| 渐变 | 页背景和文本框、形状的渐变填充改写成 `a:gradFill` |
+
+整个文件处理是纯字符串操作，`transformSlideXml` 可以单独测。单页出错时那一页保留 pptxgenjs 的原样；`injectMotion` 整体失败时下载 pptxgenjs 的原始输出。
+
+### 服务端与前端共用一套解析
+
+agent 写幻灯片用 Markdown。分页、版式推断和元素规划在 `packages/shared/src/slides-collab.ts`（`parseSlideDrafts`、`planSlide`），动画指令在 `slides-motion.ts`：开头 front-matter 的 `transition` / `build` / `enter` 是全篇默认（`bg` 只给第一页，`theme` 写进 `slidesMeta`），单页 `<!-- transition: morph -->` 之类的注释覆盖，`applyMotionDirective` 认识的键不进演讲者备注。`planMotionAnims` 把 `build` 规划成正文逐段单击出现、`enter` 规划成其余元素以 0.12 秒间隔自动出现。服务端 `planInputs` / `plannedSlideMap`（`apps/server/src/modules/documents/slides.ts`）和前端 AI 生成用的 `draftToSlides`（`model/index.ts`）调的是同一套函数，同一段 Markdown 在两边生成的页一样；编辑器的「一键动画」也是同一个 `planMotionAnims`。
+
+`edit_document` 的 `append_slides` / `replace_slides` 每页另有 `transition`、`build`、`enter`、`bg` 字符串字段，经 `motionFromFields` 走同一条路径（`apps/server/src/agents/tools/collab.ts`）。反方向，`slidesToMarkdown` 把每页的切换、动画、背景写回成注释，让 agent 读得到；元素动画只能概括成 `build` / `enter`，对不上的写 `<!-- anims: N -->`，提醒 agent 整页重写会丢掉它们。
 
 ## 握手与权限
 

@@ -24,6 +24,7 @@ The biggest difference from most AI tools is that it is **multiplayer**:
 | Group meeting reports | Drafts a report from a date range or hand-picked materials, every item linked back to its source | [Group meeting reports](/guide/reports) |
 | Notebook | An isolated Python kernel per project; everyone sees the output live | [Notebooks](/guide/notebooks) |
 | External agents | Plug your own Claude Code, Cursor and the like into a project via API tokens or MCP; permissions follow your role | [Integrations](/guide/integrations) |
+| Thinkloft Desktop Assistant | Runs on your own computer and lends its local models and Python to Thinkloft; after you approve on the computer, an agent can operate it. Switches can only be changed on the computer | [Thinkloft Desktop Assistant](/guide/desktop-client) |
 
 ## How is it different from ChatGPT or the DeepSeek web app?
 

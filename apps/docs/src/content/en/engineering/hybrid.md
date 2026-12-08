@@ -11,7 +11,7 @@ Most of Thinkloft's AI calls go to cloud models. But a research group's manuscri
 1. **Routing**: frequent small tasks such as polishing, translation, summarization and context compaction go first to an inference service the deployer runs on the local machine; long-form generation and group meeting reports go to the cloud.
 2. **Privacy guard**: for text that must go to the cloud, sensitive fragments are first replaced with placeholders locally, and the originals are restored locally when the cloud result comes back.
 
-For how members use this, see [AI in documents and the local model](/guide/doc-ai). This page covers the mechanism.
+For how members use this, see [AI in documents and the local model](/guide/doc-ai). This page covers the mechanism. Members can also hand the local models on their own computers to the Thinkloft scheduler with the [Thinkloft Desktop Assistant](/guide/desktop-client); its implementation is in [Desktop Assistant: architecture and security model](/engineering/desktop-client).
 
 ::diagram[hybrid-routing]
 

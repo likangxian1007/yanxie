@@ -1,3 +1,4 @@
+import { SLIDE_THEMES } from '@srh/shared';
 import { emptyDoc, markdownToPm, plainToPm, type PmNode } from './richtext';
 import type {
   DeckInfo,
@@ -17,63 +18,8 @@ import { tr } from '@/lib/i18n';
 
 export const DEFAULT_SIZE = { width: 960, height: 540 } as const;
 
-export const THEMES: readonly Theme[] = [
-  {
-    id: 'simple',
-    name: tr('简约'),
-    bg: '#FFFFFF',
-    fg: '#1F2328',
-    muted: '#5C6370',
-    accent: '#4F46E5',
-    colors: ['#4F46E5', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'],
-    titleFont: 'Microsoft YaHei',
-    bodyFont: 'Microsoft YaHei',
-  },
-  {
-    id: 'academic',
-    name: tr('学术蓝'),
-    bg: '#FFFFFF',
-    fg: '#1E293B',
-    muted: '#475569',
-    accent: '#1D4ED8',
-    colors: ['#1D4ED8', '#0F766E', '#B45309', '#7C3AED', '#BE123C', '#475569'],
-    titleFont: 'Microsoft YaHei',
-    bodyFont: 'Microsoft YaHei',
-  },
-  {
-    id: 'dark',
-    name: tr('深色'),
-    bg: '#111827',
-    fg: '#F3F4F6',
-    muted: '#9CA3AF',
-    accent: '#818CF8',
-    colors: ['#818CF8', '#38BDF8', '#34D399', '#FBBF24', '#F87171', '#C084FC'],
-    titleFont: 'Microsoft YaHei',
-    bodyFont: 'Microsoft YaHei',
-  },
-  {
-    id: 'warm',
-    name: tr('暖色'),
-    bg: '#FFFBF5',
-    fg: '#3B2F2F',
-    muted: '#7C6A5E',
-    accent: '#C2410C',
-    colors: ['#C2410C', '#B45309', '#15803D', '#0369A1', '#9D174D', '#57534E'],
-    titleFont: 'SimSun',
-    bodyFont: 'Microsoft YaHei',
-  },
-  {
-    id: 'green',
-    name: tr('清新'),
-    bg: '#F7FBF8',
-    fg: '#16302B',
-    muted: '#4B635C',
-    accent: '#059669',
-    colors: ['#059669', '#0891B2', '#65A30D', '#D97706', '#DC2626', '#7C3AED'],
-    titleFont: 'Microsoft YaHei',
-    bodyFont: 'Microsoft YaHei',
-  },
-];
+/** 主题的配色数据在 @srh/shared slides-themes.ts（服务端按 Markdown 的 `theme:` 写入也用它） */
+export const THEMES: readonly Theme[] = SLIDE_THEMES;
 
 export const DEFAULT_THEME: Theme = THEMES[0]!;
 

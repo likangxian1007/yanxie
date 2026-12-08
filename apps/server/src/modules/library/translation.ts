@@ -13,8 +13,8 @@ import {
   thinkingParams,
   type ResolvedProvider,
 } from '../../agents/llm/registry';
-import { assertCanSpend, chargeUsage } from '../billing/service';
-import { type LibraryScopeInput } from './scope';
+import { completionUsage, modelUsage } from '../billing/model-usage';
+import { libraryScope, type LibraryScopeInput } from './scope';
 import { libraryProviders } from './models';
 import { getPaperRow } from './service';
 import { paperPdfId } from './service';
@@ -25,8 +25,7 @@ type Completion = (
   body: TranslationRequest,
   signal: AbortSignal,
 ) => Promise<OpenAI.Chat.Completions.ChatCompletion>;
-const defaultComplete: Completion = (provider, body, signal) =>
-  clientFor(provider).chat.completions.create(body, { signal, maxRetries: 0 });
+
 const overrides = new WeakMap<AppContext, { complete: Completion; timeoutMs?: number }>();
 
 /** 测试只替换网络调用；模型范围、鉴权、输入和并发限制仍走实际代码。 */
@@ -112,7 +111,13 @@ export async function translateSelection(
   const model = provider.models.find((m) => `${provider.id}/${m.model}` === modelId)!;
   const providerRef = { id: provider.id, source: provider.source };
   const billing = { payerUserId: userId, note: 'translation' };
-  await assertCanSpend(ctx, providerRef, billing);
+  const s = libraryScope(scope);
+  const meter = modelUsage(ctx, billing, providerRef, {
+    projectId: s.kind === 'project' ? s.projectId : null,
+    task: 'translation',
+    intent: '',
+  });
+  await meter.authorize();
   const release = acquire(ctx, userId);
   const deadline = new AbortController();
   const signal = AbortSignal.any([disconnected, deadline.signal]);
@@ -138,17 +143,18 @@ export async function translateSelection(
       if (signal.aborted) onAbort();
     });
     const result = await Promise.race([
-      (deps?.complete ?? defaultComplete)(provider, body, signal),
+      meter.request(() =>
+        deps
+          ? deps.complete(provider, body, signal)
+          : clientFor(provider, ctx.config).chat.completions.create(body, {
+              signal,
+              maxRetries: 0,
+            }),
+      ),
       aborted,
     ]);
     // 上游已经返回就记账（即使随后因超时 / 截断报错，钱已经花了）
-    await chargeUsage(ctx, billing, {
-      provider: providerRef,
-      model: model.model,
-      inputTokens: result.usage?.prompt_tokens ?? 0,
-      outputTokens: result.usage?.completion_tokens ?? 0,
-      costUsd: (result.usage as { cost?: number } | undefined)?.cost ?? null,
-    });
+    await meter.charge({ model: model.model, ...completionUsage(result.usage) });
     signal.throwIfAborted();
     const choice = result.choices[0];
     const translation = choice?.message.content?.trim();
@@ -156,7 +162,12 @@ export async function translateSelection(
       throw new ApiError('llm_unavailable', '译文超过模型输出限制，请缩短选区后重试');
     if (!translation)
       throw new ApiError('llm_unavailable', '模型没有返回译文，请重试或选择其他模型');
-    return { translation, targetLanguage: input.targetLanguage, modelId, modelName: entry.name };
+    return {
+      translation,
+      targetLanguage: input.targetLanguage,
+      modelId,
+      modelName: meter.route?.model ?? entry.name,
+    };
   } catch (err) {
     if (deadline.signal.aborted)
       throw new ApiError('llm_unavailable', '翻译超时，请缩短选区或切换模型后重试');

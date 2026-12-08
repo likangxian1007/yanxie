@@ -1,5 +1,6 @@
 import { ApiError, type HybridPrivacy, type HybridTask } from '@srh/shared';
 import type { AppContext } from '../../context';
+import type { ProtectionScope } from '../../agents/llm/protection-context';
 import { createLlmClient, type LlmClient } from '../../agents/llm/client';
 import { isDeepSeekUrl } from '../../agents/llm/registry';
 import {
@@ -17,12 +18,8 @@ import {
   type Owner,
 } from '../../agents/llm/hybrid';
 import { computeFor } from '../compute/service';
-import {
-  assertCanSpend,
-  chargeUsage,
-  type BillingContext,
-  type ProviderRef,
-} from '../billing/service';
+import { completionUsage, modelUsage } from '../billing/model-usage';
+import type { BillingContext, ProviderRef } from '../billing/service';
 
 /**
  * 协作模块用的 LLM 调用（DeepSeek，OpenAI 兼容接口）。
@@ -43,12 +40,30 @@ export interface CompleteInput {
   task?: HybridTask;
   /** local_only = 只用本机模型 */
   privacy?: HybridPrivacy;
+  protection?: Pick<ProtectionScope, 'intent' | 'task'>;
   /** 告诉调用方这次实际走了哪边（流式接口用来写响应头） */
   onRoute?: (info: { target: 'local' | 'cloud'; fallback: boolean; redacted: number }) => void;
 }
 
 function envProvider(ctx: AppContext): ProviderRef {
   return { id: isDeepSeekUrl(ctx.config.LLM_BASE_URL) ? 'deepseek' : 'default', source: 'env' };
+}
+
+function finalRoute(
+  ctx: AppContext,
+  meter: ReturnType<typeof modelUsage>,
+  fallback: boolean,
+  redacted: number,
+) {
+  const actual = meter.route;
+  return {
+    target: actual?.processor === 'local' ? ('local' as const) : ('cloud' as const),
+    fallback: actual
+      ? actual.processor === 'trusted-cloud' &&
+        Boolean(ctx.config.LOCAL_LLM_BASE_URL && ctx.config.LOCAL_LLM_MODEL)
+      : fallback,
+    redacted,
+  };
 }
 
 const clients = new WeakMap<AppContext, LlmClient | null>();
@@ -100,6 +115,11 @@ function ownerOf(input: CompleteInput): Owner | undefined {
 }
 
 async function route(ctx: AppContext, input: CompleteInput): Promise<HybridDecision | null> {
+  if (ctx.config.YANXIE_SECURITY === 'protected' && input.privacy !== 'local_only') return null;
+  if (!input.task && input.privacy === 'local_only')
+    return decide(ctx.config, 'doc-generate', input.user.length, 'local_only', {
+      owner: ownerOf(input),
+    });
   if (!input.task) return null;
   const owner = ownerOf(input);
   return decide(
@@ -119,7 +139,12 @@ function noteSpend(ctx: AppContext, input: CompleteInput, model: string, i: numb
 
 /** 云端调用前的脱敏（只在配置了本地模型、且开启 HYBRID_REDACT 时） */
 async function prepareCloud(ctx: AppContext, input: CompleteInput) {
-  if (!input.task || !localAvailable(ctx.config) || !ctx.config.HYBRID_REDACT)
+  if (
+    ctx.config.YANXIE_SECURITY === 'protected' ||
+    !input.task ||
+    !localAvailable(ctx.config) ||
+    !ctx.config.HYBRID_REDACT
+  )
     return {
       system: input.system,
       user: input.user,
@@ -279,44 +304,48 @@ async function completeCloud(
   if (d?.target === 'local') d.log.cloud(true);
   const c = client(ctx);
   const model = input.reasoning ? c.reasoningModel : c.model;
-  if (input.billing) await assertCanSpend(ctx, envProvider(ctx), input.billing);
+  const meter = modelUsage(ctx, input.billing, envProvider(ctx), {
+    projectId: input.billing?.projectId ?? null,
+    ...input.protection,
+  });
+  await meter.authorize();
   const prep = await prepareCloud(ctx, input);
-  input.onRoute?.({ target: 'cloud', fallback, redacted: prep.items.length });
+  if (ctx.config.YANXIE_SECURITY !== 'protected')
+    input.onRoute?.({ target: 'cloud', fallback, redacted: prep.items.length });
   const t0 = Date.now();
   try {
-    const res = await c.client.chat.completions.create(
-      {
-        model,
-        messages: [
-          { role: 'system', content: prep.system },
-          { role: 'user', content: prep.user },
-        ],
-        temperature: input.reasoning ? undefined : (input.temperature ?? 0.5),
-        max_tokens: input.maxTokens ?? 4096,
-      },
-      { signal: input.signal },
+    const res = await meter.request(() =>
+      c.client.chat.completions.create(
+        {
+          model,
+          messages: [
+            { role: 'system', content: prep.system },
+            { role: 'user', content: prep.user },
+          ],
+          temperature: input.reasoning ? undefined : (input.temperature ?? 0.5),
+          max_tokens: input.maxTokens ?? 4096,
+        },
+        { signal: input.signal },
+      ),
     );
-    if (input.billing)
-      await chargeUsage(ctx, input.billing, {
-        provider: envProvider(ctx),
-        model,
-        inputTokens: res.usage?.prompt_tokens ?? 0,
-        outputTokens: res.usage?.completion_tokens ?? 0,
-      });
-    if (input.task)
+    const usage = completionUsage(res.usage);
+    const route = finalRoute(ctx, meter, fallback, prep.items.length);
+    const measuredModel = meter.route?.model ?? model;
+    if (meter.route) input.onRoute?.(route);
+    await meter.charge({ model: measuredModel, ...usage });
+    if (input.task && (ctx.config.YANXIE_SECURITY !== 'protected' || meter.route))
       recordCall({
         task: input.task,
-        target: 'cloud',
-        model,
-        fallback,
-        redacted: prep.items.length,
+        ...route,
+        model: measuredModel,
         ms: Date.now() - t0,
         firstTokenMs: null,
-        inputTokens: res.usage?.prompt_tokens ?? 0,
-        outputTokens: res.usage?.completion_tokens ?? 0,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
         ok: true,
       });
-    noteSpend(ctx, input, model, res.usage?.prompt_tokens ?? 0, res.usage?.completion_tokens ?? 0);
+    if (route.target === 'cloud' && (ctx.config.YANXIE_SECURITY !== 'protected' || meter.route))
+      noteSpend(ctx, input, measuredModel, usage.inputTokens, usage.outputTokens);
     d?.log.done(true);
     return restore(res.choices[0]?.message?.content?.trim() ?? '', prep.items);
   } catch (err) {
@@ -369,40 +398,46 @@ async function* streamCloud(
   if (d?.target === 'local') d.log.cloud(true);
   const c = client(ctx);
   const model = input.reasoning ? c.reasoningModel : c.model;
-  if (input.billing) await assertCanSpend(ctx, envProvider(ctx), input.billing);
+  const meter = modelUsage(ctx, input.billing, envProvider(ctx), {
+    projectId: input.billing?.projectId ?? null,
+    ...input.protection,
+  });
+  await meter.authorize();
   const prep = await prepareCloud(ctx, input);
-  input.onRoute?.({ target: 'cloud', fallback, redacted: prep.items.length });
+  if (ctx.config.YANXIE_SECURITY !== 'protected')
+    input.onRoute?.({ target: 'cloud', fallback, redacted: prep.items.length });
   const t0 = Date.now();
   let stream;
   try {
-    stream = await c.client.chat.completions.create(
-      {
-        model,
-        messages: [
-          { role: 'system', content: prep.system },
-          { role: 'user', content: prep.user },
-        ],
-        temperature: input.reasoning ? undefined : (input.temperature ?? 0.6),
-        max_tokens: input.maxTokens ?? 4096,
-        stream: true,
-        stream_options: { include_usage: true },
-      },
-      { signal: input.signal },
+    stream = await meter.request(() =>
+      c.client.chat.completions.create(
+        {
+          model,
+          messages: [
+            { role: 'system', content: prep.system },
+            { role: 'user', content: prep.user },
+          ],
+          temperature: input.reasoning ? undefined : (input.temperature ?? 0.6),
+          max_tokens: input.maxTokens ?? 4096,
+          stream: true,
+          stream_options: { include_usage: true },
+        },
+        { signal: input.signal },
+      ),
     );
   } catch (err) {
     d?.log.done(false);
     wrap(err);
   }
+  const route = finalRoute(ctx, meter, fallback, prep.items.length);
+  const measuredModel = meter.route?.model ?? model;
+  if (meter.route) input.onRoute?.(route);
   const restorer = createRestorer(prep.items);
-  let inputTokens = 0;
-  let outputTokens = 0;
+  let usage = completionUsage();
   let first: number | null = null;
   try {
     for await (const part of stream) {
-      if (part.usage) {
-        inputTokens = part.usage.prompt_tokens;
-        outputTokens = part.usage.completion_tokens;
-      }
+      if (part.usage) usage = completionUsage(part.usage);
       const delta = part.choices[0]?.delta?.content;
       if (!delta) continue;
       first ??= Date.now() - t0;
@@ -413,27 +448,20 @@ async function* streamCloud(
     if (rest) yield rest;
   } finally {
     // 中途取消也按已产生的用量记账（拿不到 usage 时 tokens 为 0，不扣）
-    if (input.billing)
-      await chargeUsage(ctx, input.billing, {
-        provider: envProvider(ctx),
-        model,
-        inputTokens,
-        outputTokens,
-      });
-    if (input.task)
+    await meter.charge({ model: measuredModel, ...usage });
+    if (input.task && (ctx.config.YANXIE_SECURITY !== 'protected' || meter.route))
       recordCall({
         task: input.task,
-        target: 'cloud',
-        model,
-        fallback,
-        redacted: prep.items.length,
+        ...route,
+        model: measuredModel,
         ms: Date.now() - t0,
         firstTokenMs: first,
-        inputTokens,
-        outputTokens,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
         ok: first !== null,
       });
-    noteSpend(ctx, input, model, inputTokens, outputTokens);
+    if (route.target === 'cloud' && (ctx.config.YANXIE_SECURITY !== 'protected' || meter.route))
+      noteSpend(ctx, input, measuredModel, usage.inputTokens, usage.outputTokens);
     d?.log.done(first !== null);
   }
 }

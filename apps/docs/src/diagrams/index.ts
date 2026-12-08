@@ -9,6 +9,7 @@ import {
   ClaimConflict,
   CoordinatorDispatch,
   Deployment,
+  DesktopControl,
   EventBus,
   GoalTodos,
   HybridRouting,
@@ -21,6 +22,7 @@ import {
   PublishingPipeline,
   InteractivePages,
   ResearchRun,
+  SlidesMotion,
   SubagentFanout,
   Tools,
   TurnLoop,
@@ -65,4 +67,6 @@ export const DIAGRAMS: Record<string, ComponentType> = {
   'interactive-pages': InteractivePages,
   'pdf-translate': PdfTranslate,
   'subagent-fanout': SubagentFanout,
+  'slides-motion': SlidesMotion,
+  'desktop-control': DesktopControl,
 };

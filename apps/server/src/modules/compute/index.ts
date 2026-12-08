@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { createReadStream, existsSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
@@ -25,6 +25,10 @@ import {
   type ComputeNodeCreated,
   type ComputeNodesResponse,
   type ComputePolicyResponse,
+  DesktopPairInput,
+  type DesktopNodesResponse,
+  type DesktopPairCode,
+  type DesktopPairResult,
 } from '@srh/shared';
 import { computeNodes } from '../../db/schema';
 import { hybridEnabled, localHealth, localNodeStats } from '../../agents/llm/hybrid';
@@ -39,6 +43,7 @@ import {
   publicJob,
   type StoredJob,
 } from './service';
+import { desktopDownloadPlatform } from './desktop';
 import { VultrProvisioner } from './provisioner';
 import { ScienceManager, publicScience } from './science-jobs';
 import { handleNodeSocket } from './ws';
@@ -88,6 +93,26 @@ export function signGatewayToken(
   return `gwt.${nodeId}.${userId}.${exp}.${sig}`;
 }
 const GATEWAY_TOKEN_TTL_MS = 12 * 3600_000;
+
+/** 服务器上可下载的本机助手安装包：STORAGE_DIR/desktop/ 下的 .exe / .zip / .dmg / .pkg / .tar.gz */
+async function desktopDownloads(storageDir: string): Promise<DesktopNodesResponse['downloads']> {
+  const dir = join(storageDir, 'desktop');
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const out: DesktopNodesResponse['downloads'] = [];
+  for (const name of names.sort()) {
+    const platform = desktopDownloadPlatform(name);
+    if (!platform) continue;
+    const st = await stat(join(dir, name)).catch(() => null);
+    if (!st?.isFile()) continue;
+    out.push({
+      name,
+      platform,
+      size: st.size,
+      url: `/api/v1/compute/desktop/download/${encodeURIComponent(name)}`,
+    });
+  }
+  return out;
+}
 
 function bearer(req: FastifyRequest): string | null {
   const h = req.headers.authorization;
@@ -447,6 +472,74 @@ export const computeModule: ModuleDef = {
         };
       },
     );
+
+    // ---------------------------------------------------------------- 研协本机助手（docs/desktop-client.md）
+
+    // 我的电脑：本机打开的能力（只读）、正在生效的授权、最近操作记录、可下载的安装包
+    app.get(`${P}/desktop`, async (req): Promise<DesktopNodesResponse> => {
+      const user = await requireUser(req);
+      const rows = (await hub.listRows(user.id)).filter(
+        (r) => r.userId === user.id && r.tier === 'pc',
+      );
+      return {
+        nodes: rows.map((r) => hub.desktop.view(r)),
+        downloads: await desktopDownloads(ctx.config.STORAGE_DIR),
+      };
+    });
+
+    // 生成一次性配对码（10 分钟），在电脑上的本机助手里输入即绑定到本人账号
+    app.post(`${P}/desktop/pair-codes`, async (req, reply): Promise<DesktopPairCode> => {
+      const user = await requireUser(req);
+      reply.code(201);
+      return hub.desktop.createPairCode(user.id);
+    });
+
+    // 本机助手用配对码换节点令牌（不需要登录；码用过即作废，错误太多时全站暂停）
+    app.post(`${P}/desktop/pair`, async (req, reply): Promise<DesktopPairResult> => {
+      const input = parse(DesktopPairInput, req.body ?? {});
+      const userId = hub.desktop.consumePairCode(input.code);
+      if (!userId) throw new ApiError('unauthorized', '配对码无效、已用过或已过期');
+      const token = newNodeToken();
+      const name = input.name?.trim() || '我的电脑';
+      const [row] = await ctx.db.db
+        .insert(computeNodes)
+        .values({
+          id: newId('computeNode'),
+          userId,
+          projectId: null,
+          name,
+          tier: 'pc',
+          tokenHash: hashToken(token),
+        })
+        .returning();
+      reply.code(201);
+      return { nodeId: row!.id, name: row!.name, token, userId };
+    });
+
+    // 网页上「立即收回」：收回某个会话（不传 sessionId = 全部）的电脑控制授权
+    app.post<{ Params: IdParams }>(`${P}/desktop/:id/revoke`, async (req) => {
+      const user = await requireUser(req);
+      const row = await ownNode(user.id, req.params.id);
+      const live = hub.live.get(row.id);
+      if (!live) throw new ApiError('conflict', '这台电脑不在线');
+      const sessionId = (req.body as { sessionId?: unknown } | null)?.sessionId;
+      hub.desktop.revoke(live, typeof sessionId === 'string' && sessionId ? sessionId : undefined);
+      return { ok: true };
+    });
+
+    app.get<{ Params: { name: string } }>(`${P}/desktop/download/:name`, async (req, reply) => {
+      await requireUser(req);
+      const file = (await desktopDownloads(ctx.config.STORAGE_DIR)).find(
+        (d) => d.name === req.params.name,
+      );
+      if (!file) throw new ApiError('not_found', '服务器上没有这个安装包');
+      reply.header('content-type', 'application/octet-stream');
+      reply.header(
+        'content-disposition',
+        `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      );
+      return createReadStream(join(ctx.config.STORAGE_DIR, 'desktop', file.name));
+    });
 
     // ---------------------------------------------------------------- 节点 WebSocket
 

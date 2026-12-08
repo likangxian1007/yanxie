@@ -315,6 +315,7 @@ export async function renderWake(
   reason: string;
   requesterUserId: string | null;
   sources: DeliverySources;
+  protectionIntent: string;
   /** 给成员看的「收到了什么」：消息原文（不带信封标签和内部提示）；没有消息时为空 */
   summary: string;
 }> {
@@ -553,7 +554,8 @@ export async function renderWake(
     .filter(Boolean)
     .join(' / ')
     .slice(0, SUMMARY_CHARS);
-  return { text, reason, requesterUserId, sources, summary };
+  const protectionIntent = inputs.map((message) => message.body).join('\n');
+  return { text, reason, requesterUserId, sources, summary, protectionIntent };
 }
 
 const SUMMARY_CHARS = 500;

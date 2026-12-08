@@ -1,3 +1,4 @@
+import { protectedClient, processors } from './protected';
 import OpenAI from 'openai';
 import type { AppConfig } from '../../config';
 
@@ -13,6 +14,11 @@ export interface LlmClient {
 }
 
 export function createLlmClient(config: AppConfig): LlmClient | null {
+  if (config.YANXIE_SECURITY === 'protected') {
+    const first = processors(config)[0];
+    if (!first) return null;
+    return { client: protectedClient(config), model: first.model, reasoningModel: first.model };
+  }
   if (!config.llmConfigured) return null;
   return {
     client: new OpenAI({ apiKey: config.LLM_API_KEY, baseURL: config.LLM_BASE_URL, maxRetries: 2 }),

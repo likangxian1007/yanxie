@@ -1,4 +1,5 @@
 import { NOTIFY_PROVIDERS, NOTIFY_TIMEOUT_MS, type NotifyProvider } from '@srh/shared';
+import { redactCredentialValues } from '../../lib/credentials';
 
 /**
  * 群机器人的消息组装与发送（`modules/notify`）。
@@ -80,14 +81,19 @@ export async function postWebhook(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), NOTIFY_TIMEOUT_MS);
   try {
+    const address = new URL(url);
+    const secrets = [url, address.username, address.password, ...address.searchParams.values()];
+    const pathSecret = address.pathname.slice(NOTIFY_PROVIDERS[provider].pathPrefix.length);
+    if (pathSecret) secrets.push(pathSecret);
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: controller.signal,
     });
     const raw = await res.text();
-    const snippet = raw.slice(0, 500);
+    const snippet = redactCredentialValues(raw, secrets).slice(0, 500);
     const verdict = parsePlatformResponse(provider, res.status, raw);
     if (verdict.ok) return { ok: true, status: res.status, snippet };
     return {
@@ -101,8 +107,8 @@ export async function postWebhook(
       err instanceof Error
         ? err.name === 'AbortError'
           ? '请求超时（10 秒）'
-          : err.message
-        : String(err);
+          : '网络请求失败'
+        : '网络请求失败';
     return { ok: false, status: 0, snippet: '', error: message };
   } finally {
     clearTimeout(timer);

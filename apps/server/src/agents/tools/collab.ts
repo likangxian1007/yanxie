@@ -248,6 +248,27 @@ const Slide = z.object({
   title: z.string().max(200),
   body: z.string().max(20_000),
   layout: z.enum(['title', 'content', 'two-column', 'section']).optional(),
+  notes: z.string().max(5000).optional().describe('演讲者备注'),
+  transition: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      '进入本页的切换：none/fade/push/wipe/cover/zoom/flip/blur/morph，可加方向 left/right/up/down 和时长，如 "push left 0.8s"',
+    ),
+  build: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      '正文段落每次单击出现一段，效果 appear/fade/rise/fly/zoom/pop/wipe/blur/drop/spin-in（fly 可加方向）',
+    ),
+  enter: z.string().max(200).optional().describe('其余元素进入本页后自动依次出现，效果同 build'),
+  bg: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe('背景：#hex、linear-gradient(135deg,#a,#b) 或图片地址'),
 });
 
 // ---------------------------------------------------------------- 文档
@@ -283,7 +304,8 @@ const documentTools = [
     description:
       '读取文档：元信息、大纲（小节标题原文，doc_section 认领的 resource_ref 用它）和 markdown 正文。' +
       '传 section（标题原文）只读那一节（含子标题）。编辑前、编辑后都要重读。' +
-      '幻灯片读取结果只有文字，不含位置和样式；表格（sheet）有多张工作表时，set_cells 用 sheet 指定写哪张。',
+      '幻灯片读取结果只有文字，不含位置和样式（主题、切换、动画、背景以 `<!-- transition: … -->` 等注释给出，' +
+      '`<!-- anims: N -->` 表示有 N 个写不成 build / enter 的自定义动画，整页重写会丢）；表格（sheet）有多张工作表时，set_cells 用 sheet 指定写哪张。',
     roles: ALL_ROLES,
     enabled: has('documents'),
     schema: z.object({
@@ -327,6 +349,10 @@ const documentTools = [
     name: 'create_document',
     description:
       '新建一份项目文档（不需要认领）。kind：doc 正文（默认）/ sheet 表格 / slides 幻灯片 / latex 源码。' +
+      'slides 的 markdown 用 `---` 或 `##` 分页；开头 front-matter 可写 theme（simple/academic/dark/warm/green/midnight/aurora）、' +
+      'transition（如 morph、push left）、build（正文逐段单击出现，如 rise）、enter（其余元素自动入场，如 fade）作全篇默认，' +
+      '单页用 `<!-- transition: morph -->`、`<!-- build: none -->`、`<!-- bg: #0B1020 -->` 覆盖；' +
+      'morph 让相邻两页同标题 / 同一张图的元素平滑移动。做项目汇报前按需 memory_list / memory_read 读相关记忆、只读要用的文档，不要全量通读。' +
       '返回 doc_id 和可直接放进回复的链接。',
     roles: WORKER_ROLES,
     enabled: has('documents'),
@@ -377,7 +403,9 @@ const documentTools = [
       'find 照抄 read_document 读出的 markdown 即可，可以包含标题行「## 标题」和跨段落的内容；replace 里用空行分段，会成为独立的新段落；' +
       '同样的原文出现多次时用 occurrence（1 起）指定第几处；replace 为空串即删除。' +
       'delete_section 删除整个小节（标题行连同正文、子标题；heading 必填，有同名小节时用 occurrence 指定第几个）。' +
-      'set_cells 写表格单元格（sheet）；append_slides / replace_slides 幻灯片。heading 用 read_document 大纲里的原文。',
+      'set_cells 写表格单元格（sheet）；append_slides / replace_slides 幻灯片（每页可带 transition / build / enter / bg，' +
+      'append 也可以直接传 slides markdown，单页指令 `<!-- transition: morph -->` 等同 create_document）。' +
+      'heading 用 read_document 大纲里的原文。',
     roles: WORKER_ROLES,
     enabled: has('documents'),
     schema: z.object({

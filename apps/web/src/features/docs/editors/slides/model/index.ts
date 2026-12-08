@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
 import { planSlide, type PlannedElement, type PlannedSlide } from '@srh/shared';
+import { shortId } from '../../shared/dom';
 import type { SlideDraft } from '../lib/markdown';
 import {
   getDeckMeta,
@@ -51,11 +52,18 @@ function plannedToInit(el: PlannedElement): ElementInit {
 }
 
 function plannedToSlide(p: PlannedSlide): NewSlide {
+  // 元素 id 先定好，动画才能指向它们
+  const ids = new Map(p.elements.map((e) => [e.key, shortId('e')]));
+  const anims = (p.anims ?? [])
+    .filter((a) => ids.has(a.key))
+    .map(({ key, ...a }, i) => ({ ...a, id: `a${i + 1}`, el: ids.get(key)! }));
   return {
     layout: isLayoutId(p.layout) ? p.layout : 'content',
-    elements: p.elements.map(plannedToInit),
+    elements: p.elements.map((e) => ({ ...plannedToInit(e), id: ids.get(e.key)! })),
     notes: p.notes,
     ...(p.bg ? { bg: p.bg } : {}),
+    ...(p.transition ? { transition: p.transition } : {}),
+    ...(anims.length ? { anims } : {}),
   };
 }
 

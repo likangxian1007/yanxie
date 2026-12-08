@@ -59,6 +59,9 @@ export function helloInfo(m: ComputeHelloMsg): ComputeNodeInfo {
           cloudInstanceId: m.science.cloudInstanceId ?? null,
         }
       : null,
+    desktop: m.desktop
+      ? { platform: m.desktop.platform, capabilities: { ...m.desktop.capabilities } }
+      : null,
   };
 }
 
@@ -124,6 +127,7 @@ export function handleNodeSocket(hub: ComputeHub, socket: WebSocket, row: NodeRo
         // 基准测试结果跨重连保留（hello 里没有）
         node.info = { ...helloInfo(msg), benchmark: row.info?.benchmark ?? null };
         clearTimeout(helloTimer);
+        hub.desktop.onHello(node);
         hub.send(node, {
           type: 'welcome',
           nodeId: node.id,
@@ -193,6 +197,15 @@ export function handleNodeSocket(hub: ComputeHub, socket: WebSocket, row: NodeRo
         } else hub.finishJob(job, msg.status, msg.exitCode ?? null, msg.error ?? null);
         return;
       }
+      case 'cu.result':
+        hub.desktop.onResult(node, msg);
+        return;
+      case 'desk.state':
+        hub.desktop.onState(node, msg);
+        return;
+      case 'desk.audit':
+        hub.desktop.onAudit(node, msg);
+        return;
     }
   });
 

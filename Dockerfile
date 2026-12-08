@@ -67,7 +67,10 @@ COPY --from=build /app/apps/server/prompts ./prompts
 # 算力节点程序：GET /api/v1/compute/node.mjs 供节点一条命令下载（docs/compute.md）
 COPY --from=build /app/tools/compute-node/index.mjs ./tools/compute-node/index.mjs
 COPY --from=build /app/apps/web/dist ./web
-RUN mkdir -p /data/storage /data/latex-cache /data/ocr-lang && chown -R node:node /data /app
+# Keep the keyring bind's parent traversable even when Docker runs with a restrictive umask.
+RUN mkdir -p /data/storage /data/credentials /data/latex-cache /data/ocr-lang /run/yanxie \
+ && chmod 0755 /run/yanxie \
+ && chown -R node:node /data /app
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \

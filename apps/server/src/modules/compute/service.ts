@@ -24,6 +24,7 @@ import {
 import { estimateCostMicros } from '../billing/pricing';
 import type { VultrProvisioner } from './provisioner';
 import type { HostManager } from './hosts';
+import { DesktopManager } from './desktop';
 import { relayFetch, type InferHandler } from './relay';
 import type { ScienceManager } from './science-jobs';
 
@@ -136,6 +137,8 @@ export class ComputeHub {
   provisioner: VultrProvisioner | null = null;
   /** 云主机与服务器（SSH）：agent 工具读主机列表与状态用 */
   hosts: HostManager | null = null;
+  /** 研协本机助手：配对码、电脑控制、本机授权与操作记录（docs/desktop-client.md） */
+  readonly desktop: DesktopManager = new DesktopManager(this);
   private spend = new Map<string, number>();
   private sweeper: NodeJS.Timeout;
 
@@ -208,6 +211,7 @@ export class ComputeHub {
     this.live.delete(n.id);
     for (const h of n.inflight.values()) h.fail(new Error(`算力节点已断开（${why}）`));
     n.inflight.clear();
+    this.desktop.disconnected(n.id);
     const keep = opts.keepJobs ?? true;
     for (const j of this.jobs.values()) {
       if (j.nodeId !== n.id || (j.status !== 'queued' && j.status !== 'running')) continue;

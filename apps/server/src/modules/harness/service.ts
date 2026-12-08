@@ -26,6 +26,7 @@ import {
   type WritableScope,
 } from '@srh/shared';
 import type { AppContext } from '../../context';
+import { openCredential, redactCredentialValues, sealCredential } from '../../lib/credentials';
 import {
   agentProfiles,
   agentSessions,
@@ -39,9 +40,9 @@ import {
   clientFor,
   envProviders,
   getProviderRow,
+  providerRowDto,
   rowToProvider,
   thinkingParams,
-  toProviderDto,
   type ResolvedProvider,
 } from '../../agents/llm/registry';
 import {
@@ -121,21 +122,22 @@ export async function createProvider(
   input: ProviderCreate,
 ): Promise<LlmProvider> {
   assertScopeWrite(access, 'project');
+  const id = newId('llmProvider');
   const [row] = await ctx.db.db
     .insert(llmProviders)
     .values({
-      id: newId('llmProvider'),
+      id,
       projectId,
       name: input.name,
       baseUrl: input.baseUrl,
-      apiKey: input.apiKey,
+      apiKey: input.apiKey ? sealCredential(ctx.config, input.apiKey, 'llm.apiKey', id) : '',
       thinkingFormat: input.thinkingFormat,
       models: modelRows(input.models),
       enabled: input.enabled,
       createdBy: access.actor,
     })
     .returning();
-  const dto = toProviderDto(rowToProvider(row!));
+  const dto = providerRowDto(row!);
   await publish(ctx, projectId, 'project', 'provider.updated', dto, access.actor);
   return dto;
 }
@@ -155,7 +157,9 @@ export async function updateProvider(
     .set({
       ...(input.name !== undefined && { name: input.name }),
       ...(input.baseUrl !== undefined && { baseUrl: input.baseUrl }),
-      ...(input.apiKey !== undefined && { apiKey: input.apiKey }),
+      ...(input.apiKey !== undefined && {
+        apiKey: input.apiKey ? sealCredential(ctx.config, input.apiKey, 'llm.apiKey', id) : '',
+      }),
       ...(input.thinkingFormat !== undefined && { thinkingFormat: input.thinkingFormat }),
       ...(input.models !== undefined && { models: modelRows(input.models) }),
       ...(input.enabled !== undefined && { enabled: input.enabled }),
@@ -163,7 +167,7 @@ export async function updateProvider(
     })
     .where(eq(llmProviders.id, id))
     .returning();
-  const dto = toProviderDto(rowToProvider(row!));
+  const dto = providerRowDto(row!);
   await publish(ctx, projectId, 'project', 'provider.updated', dto, access.actor);
   return dto;
 }
@@ -183,17 +187,19 @@ export async function deleteProvider(
 
 /** 用最小的请求试一下连通性（不思考、最多 8 个 token） */
 export async function testProvider(ctx: AppContext, projectId: string, id: string) {
+  if (ctx.config.YANXIE_SECURITY === 'protected' && id !== 'protected')
+    return { ok: false, message: '保护部署使用管理员指定的处理模型', latencyMs: 0 };
   let p: ResolvedProvider | undefined = envProviders(ctx.config).find((x) => x.id === id);
   if (!p) {
     const row = await getProviderRow(ctx, projectId, id);
-    if (row) p = rowToProvider(row);
+    if (row) p = rowToProvider(ctx.config, row);
   }
   if (!p) throw new ApiError('not_found', '找不到这个模型服务');
   const model = p.models[0];
   if (!model) return { ok: false, message: '还没有配置模型', latencyMs: 0 };
   const started = Date.now();
   try {
-    const res = await clientFor(p).chat.completions.create(
+    const res = await clientFor(p, ctx.config).chat.completions.create(
       {
         ...thinkingParams(p.thinkingFormat, 'off'),
         model: model.model,
@@ -207,14 +213,14 @@ export async function testProvider(ctx: AppContext, projectId: string, id: strin
         ?.content ?? '';
     return {
       ok: true,
-      message: `${model.model} 已响应：${text.slice(0, 40) || '（空）'}`,
+      message: `${model.model} 已响应：${redactCredentialValues(text, [p.apiKey]).slice(0, 40) || '（空）'}`,
       latencyMs: Date.now() - started,
     };
   } catch (err) {
     const e = err as { status?: number; message?: string };
     return {
       ok: false,
-      message: `${e.status ? `HTTP ${e.status}：` : ''}${(e.message ?? '请求失败').slice(0, 300)}`,
+      message: `${e.status ? `HTTP ${e.status}：` : ''}${redactCredentialValues(e.message ?? '请求失败', [p.apiKey]).slice(0, 300)}`,
       latencyMs: Date.now() - started,
     };
   }
@@ -354,10 +360,11 @@ export async function createMcpServer(
   assertScopeWrite(access, input.scope);
   await assertTransport(ctx, access, input.transport, input.command, input.url);
   await assertMcpNameFree(ctx, projectId, input.name);
+  const id = newId('mcpServer');
   const [row] = await ctx.db.db
     .insert(mcpServers)
     .values({
-      id: newId('mcpServer'),
+      id,
       projectId,
       scope: input.scope,
       ownerUserId: input.scope === 'personal' ? access.user.id : null,
@@ -366,9 +373,9 @@ export async function createMcpServer(
       transport: input.transport,
       command: input.command,
       args: input.args,
-      env: input.env,
+      env: sealMcpCredentials(ctx, id, 'mcp.env', input.env),
       url: input.url,
-      headers: input.headers,
+      headers: sealMcpCredentials(ctx, id, 'mcp.headers', input.headers),
       enabled: input.enabled,
       disabledTools: [],
       roles:
@@ -378,17 +385,28 @@ export async function createMcpServer(
       createdBy: access.actor,
     })
     .returning();
-  await refreshServer(row!);
+  await refreshServer(ctx.config, row!);
   const dto = toMcpServer(row!);
   await publish(ctx, projectId, row!.scope, 'mcp.updated', dto, access.actor);
   return dto;
 }
 
-function mergeSecrets(old: Record<string, string>, next: Record<string, string> | undefined) {
-  if (!next) return old;
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(next)) out[k] = v === '' ? (old[k] ?? '') : v;
-  return out;
+function sealMcpCredentials(
+  ctx: AppContext,
+  id: string,
+  field: 'mcp.env' | 'mcp.headers',
+  next: Record<string, string>,
+  old: Record<string, string> = {},
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(next).map(([name, value]) => {
+      const plaintext =
+        value === '' && Object.hasOwn(old, name)
+          ? openCredential(ctx.config, old[name]!, field, id, name)
+          : value;
+      return [name, sealCredential(ctx.config, plaintext, field, id, name)];
+    }),
+  );
 }
 
 export async function updateMcpServer(
@@ -412,30 +430,43 @@ export async function updateMcpServer(
   }
   if (input.name && input.name !== old.name)
     await assertMcpNameFree(ctx, projectId, input.name, id);
-  const [row] = await ctx.db.db
-    .update(mcpServers)
-    .set({
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.description !== undefined && { description: input.description }),
-      command,
-      url,
-      ...(input.args !== undefined && { args: input.args }),
-      env: mergeSecrets(old.env, input.env),
-      headers: mergeSecrets(old.headers, input.headers),
-      ...(input.enabled !== undefined && { enabled: input.enabled }),
-      ...(input.disabledTools !== undefined && { disabledTools: input.disabledTools }),
-      ...(input.roles !== undefined && old.scope === 'project' && { roles: input.roles }),
-      updatedAt: new Date(),
-    })
-    .where(eq(mcpServers.id, id))
-    .returning();
+  const row = await ctx.db.db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ env: mcpServers.env, headers: mcpServers.headers })
+      .from(mcpServers)
+      .where(eq(mcpServers.id, id))
+      .for('update');
+    if (!current) throw new ApiError('not_found', '找不到这个 MCP 服务器');
+    const [updated] = await tx
+      .update(mcpServers)
+      .set({
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.description !== undefined && { description: input.description }),
+        ...(input.command !== undefined && { command: input.command }),
+        ...(input.url !== undefined && { url: input.url }),
+        ...(input.args !== undefined && { args: input.args }),
+        ...(input.env !== undefined && {
+          env: sealMcpCredentials(ctx, id, 'mcp.env', input.env, current.env),
+        }),
+        ...(input.headers !== undefined && {
+          headers: sealMcpCredentials(ctx, id, 'mcp.headers', input.headers, current.headers),
+        }),
+        ...(input.enabled !== undefined && { enabled: input.enabled }),
+        ...(input.disabledTools !== undefined && { disabledTools: input.disabledTools }),
+        ...(input.roles !== undefined && old.scope === 'project' && { roles: input.roles }),
+        updatedAt: new Date(),
+      })
+      .where(eq(mcpServers.id, id))
+      .returning();
+    return updated!;
+  });
   // 只改了工具开关 / 角色 / 描述时不必重连
   const reconnect = ['name', 'command', 'args', 'env', 'url', 'headers', 'enabled'].some(
     (k) => k in input,
   );
-  if (reconnect) await refreshServer(row!);
-  const dto = toMcpServer(row!);
-  await publish(ctx, projectId, row!.scope, 'mcp.updated', dto, access.actor);
+  if (reconnect) await refreshServer(ctx.config, row);
+  const dto = toMcpServer(row);
+  await publish(ctx, projectId, row.scope, 'mcp.updated', dto, access.actor);
   return dto;
 }
 
@@ -459,7 +490,7 @@ export async function refreshMcpServer(
   id: string,
 ): Promise<McpServer> {
   const row = await getMcpRow(ctx, access, projectId, id);
-  await refreshServer(row);
+  await refreshServer(ctx.config, row);
   const dto = toMcpServer(row);
   await publish(ctx, projectId, row.scope, 'mcp.updated', dto, access.actor);
   return dto;

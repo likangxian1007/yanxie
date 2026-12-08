@@ -5,12 +5,29 @@ set -euo pipefail
 
 APP_ROOT=${APP_ROOT:-/opt/yanxie}
 APP_DIR=${APP_DIR:-$APP_ROOT/app}
-set -a; . "$APP_ROOT/.env"; set +a
+ENV_FILE="$APP_ROOT/.env"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/security.sh"
+security_configure
+PUBLIC_PORT=${PUBLIC_PORT:-$(deployment_value PUBLIC_PORT)}
 PUBLIC_PORT=${PUBLIC_PORT:-80}
+APP_PORT=${APP_PORT:-$(deployment_value APP_PORT)}
 APP_PORT=${APP_PORT:-8787}
+PROXY=${PROXY:-$(deployment_value PROXY)}
 PROXY=${PROXY:-auto}
+DOMAIN=${DOMAIN:-$(deployment_value DOMAIN)}
 
 log() { printf '\033[1;35m[proxy]\033[0m %s\n' "$*"; }
+
+case "$PROXY" in
+  external) log '由外部反向代理管理入口'; exit 0 ;;
+  auto | nginx | caddy) ;;
+  *) echo 'PROXY 必须为 auto、nginx、caddy 或 external' >&2; exit 1 ;;
+esac
+
+if [ "${YANXIE_SECURITY:-standard}" = protected ]; then
+  echo '保护档请预先接入 HTTPS 反向代理并配置 PROXY=external' >&2
+  exit 1
+fi
 
 if [ "$PROXY" = auto ]; then
   if systemctl is-active --quiet nginx; then PROXY=nginx; else PROXY=caddy; fi

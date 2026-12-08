@@ -8,6 +8,7 @@ import { detectGateway } from '@/lib/local-gateway';
 import { AddNodeDialog } from '../components/AddNodeDialog';
 import { NodeCard } from '../components/NodeCard';
 import { useComputeNodes } from '../queries';
+import { DesktopPanel } from './DesktopPanel';
 import { Panel, Stagger, SubHeader } from './ui';
 
 /**
@@ -88,14 +89,15 @@ export function PcsPage() {
         )}
         actions={
           <Button
-            variant="primary"
+            variant="secondary"
             onClick={() => setAdding(true)}
             leftIcon={<Plus className="size-4" aria-hidden />}
           >
-            {tr('接入这台电脑')}
+            {tr('用命令行接入')}
           </Button>
         }
       />
+      <DesktopPanel />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         {q.isLoading ? (
           <Skeleton className="h-72 rounded-xl" />

@@ -62,6 +62,7 @@ export function grobidParser(config: AppConfig): LayoutParser {
       try {
         res = await fetch(`${base}/api/processFulltextDocument`, {
           method: 'POST',
+          redirect: 'error',
           body: form,
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           headers: { accept: 'application/xml' },

@@ -366,6 +366,9 @@ export async function executeProcessing(
         stop(signal);
         const result = await executionModel(ctx).chat({
           route: { projectId, modelId: selection.model, effort: selection.effort },
+          ...(ctx.config?.YANXIE_SECURITY === 'protected'
+            ? { protectionIntent: input.definition.action.instructions ?? '' }
+            : {}),
           billing: { projectId, note: 'research' },
           signal,
           messages,

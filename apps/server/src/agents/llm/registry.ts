@@ -1,3 +1,4 @@
+import { protectedClient, processors } from './protected';
 import { and, eq } from 'drizzle-orm';
 import OpenAI from 'openai';
 import { z } from 'zod';
@@ -12,6 +13,7 @@ import {
 import type { AppConfig } from '../../config';
 import type { AppContext } from '../../context';
 import { llmProviders, type ProviderModelRow } from '../../db/schema';
+import { openCredential } from '../../lib/credentials';
 
 /**
  * 模型 provider 注册表（ARCHITECTURE.md §7.6）。
@@ -185,6 +187,24 @@ export function envProviders(
   config: AppConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedProvider[] {
+  if (config.YANXIE_SECURITY === 'protected') {
+    const first = processors(config)[0];
+    if (!first) return [];
+    return [
+      {
+        id: 'protected',
+        projectId: null,
+        source: 'env',
+        name: '数据保护',
+        baseUrl: 'http://protected.invalid/v1',
+        apiKey: '',
+        thinkingFormat: 'none',
+        models: [normalizeModel('protected', 'none')],
+        enabled: true,
+        createdAt: null,
+      },
+    ];
+  }
   const key = [
     config.LLM_BASE_URL,
     config.LLM_API_KEY,
@@ -274,14 +294,15 @@ export function envProviders(
   return list;
 }
 
-export function rowToProvider(row: typeof llmProviders.$inferSelect): ResolvedProvider {
+type ProviderRow = typeof llmProviders.$inferSelect;
+
+function providerMetadata(row: ProviderRow): Omit<ResolvedProvider, 'apiKey'> {
   return {
     id: row.id,
     projectId: row.projectId,
     source: 'project',
     name: row.name,
     baseUrl: row.baseUrl,
-    apiKey: row.apiKey,
     thinkingFormat: row.thinkingFormat,
     models: row.models.map((m) => normalizeModel(m, row.thinkingFormat)),
     enabled: row.enabled,
@@ -289,19 +310,28 @@ export function rowToProvider(row: typeof llmProviders.$inferSelect): ResolvedPr
   };
 }
 
+export function rowToProvider(config: AppConfig, row: ProviderRow): ResolvedProvider {
+  return {
+    ...providerMetadata(row),
+    apiKey: openCredential(config, row.apiKey, 'llm.apiKey', row.id),
+  };
+}
+
+function projectProviderRows(ctx: AppContext, projectId: string) {
+  return ctx.db.db.select().from(llmProviders).where(eq(llmProviders.projectId, projectId));
+}
+
 /** 本项目可用的全部 provider（env 在前） */
 export async function projectProviders(
   ctx: AppContext,
   projectId: string,
 ): Promise<ResolvedProvider[]> {
-  const rows = await ctx.db.db
-    .select()
-    .from(llmProviders)
-    .where(eq(llmProviders.projectId, projectId));
-  return [...envProviders(ctx.config), ...rows.map(rowToProvider)];
+  if (ctx.config.YANXIE_SECURITY === 'protected') return envProviders(ctx.config);
+  const rows = await projectProviderRows(ctx, projectId);
+  return [...envProviders(ctx.config), ...rows.map((row) => rowToProvider(ctx.config, row))];
 }
 
-export function toModelInfo(p: ResolvedProvider, m: ProviderModelRow): ModelInfo {
+export function toModelInfo(p: Pick<ResolvedProvider, 'id'>, m: ProviderModelRow): ModelInfo {
   return {
     id: `${p.id}/${m.model}`,
     providerId: p.id,
@@ -314,7 +344,7 @@ export function toModelInfo(p: ResolvedProvider, m: ProviderModelRow): ModelInfo
   };
 }
 
-export function toProviderDto(p: ResolvedProvider): LlmProvider {
+function providerDto(p: Omit<ResolvedProvider, 'apiKey'>, hasApiKey: boolean): LlmProvider {
   return {
     id: p.id,
     projectId: p.projectId,
@@ -322,14 +352,25 @@ export function toProviderDto(p: ResolvedProvider): LlmProvider {
     name: p.name,
     baseUrl: p.baseUrl,
     thinkingFormat: p.thinkingFormat,
-    hasApiKey: p.apiKey.length > 0,
+    hasApiKey,
     models: p.models.map((m) => toModelInfo(p, m)),
     enabled: p.enabled,
     createdAt: p.createdAt?.toISOString() ?? null,
   };
 }
 
-function pickDefault(config: AppConfig, providers: ResolvedProvider[]): string {
+export function toProviderDto(p: ResolvedProvider): LlmProvider {
+  return providerDto(p, Boolean(p.apiKey));
+}
+
+export function providerRowDto(row: ProviderRow): LlmProvider {
+  return providerDto(providerMetadata(row), Boolean(row.apiKey));
+}
+
+function pickDefault(
+  config: AppConfig,
+  providers: ReadonlyArray<Pick<ResolvedProvider, 'enabled' | 'models' | 'id'>>,
+): string {
   const usable = providers.filter((p) => p.enabled && p.models.length);
   const all = usable.flatMap((p) => p.models.map((m) => `${p.id}/${m.model}`));
   if (config.LLM_DEFAULT_MODEL && all.includes(config.LLM_DEFAULT_MODEL))
@@ -343,11 +384,13 @@ export function defaultModelId(config: AppConfig): string {
 }
 
 export async function modelCatalog(ctx: AppContext, projectId: string): Promise<ModelCatalog> {
-  const providers = await projectProviders(ctx, projectId);
+  const rows =
+    ctx.config.YANXIE_SECURITY === 'protected' ? [] : await projectProviderRows(ctx, projectId);
+  const env = envProviders(ctx.config);
   return {
-    defaultModel: pickDefault(ctx.config, providers),
+    defaultModel: pickDefault(ctx.config, [...env, ...rows]),
     defaultEffort: ctx.config.LLM_DEFAULT_EFFORT,
-    providers: providers.map(toProviderDto),
+    providers: [...env.map(toProviderDto), ...rows.map(providerRowDto)],
   };
 }
 
@@ -416,7 +459,8 @@ export function isOpenRouterUrl(url: string) {
   return /openrouter\.ai/iu.test(url);
 }
 
-export function clientFor(p: { baseUrl: string; apiKey: string }): OpenAI {
+export function clientFor(p: { baseUrl: string; apiKey: string }, config: AppConfig): OpenAI {
+  if (config.YANXIE_SECURITY === 'protected') return protectedClient(config);
   const key = `${p.baseUrl}|${p.apiKey}`;
   let c = clients.get(key);
   if (!c) {

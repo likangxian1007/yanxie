@@ -61,6 +61,8 @@ export interface SlideCanvasProps {
   onUndo: () => void;
   onRedo: () => void;
   onEditor: (editor: Editor | null) => void;
+  /** 动画面板打开时的播放顺序角标：元素 id → 「1」「1,3」 */
+  animBadges?: Map<string, string>;
 }
 
 type Box = Pick<SlideElement, 'x' | 'y' | 'w' | 'h' | 'rot' | 'flipH' | 'flipV'>;
@@ -546,6 +548,24 @@ export function SlideCanvas(props: SlideCanvasProps) {
             ))}
           </div>
         )}
+
+        {/* 动画顺序角标：贴在元素左上角的外侧（不压内容、不挡选择手柄），屏幕尺寸，不随页面缩放；白描边在深色页面上也看得清 */}
+        {props.animBadges &&
+          elements.map((el) => {
+            const label = props.animBadges?.get(el.id);
+            if (!label) return null;
+            return (
+              <span
+                key={`anim:${el.id}`}
+                aria-hidden
+                data-anim-badge={label}
+                className="pointer-events-none absolute h-5 min-w-5 -translate-x-full rounded-full bg-accent-solid px-1.5 text-center text-caption leading-5 font-medium text-accent-fg tabular-nums shadow-sm ring-2 ring-white/90"
+                style={{ left: el.x * k - 8, top: el.y * k }}
+              >
+                {label}
+              </span>
+            );
+          })}
 
         {/* 长度不足 1px 的参考线会缩成孤立的红点，不画 */}
         {guides

@@ -20,3 +20,4 @@ export * from './project-todos';
 export * from './results';
 export * from './pages';
 export * from './compute';
+export * from './protection';

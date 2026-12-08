@@ -16,7 +16,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { AnimatePresence, motion } from 'motion/react';
-import { MoreHorizontal, Plus } from 'lucide-react';
+import { MoreHorizontal, Plus, Star } from 'lucide-react';
 import { Avatar, IconButton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { useMotionPreset } from '@/lib/motion';
@@ -80,7 +80,7 @@ export function SlideThumbnails({
   return (
     <nav
       aria-label={tr('幻灯片列表')}
-      className="flex shrink-0 gap-3 overflow-x-auto border-b border-line bg-subtle p-3 md:w-56 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:border-r md:border-b-0"
+      className="flex shrink-0 gap-3 overflow-x-auto border-b border-line bg-subtle p-3 md:w-56 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:[scrollbar-gutter:stable] md:border-r md:border-b-0"
       onKeyDown={(e) => {
         if (e.defaultPrevented || !(e.target as HTMLElement).dataset.thumb) return;
         const i = slides.findIndex((s) => s.id === currentId);
@@ -167,7 +167,10 @@ function Thumb({
   onSelect,
   onMenu,
 }: ThumbProps) {
-  const slide = useSlide(ref, deck) ?? { id: ref.id, title: '', elements: [], bg: null };
+  const full = useSlide(ref, deck);
+  const slide = full ?? { id: ref.id, title: '', elements: [], bg: null };
+  // 有切换或动画的页：序号下方一个小星标（与 PowerPoint 的幻灯片浏览一致）
+  const hasMotion = !!full && (full.transition !== null || full.anims.length > 0);
   const [boxRef, box] = useElementSize<HTMLDivElement>();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: slide.id,
@@ -187,11 +190,12 @@ function Thumb({
       <span
         aria-hidden
         className={cn(
-          'w-4 shrink-0 pt-0.5 text-right text-caption tabular-nums',
+          'flex w-4 shrink-0 flex-col items-end gap-1 pt-0.5 text-caption tabular-nums',
           active ? 'text-accent-text' : 'text-fg-subtle',
         )}
       >
         {index + 1}
+        {hasMotion && <Star size={12} strokeWidth={1.75} data-slide-motion />}
       </span>
       <div ref={boxRef} className="relative min-w-0 flex-1">
         <button

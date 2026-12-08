@@ -142,6 +142,8 @@ export interface ScienceProfile {
   nodeId: string | null;
   maxSlices: number;
   cores: number | null;
+  /** cpuHours 来自历史画像时的说明（写进决策理由） */
+  cpuHoursNote?: string;
 }
 
 export interface SciencePolicy {
@@ -161,6 +163,8 @@ export interface SciencePlacement {
   costUsd: number;
   /** nodeId 为 null 时：要临时开的云主机 */
   provision?: CloudOffer;
+  /** 预估时用的单核分（性能画像记录实测时对照用） */
+  single?: number;
 }
 
 export interface SciencePlan {
@@ -178,8 +182,10 @@ export const DEFAULT_CASE_CPU_HOURS = 0.005;
 /** 本机算得完的「小任务」：预计 ≤ 10 分钟；用电池或本机繁忙时 ≤ 2 分钟 */
 export const SMALL_LOCAL_SEC = 600;
 export const SMALL_LOCAL_SEC_CONSTRAINED = 120;
+/** 节点程序同时最多跑几个计算任务（tools/compute-node MAX_SCIENCE_JOBS） */
+export const SCIENCE_NODE_SLOTS = 2;
 /** 云端共享 vCPU 没测过时按参考机的 0.8 估 */
-const DEFAULT_SINGLE: Record<ComputeTier, number> = { pc: 1, private: 1, cloud: 0.8 };
+export const DEFAULT_SINGLE: Record<ComputeTier, number> = { pc: 1, private: 1, cloud: 0.8 };
 
 export function fmtSec(s: number | null): string {
   if (s === null || !Number.isFinite(s)) return '未知';
@@ -188,7 +194,7 @@ export function fmtSec(s: number | null): string {
   return `${(s / 3600).toFixed(1)} 小时`;
 }
 
-function usableCores(c: ScienceCandidate, want: number | null, byLoad = true): number {
+export function usableCores(c: ScienceCandidate, want: number | null, byLoad = true): number {
   let n = Math.max(1, c.cores || 1);
   if (c.maxCores) n = Math.min(n, c.maxCores);
   if (want) n = Math.min(n, want);
@@ -211,16 +217,13 @@ export function estimateSec(
   return (share * 3600) / (Math.max(single, 0.05) * par);
 }
 
-const round = (x: number, d = 4) => Math.round(x * 10 ** d) / 10 ** d;
+export const round = (x: number, d = 4) => Math.round(x * 10 ** d) / 10 ** d;
 
-export function planScienceJob(
-  profile: ScienceProfile,
+/** 硬约束过滤（两种规划共用）：不满足的写进候选表并注明原因 */
+export function filterScienceCandidates(
+  profile: Pick<ScienceProfile, 'kind' | 'memGb' | 'nodeId' | 'privacy' | 'placement'>,
   nodes: ScienceCandidate[],
-  policy: SciencePolicy,
-  offer: CloudOffer | null,
-): SciencePlan {
-  const cpuHours = profile.cpuHours ?? profile.cases * DEFAULT_CASE_CPU_HOURS;
-  const guessNote = profile.cpuHours === null ? '（未给规模，按每组 18 秒粗估）' : '';
+): { ok: ScienceCandidate[]; candidates: ComputeDecisionCandidate[] } {
   const candidates: ComputeDecisionCandidate[] = [];
   const ok: ScienceCandidate[] = [];
   for (const n of nodes) {
@@ -238,6 +241,19 @@ export function planScienceJob(
     else if (profile.placement === 'cloud' && n.tier === 'pc') reject('指定在云端算');
     else ok.push(n);
   }
+  return { ok, candidates };
+}
+
+export function planScienceJob(
+  profile: ScienceProfile,
+  nodes: ScienceCandidate[],
+  policy: SciencePolicy,
+  offer: CloudOffer | null,
+): SciencePlan {
+  const cpuHours = profile.cpuHours ?? profile.cases * DEFAULT_CASE_CPU_HOURS;
+  const guessNote =
+    profile.cpuHours === null ? '（未给规模，按每组 18 秒粗估）' : (profile.cpuHoursNote ?? '');
+  const { ok, candidates } = filterScienceCandidates(profile, nodes);
   const single = (n: ScienceCandidate) => n.singleScore ?? DEFAULT_SINGLE[n.tier];
   const throughput = (n: ScienceCandidate) => single(n) * usableCores(n, profile.cores);
   for (const n of ok)
@@ -253,6 +269,7 @@ export function planScienceJob(
       cores,
       estimateSec: round(est, 1),
       costUsd: round(((n.pricePerHourUsd ?? 0) * est) / 3600),
+      single: single(n),
     };
   };
   const done = (placements: SciencePlacement[], reason: string): SciencePlan => {

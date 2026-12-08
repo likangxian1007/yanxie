@@ -1,3 +1,4 @@
+import { observeProcessor, type ProcessorRoute } from '../../agents/llm/protected';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -322,6 +323,8 @@ export const documentsModule: ModuleDef = {
     app.post<{ Params: DocParams }>(`${P}/docs/:docId/ai/prompt`, async (req) => {
       const { projectId, docId } = req.params;
       await requireDoc(req, 'edit');
+      if (ctx.config.YANXIE_SECURITY === 'protected')
+        throw new ApiError('forbidden', '此部署由组内服务器处理文档 AI');
       const input = parse(DocumentAiInput, req.body ?? {});
       if (needsSelection(input.action) && !input.selection.trim()) {
         throw new ApiError('validation_failed', '先选中要处理的内容');
@@ -366,6 +369,14 @@ export const documentsModule: ModuleDef = {
         billing: { payerUserId: access.user.id, projectId, note: 'docs-ai' },
         task: docAiTask(input.action),
         privacy: input.privacy,
+        protection: {
+          intent: input.prompt,
+          ...(input.action === 'translate_en' || input.action === 'translate_zh'
+            ? { task: 'translation' as const }
+            : ['polish', 'shorten', 'expand', 'academic'].includes(input.action)
+              ? { task: 'editing' as const }
+              : {}),
+        },
         onRoute: (info) => {
           aiRoute = info;
         },
@@ -390,13 +401,25 @@ export const documentsModule: ModuleDef = {
         signal: ac.signal,
       })[Symbol.asyncIterator]();
       // 先取第一块：LLM 未配置 / key 无效等错误在这里抛出，仍能按统一格式返回 JSON 错误
-      const first = await iter.next();
+      const observed: { route?: ProcessorRoute } = {};
+      const first = await observeProcessor(observed, () => iter.next());
       reply.hijack();
       reply.raw.writeHead(200, {
         'content-type': 'text/plain; charset=utf-8',
         'cache-control': 'no-cache, no-transform',
         'x-accel-buffering': 'no',
         ...routeHeaders(aiRoute),
+        ...(observed.route
+          ? {
+              'x-srh-ai-route': observed.route.processor === 'local' ? 'local' : 'cloud',
+              'x-srh-ai-fallback':
+                observed.route.processor === 'trusted-cloud' && ctx.config.LOCAL_LLM_BASE_URL
+                  ? '1'
+                  : '0',
+              'x-srh-processor': observed.route.processor,
+              'x-srh-advisor': String(observed.route.assisted),
+            }
+          : {}),
       });
       let head = first.done ? '' : first.value;
       let headDone = false;
